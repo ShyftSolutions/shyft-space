@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "tsx": "^4.20.0",
-    "ws": "^8.18.0",
+    "ws": "^8.23.0",
     "pngjs": "^7.0.0"
   },
   "devDependencies": {
