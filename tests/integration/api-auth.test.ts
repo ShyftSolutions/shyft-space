@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunningServer } from '../../server/app';
 import { defaultLayout } from '../../shared/default-layout';
 import { compileDefault, setWorld } from '../../shared/map';
-import { api, connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
+import { api, connectClient, newMemberId, sessionOf, startTestServer, type TestClient } from './helpers';
 
 // Who may use the builder API: members, while building is on. Guests never; non-admins not while it is off.
 
@@ -69,12 +69,17 @@ describe('the builder API', () => {
   it('keeps each draft private to its owner', async () => {
     const a = await join('Ana', { memberId: newMemberId() });
     const b = await join('Ben', { memberId: newMemberId() });
-    expect((await api(server.port, a, 'GET', '/api/draft')).status).toBe(404);
+    const none = await api(server.port, a, 'GET', '/api/draft');
+    expect(none.status).toBe(204);
+    expect(none.body).toBeNull();
+    const raw = await fetch(`http://localhost:${server.port}/api/draft`, { headers: { 'x-shyft-session': sessionOf(a) } });
+    expect(raw.status).toBe(204);
+    expect(raw.headers.get('cache-control')).toBe('no-store'); // a cached "no draft" would hide a real one later
     await api(server.port, a, 'PUT', '/api/draft', draftBody());
     expect((await api(server.port, a, 'GET', '/api/draft')).body).toMatchObject({ baseRev: 1 });
-    expect((await api(server.port, b, 'GET', '/api/draft')).status).toBe(404);
+    expect((await api(server.port, b, 'GET', '/api/draft')).status).toBe(204);
     expect((await api(server.port, a, 'DELETE', '/api/draft')).status).toBe(204);
-    expect((await api(server.port, a, 'GET', '/api/draft')).status).toBe(404);
+    expect((await api(server.port, a, 'GET', '/api/draft')).status).toBe(204);
   });
 
   it('refuses bodies over 1 MB, and layouts that do not parse', async () => {

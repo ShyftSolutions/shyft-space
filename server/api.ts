@@ -126,7 +126,7 @@ async function readJson(req: http.IncomingMessage, limit: number): Promise<unkno
 
 function reply(res: http.ServerResponse, status: number, body?: Json) {
   if (body === undefined) {
-    res.writeHead(status).end();
+    res.writeHead(status, { 'cache-control': 'no-store' }).end(); // an empty "nothing saved" must not be kept by a cache either
     return;
   }
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
@@ -157,9 +157,9 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       if (!perMinute('character', ctx, `id:${memberId}`, 10) || !perMinute('character', ctx, `ip:${req.socket.remoteAddress ?? ''}`, 300)) {
         throw new HttpError(429, { error: 'slow-down' });
       }
+      // Nothing saved yet is a normal answer, not an error (a new member would otherwise see a red line in the console).
       const avatar = isUuid(memberId) ? ctx.character(memberId) : undefined;
-      if (!avatar) throw new HttpError(404, { error: 'no-character' });
-      return reply(res, 200, { avatar });
+      return reply(res, 200, { avatar: avatar ?? null });
     }
     const token = req.headers['x-shyft-session'];
     const who = ctx.caller(typeof token === 'string' ? token : undefined);
@@ -183,7 +183,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       requireBuilder(ctx, who);
       if (req.method === 'GET') {
         const d = ctx.layouts.getDraft(who.memberId);
-        if (!d) throw new HttpError(404, { error: 'no-draft' });
+        if (!d) return reply(res, 204); // no draft yet: an empty answer, not an error
         return reply(res, 200, d as unknown as Json);
       }
       if (req.method === 'DELETE') {
@@ -328,7 +328,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       requireBuilder(ctx, who);
       if (req.method === 'GET') {
         const d = ctx.items.getDraft(who.memberId);
-        if (!d) throw new HttpError(404, { error: 'no-draft' });
+        if (!d) return reply(res, 204); // no draft yet: an empty answer, not an error
         return reply(res, 200, d as unknown as Json);
       }
       if (req.method === 'DELETE') {

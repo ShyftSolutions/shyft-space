@@ -51,7 +51,7 @@ describe('the item helper', () => {
     expect(r.status).toBe(200);
     expect(r.body.design).toMatchObject({ name: 'Cactus', kind: 'floor', format: 1 });
     expect((await api(server!.port, admin, 'GET', '/api/items')).body.items).toEqual([]);
-    expect((await api(server!.port, admin, 'GET', '/api/studio/draft')).status).toBe(404);
+    expect((await api(server!.port, admin, 'GET', '/api/studio/draft')).status).toBe(204);
     expect(fs.existsSync(path.join(dataDir, 'items')) ? fs.readdirSync(path.join(dataDir, 'items')) : []).toEqual([]);
   });
 

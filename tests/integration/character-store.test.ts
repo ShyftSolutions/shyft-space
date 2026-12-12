@@ -17,17 +17,18 @@ const get = (port: number, member?: string) =>
   fetch(`http://localhost:${port}/api/character`, { headers: member ? { 'X-Shyft-Member': member } : {} });
 
 describe('GET /api/character', () => {
-  it('returns a member\'s saved character, and 404 for anyone else', async () => {
+  it('returns a member\'s saved character, and an empty answer (not an error) for anyone else', async () => {
     server = await startTestServer();
     const id = crypto.randomUUID();
     await connectClient(server.port, 'Ana', { memberId: id, look, avatar: { kind: 'built-in', look } });
     const res = await get(server.port, id.toUpperCase());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ avatar: { kind: 'built-in', look } });
-    expect((await get(server.port)).status).toBe(404);
-    expect((await get(server.port, 'not-a-uuid')).status).toBe(404);
-    expect((await get(server.port, crypto.randomUUID())).status).toBe(404);
-    expect((await get(server.port, 'eph-1')).status).toBe(404);
+    for (const other of [undefined, 'not-a-uuid', crypto.randomUUID(), 'eph-1']) {
+      const r = await get(server.port, other);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ avatar: null });
+    }
   });
 
   it('still returns it after the server restarts', async () => {
@@ -45,7 +46,7 @@ describe('GET /api/character', () => {
     const id = crypto.randomUUID();
     const statuses: number[] = [];
     for (let i = 0; i < 12; i++) statuses.push((await get(server.port, id)).status);
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
+    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses.slice(10)).toEqual([429, 429]);
   });
 
@@ -53,6 +54,6 @@ describe('GET /api/character', () => {
     server = await startTestServer();
     const statuses: number[] = [];
     for (let i = 0; i < 30; i++) statuses.push((await get(server.port, crypto.randomUUID())).status);
-    expect(statuses.every((s) => s === 404)).toBe(true);
+    expect(statuses.every((s) => s === 200)).toBe(true);
   });
 });

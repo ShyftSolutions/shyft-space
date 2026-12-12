@@ -90,6 +90,6 @@ describe('who may save, change and delete items', () => {
     const b = await member('Ben');
     expect((await api(server!.port, a, 'PUT', '/api/studio/draft', { design: { name: 'Half done' } })).status).toBe(200);
     expect((await api(server!.port, a, 'GET', '/api/studio/draft')).body).toMatchObject({ design: { name: 'Half done' } });
-    expect((await api(server!.port, b, 'GET', '/api/studio/draft')).status).toBe(404);
+    expect((await api(server!.port, b, 'GET', '/api/studio/draft')).status).toBe(204);
   });
 });

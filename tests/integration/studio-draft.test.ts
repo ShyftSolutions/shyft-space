@@ -40,7 +40,7 @@ describe('the studio draft', () => {
     expect((await put(a, { design: { name: 'Second' }, itemId: 'abc', fromHelper: true })).status).toBe(200);
     expect((await api(server!.port, a, 'GET', '/api/studio/draft')).body).toMatchObject({ design: { name: 'Second' }, itemId: 'abc', fromHelper: true });
     expect((await api(server!.port, a, 'DELETE', '/api/studio/draft')).status).toBe(204);
-    expect((await api(server!.port, a, 'GET', '/api/studio/draft')).status).toBe(404);
+    expect((await api(server!.port, a, 'GET', '/api/studio/draft')).status).toBe(204);
   });
 
   it('says which codes the design has now, without refusing an unfinished one', async () => {
