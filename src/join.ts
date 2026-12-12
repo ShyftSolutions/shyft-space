@@ -19,12 +19,25 @@ export interface Profile {
 let memberId: string | undefined;
 
 /**
+ * A fresh random v4 UUID. `crypto.randomUUID` only exists in secure contexts (https or localhost), so on plain http at a LAN
+ * address it is missing; build the same thing from `getRandomValues`, which is available everywhere.
+ */
+export function newMemberUuid(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; // version 4
+  b[8] = (b[8] & 0x3f) | 0x80; // variant 10xx
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
  * A random id that stays the same in this browser, so desk claims and the saved character survive reloads. Where storage is
  * blocked it still stays the same for this page, so the player and the join message agree on who you are.
  */
 export function getMemberId(): string {
   if (memberId) return memberId;
-  memberId = readLocal(MEMBER_KEY) || crypto.randomUUID();
+  memberId = readLocal(MEMBER_KEY) || newMemberUuid();
   writeLocal(MEMBER_KEY, memberId);
   return memberId;
 }
