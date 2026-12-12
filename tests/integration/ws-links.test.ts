@@ -214,7 +214,7 @@ describe('ringing and waving', () => {
     try {
       const a = await connectClient(server.port, 'A14', { memberId: idA });
       clients.push(a);
-      a.at(30.5, 4.5); // inside the restricted room
+      a.at(30.5, 3.5); // inside the restricted room
       const b = await join('B14', 24.5);
       await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-b')?.occupants === 1);
 

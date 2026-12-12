@@ -56,7 +56,7 @@ describe('screen share lifecycle', () => {
     a.send(START);
     await a.next('shareState', (m) => m.on);
     await b.next('links', (m) => !!m.conversation?.shares?.length);
-    a.at(40.5, Y);
+    a.at(38.5, 17.5); // far off, on the open floor
     expect(await a.next('shareState', (m) => !m.on)).toMatchObject({ on: false, reason: 'left' });
     await b.next('links', (m) => !m.conversation?.shares);
   });
@@ -65,8 +65,8 @@ describe('screen share lifecycle', () => {
     const solo = await connectClient(server.port, 'Solo');
     const other = await connectClient(server.port, 'SoloWatcher');
     clients.push(solo, other);
-    solo.at(40.5, Y);
-    other.at(44.5, 2.5);
+    solo.at(38.5, 17.5);
+    other.at(2.5, 10.5);
     solo.send(START);
     expect(await solo.next('shareState')).toMatchObject({ on: false, reason: 'left' });
     expect(other.all('links').every((m) => !m.conversation?.shares)).toBe(true);

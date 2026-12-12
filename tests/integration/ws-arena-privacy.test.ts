@@ -117,8 +117,8 @@ describe('Office Arena privacy', () => {
   it('leaves a meeting in a meeting room alone', async () => {
     await boot();
     const [M1, M2, A] = [await connect('M1'), await connect('M2'), await connect('A')];
-    M1.at(5.5, 5.5);
-    M2.at(7.5, 5.5);
+    M1.at(5.5, 6.5);
+    M2.at(7.5, 6.5);
     await M1.untilLinks((ls) => ls.some((l) => l.peer === M2.id && l.context === 'area:meet-a'));
     A.at(19.5, 19.5);
     A.send({ t: 'arena', op: 'start' });

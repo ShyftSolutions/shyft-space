@@ -184,9 +184,9 @@ describe('knocks', () => {
     const room = areaById('meet-b')!;
     const inside = newMemberId();
     Object.assign(room, { restricted: true, allowed: [inside] });
-    const a = await join('Inside', 30.5, 4.5, inside);
+    const a = await join('Inside', 30.5, 3.5, inside);
     await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-b')?.occupants === 1);
-    const b = await join('Knocker', 31.5, 4.5, newMemberId());
+    const b = await join('Knocker', 31.5, 3.5, newMemberId());
     await b.next('correct');
     return { a, b };
   }

@@ -104,7 +104,7 @@ describe('a screen share stays inside its conversation', () => {
     a.send(START);
     await b.next('links', (m) => !!m.conversation?.shares?.length);
 
-    c.at(5.5, 4.5); // walks in
+    c.at(5.5, 3.5); // walks in
     const joined = await c.next('links', (m) => !!m.conversation?.shares?.length);
     expect(joined.conversation?.shares?.[0].sharer).toBe(a.id);
 

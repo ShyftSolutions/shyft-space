@@ -7,7 +7,7 @@ export type Live = Extract<JamState, { room: string }>;
 
 /** A spot inside the default Kitchen (a Jam Room), and one in the Lobby (not one). */
 export const KITCHEN = { x: 6.5, y: 21.5 };
-export const LOBBY = { x: 19.5, y: 22.5 };
+export const LOBBY = { x: 19.5, y: 21.5 };
 
 export const vid = (n: number) => `video${String(n).padStart(6, '0')}`;
 export const link = (n: number) => `https://youtu.be/${vid(n)}`;

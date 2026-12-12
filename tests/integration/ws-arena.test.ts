@@ -301,7 +301,7 @@ describe('controls', () => {
     const [A, B, C] = cs;
     B.at(18.5, 19.5);
     A.at(17.5, 19.5);
-    C.at(19.5, 22.5);
+    C.at(19.5, 21.5);
     await sleep(100);
     await begin(cs);
 
@@ -317,7 +317,7 @@ describe('controls', () => {
 
     A.send({ t: 'arena', op: 'stop' });
     await until(() => summary(C) === null, 'the match to stop');
-    expect(last(C.all('teleport'))).toMatchObject({ x: 19.5, y: 22.5, reason: 'arena' });
+    expect(last(C.all('teleport'))).toMatchObject({ x: 19.5, y: 21.5, reason: 'arena' });
     expect(last(A.all('teleport'))).toMatchObject({ x: 17.5, y: 19.5, reason: 'arena' });
   });
 

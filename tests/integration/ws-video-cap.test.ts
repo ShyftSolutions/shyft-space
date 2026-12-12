@@ -21,7 +21,7 @@ describe('large meeting rooms', () => {
     // Nine people in Meeting Room A, spread out so no one is in a proximity range.
     for (let i = 0; i < 9; i++) {
       const c = await connectClient(server.port, `P${i}`);
-      c.at(2.5 + (i % 3) * 4, 2.5 + Math.floor(i / 3) * 2);
+      c.at(2.5 + (i % 3) * 4, [1.5, 3.5, 6.5][Math.floor(i / 3)]); // around the table, not on it
       clients.push(c);
     }
     const last = clients[8];

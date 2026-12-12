@@ -74,9 +74,9 @@ describe('a meeting room is closed to people outside it', () => {
 describe('capacity and restricted entry', () => {
   it('snaps back someone who walks into a full area', async () => {
     areaById('meet-b')!.capacity = 1;
-    const a = await join('A', 30.5, 4.5);
+    const a = await join('A', 30.5, 3.5);
     await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-b')?.occupants === 1);
-    const b = await join('B', 31.5, 4.5);
+    const b = await join('B', 31.5, 3.5);
 
     const fix = await b.next('correct');
     expect(fix).toMatchObject({ reason: 'full', areaId: 'meet-b' });
@@ -92,9 +92,9 @@ describe('capacity and restricted entry', () => {
     room.restricted = true;
     room.allowed = [idA];
 
-    const a = await join('A', 30.5, 4.5, idA);
+    const a = await join('A', 30.5, 3.5, idA);
     await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-b')?.occupants === 1);
-    const b = await join('B', 31.5, 4.5, idB);
+    const b = await join('B', 31.5, 3.5, idB);
     expect(await b.next('correct')).toMatchObject({ reason: 'restricted', areaId: 'meet-b' });
 
     b.send({ t: 'knock', areaId: 'meet-b' });
@@ -109,7 +109,7 @@ describe('capacity and restricted entry', () => {
     a.send({ t: 'admit', areaId: 'meet-b', memberId: idB, allow: true });
     expect(await b.next('notify', (m) => m.kind === 'knockResult')).toMatchObject({ ok: true });
 
-    b.at(31.5, 4.5);
+    b.at(31.5, 3.5);
     const moved = await a.next('state', (m) => m.id === b.id && m.x > 27);
     expect(moved.x).toBeCloseTo(31.5);
   });

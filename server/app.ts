@@ -29,6 +29,7 @@ import { DESK_LOOK_MESSAGES, clampDeskLook, validateDeskLook, type DeskLookError
 import { seasonOf } from '../shared/season';
 import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
 import { moveAllowed, type Timings } from '../shared/arena';
+import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
 import { ShareRegistry } from './shares';
 import { OfficeState } from './office';
 import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
@@ -90,12 +91,19 @@ export interface ServerOptions {
   jamNow?: () => number;
   /** The office's clock: where it starts (default: now) and which hemisphere the seasons follow. */
   clock?: { startAt?: number; hemisphere?: 'north' | 'south'; now?: () => number; seasonCheckMs?: number };
+  /**
+   * Outside a match, refuse a move longer than the distance allowance (shared/movement.ts). Default on. The wall check
+   * has no switch. The shared test helper turns this off, since most tests stand people where they need them with a jump.
+   */
+  moveSpeedCheck?: boolean;
 }
 
 export interface RunningServer {
   port: number;
   /** How long recomputing everyone's links takes, for load checks. */
   linkStats(): { lastMs: number; peakMs: number };
+  /** How many moves were refused since the start, by reason: into a wall or furniture, or too far for the time. */
+  moveStats(): { wall: number; speed: number };
   close(): Promise<void>;
 }
 
@@ -208,6 +216,12 @@ interface Conn {
   session: string;
   /** Office Arena speed check: the last place and time a move was measured from. */
   moveFrom: { x: number; y: number; at: number };
+  /** Outside a match: how far this person may still move (re-anchored at every move the server makes). */
+  allowance: Allowance;
+  /** Whether the connection has made its first real move: that one is a placement (a reconnect keeps its spot). */
+  placed: boolean;
+  /** Places the server has just sent this person to (desk walk, ring): the browser's move there is a placement. */
+  sentTo: { x: number; y: number; until: number }[];
   /** The status the member set (or Available). Automatic rules never change it; `p.status` is what everyone sees. */
   chosen: PlayerStatus;
   /** Show Available as In a meeting while in one (the member's setting). */
@@ -496,6 +510,20 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const { sharer, reason } of shares.sweep(placeOf)) sendTo(sharer, { t: 'shareState', on: false, reason });
   };
   links.start(opts.tickMs ?? 200);
+
+  // Moves refused by the move checks (code QA Q17), by reason; a line in the log at most once a minute when there are new
+  // ones, and the totals when the server stops.
+  const speedCheck = opts.moveSpeedCheck ?? true;
+  const moveRefused = { wall: 0, speed: 0 };
+  let moveRefusedLogged = 0;
+  const logMoveRefused = (always: boolean) => {
+    const total = moveRefused.wall + moveRefused.speed;
+    if (total === moveRefusedLogged && !(always && total > 0)) return;
+    moveRefusedLogged = total;
+    console.log(`move checks: refused since start: ${moveRefused.wall} into a wall, ${moveRefused.speed} too far for the time`);
+  };
+  const moveLogTimer = setInterval(guarded('move check log', () => logMoveRefused(false)), 60_000);
+  moveLogTimer.unref();
   const MATCH_REFUSED = 'Not during a match';
   const arena = new MatchEngine({
     pose: (id) => {
@@ -511,6 +539,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       c.p.y = y;
       c.p.a = a;
       c.moveFrom = { x, y, at: Date.now() };
+      c.allowance = freshAllowance(x, y, Date.now());
       syncJam(c);
       send(c.ws, { t: 'teleport', x, y, a, reason: 'arena', ...(back ? { back: true as const } : {}) });
       broadcast({ t: 'state', id, x, y, a, mode: c.p.mode, moving: false }, c.ws);
@@ -559,6 +588,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Rings waiting for an answer, keyed `<ringer>><recipient>`, and when each was last sent. */
   const rings = new Map<string, number>();
   const lastWave = new Map<string, number>();
+  /** How long a place the server sent someone to (desk walk, ring) counts as a placement for their move there. */
+  const SENT_TO_MS = 10_000;
   const RING_TTL_MS = 60_000;
   const RING_COOLDOWN_MS = opts.ringCooldownMs ?? 5_000;
   const WAVE_COOLDOWN_MS = opts.waveCooldownMs ?? 2_000;
@@ -680,6 +711,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     ws.on('close', guarded('disconnect', () => onClose(ws)));
   });
 
+  /** The browser follows a server-sent teleport with a move there: that move is a placement, not a walk. */
+  function expectArrival(c: Conn, x: number, y: number) {
+    const now = Date.now();
+    c.sentTo = [...c.sentTo.filter((s) => s.until > now), { x, y, until: now + SENT_TO_MS }].slice(-4);
+  }
+
   /** Moves anyone the current world has left inside a wall or furniture to the nearest free tile, and tells them. */
   function moveOutOfBlocked() {
     const taken = new Set<string>();
@@ -693,6 +730,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       taken.add(`${Math.floor(spot.x)},${Math.floor(spot.y)}`);
       c.p.x = spot.x;
       c.p.y = spot.y;
+      c.allowance = freshAllowance(spot.x, spot.y, Date.now());
       send(c.ws, { t: 'teleport', ...spot, reason: 'layout' });
     }
   }
@@ -757,6 +795,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         isAdmin: !!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken,
         session: crypto.randomBytes(16).toString('hex'),
         moveFrom: { x: p.x, y: p.y, at: Date.now() },
+        allowance: freshAllowance(p.x, p.y, Date.now()),
+        placed: false,
+        sentTo: [],
         chosen: { kind: 'available' },
         autoMeeting: true,
         inMeeting: false,
@@ -825,7 +866,32 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const nx = num(msg.x, 0, MAP_W, me.x);
       const ny = num(msg.y, 0, MAP_H, me.y);
       const inMatch = arena.isPlayer(me.id);
-      if (inMatch && Math.hypot(nx - me.x, ny - me.y) > 0.001) {
+      const moved = Math.hypot(nx - me.x, ny - me.y) > 0.001;
+      // Outside a match, how far the move may go: a placement (the connection's first real move, a move onto the spawn
+      // point, or onto a place the server just sent them to) starts a full allowance there; anything else spends from it.
+      let allowance: Allowance | null = null;
+      if (moved) {
+        // A move into a wall or furniture, or (outside a match) longer than the allowance, is refused: the person is sent
+        // back to where the server has them. The 'layout' reason is borrowed (no protocol value of its own): the browser
+        // takes that position without a notice and sends it back, which is a move of length 0 and always fine.
+        const refuse = (why: 'wall' | 'speed') => {
+          moveRefused[why]++;
+          send(ws, { t: 'teleport', x: me.x, y: me.y, reason: 'layout' });
+        };
+        if (isBlocking(Math.floor(nx), Math.floor(ny))) return refuse('wall');
+        if (!inMatch) {
+          const now = Date.now();
+          conn.sentTo = conn.sentTo.filter((s) => s.until > now);
+          const near = (s: { x: number; y: number }) => Math.hypot(nx - s.x, ny - s.y) <= 0.01;
+          if (!conn.placed || near(SPAWN) || conn.sentTo.some(near)) allowance = freshAllowance(nx, ny, now);
+          else {
+            allowance = spendAllowance(conn.allowance, { x: nx, y: ny }, now);
+            if (!allowance && speedCheck) return refuse('speed');
+            allowance ??= freshAllowance(nx, ny, now);
+          }
+        }
+      }
+      if (inMatch && moved) {
         // A match player cannot move while frozen (buy phase, tagged out) or from the top-down view, and cannot move faster than running.
         if (arena.frozen(me.id) || msg.mode !== '3d' || !moveAllowed(conn.moveFrom, { x: nx, y: ny }, Date.now() - conn.moveFrom.at)) {
           send(ws, { t: 'correct', x: me.x, y: me.y, reason: 'arena' });
@@ -842,6 +908,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         return;
       }
       const before = areaAt(me.x, me.y)?.id ?? null;
+      if (moved) conn.placed = true;
+      if (allowance) {
+        conn.allowance = allowance;
+        conn.sentTo = conn.sentTo.filter((s) => Math.hypot(nx - s.x, ny - s.y) > 0.01);
+      }
       me.x = nx;
       me.y = ny;
       conn.trail.push(nx, ny, officeNow());
@@ -920,11 +991,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const fail = (error: string) => send(ws, { t: 'notify', kind: 'error', text: error });
       if (!desk) return fail(deskId ? 'That desk does not exist.' : 'You have not claimed a desk yet.');
       if (desk.id === own) {
+        expectArrival(conn, desk.seat.x + 0.5, desk.seat.y + 0.5);
         send(ws, { t: 'teleport', x: desk.seat.x + 0.5, y: desk.seat.y + 0.5, reason: 'desk' });
       } else if (office.isGuestOf(desk.id, me.memberId)) {
         const taken = new Set([...conns.values()].map((c) => `${Math.floor(c.p.x)},${Math.floor(c.p.y)}`));
         const spot = nearestFreeTileNear(desk.seat.x + 0.5, desk.seat.y + 0.5, taken);
         if (!spot) return fail('There is no room at that desk right now.');
+        expectArrival(conn, spot.x, spot.y);
         send(ws, { t: 'teleport', ...spot, reason: 'desk' });
       } else {
         fail('You were not invited to that desk.');
@@ -1088,6 +1161,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         send(ws, { t: 'notify', kind: 'error', text: `You cannot join ${ringer.p.name} there.` });
         return tell(false, `${me.name} cannot get in where you are.`);
       }
+      expectArrival(conn, spot.x, spot.y);
       send(ws, { t: 'teleport', ...spot, reason: 'ring' });
       tell(true);
     } else if (msg.t === 'wave') {
@@ -1299,6 +1373,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(arenaTimer);
       clearInterval(jamTimer);
       clearInterval(seasonTimer);
+      clearInterval(moveLogTimer);
       reject(err); // e.g. the port is already in use
     });
     server.listen(opts.port, () => {
@@ -1306,6 +1381,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       resolve({
         port,
         linkStats: () => links.stats(),
+        moveStats: () => ({ ...moveRefused }),
         close: () =>
           new Promise<void>((done) => {
             links.stop();
@@ -1315,6 +1391,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
             clearInterval(arenaTimer);
             clearInterval(jamTimer);
             clearInterval(seasonTimer);
+            clearInterval(moveLogTimer);
+            logMoveRefused(true);
             for (const ws of wss.clients) ws.terminate();
             wss.close(() => server.close(() => done()));
           }),

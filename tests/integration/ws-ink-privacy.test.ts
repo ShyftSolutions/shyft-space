@@ -122,7 +122,7 @@ describe('ink stays inside the sharer\'s conversation', () => {
     const shareId = await share(a, [b]);
     b.send(stroke(shareId, 1));
     await a.next('ink');
-    c.at(5.5, 4.5); // walks in
+    c.at(5.5, 3.5); // walks in
     await c.next('links', (m) => !!m.conversation?.shares?.length);
     expect(await c.quiet('ink', 400)).toHaveLength(0);
     b.send(stroke(shareId, 2));

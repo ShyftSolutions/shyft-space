@@ -8,7 +8,9 @@ import type { ClientMsg, Link, PlayerState, ServerMsg } from '../../shared/proto
 
 export async function startTestServer(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-test-'));
-  return startServer({ port: 0, dataDir, tickMs: 50, ...opts });
+  // The speed check is off here: most tests stand people where they need them with `at()`, a jump. The wall check stays on.
+  // tests/integration/ws-move-checks.test.ts runs with it on, as production does.
+  return startServer({ port: 0, dataDir, tickMs: 50, moveSpeedCheck: false, ...opts });
 }
 
 export interface TestClient {
