@@ -13,6 +13,8 @@ const SEAT = { x: 6.5, y: 12.5 };
 const BEHIND = { x: 6.5, y: 11.5 };
 const NEXT_DOOR = [{ x: 8.5, y: 12.5 }, { x: 8.5, y: 11.5 }];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Chat is limited to 5 lines a second per connection: the loops below send at that pace so every line is really sent. */
+const CHAT_PACE_MS = 210;
 
 let server: RunningServer;
 let restore: () => void;
@@ -77,7 +79,7 @@ describe('a desk with things on it', () => {
       c.c.at(at.x, at.y);
       a.c.send({ t: 'chat', text: `secret ${i}` });
       a.c.send({ t: 'rtc', to: c.c.id, data: { sdp: `a${i}` } });
-      await wait(15);
+      await wait(CHAT_PACE_MS);
     }
     await wait(300);
     expect(c.c.all('rtc')).toHaveLength(0);
@@ -86,7 +88,9 @@ describe('a desk with things on it', () => {
       expect(m.links.map((l) => l.peer)).not.toContain(a.c.id);
       expect(m.links.map((l) => l.peer)).not.toContain(b.c.id);
     }
-  });
+    // The invited guest did hear every line.
+    expect(b.c.all('chat').filter((m) => m.scope === 'desk' && m.text.startsWith('secret'))).toHaveLength(12);
+  }, 20_000);
 
   it('loses its items with the desk, and the owner is told, when a publish deletes the desk', async () => {
     const builder = await join('Builder', { x: 20.5, y: 19.5 });

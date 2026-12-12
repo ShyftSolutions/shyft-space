@@ -6,6 +6,8 @@ import { connectClient, startTestServer, type TestClient } from './helpers';
 let server: RunningServer;
 let clients: TestClient[] = [];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Chat is limited to 5 lines a second per connection: the loops below send at that pace so every line is really sent. */
+const CHAT_PACE_MS = 210;
 
 const join = async (name: string, x: number, y: number, memberId?: string) => {
   const c = await connectClient(server.port, name, memberId ? { memberId } : {});
@@ -44,7 +46,7 @@ describe('a meeting room is closed to people outside it', () => {
       a.send({ t: 'chat', text: `secret ${i}` });
       a.send({ t: 'rtc', to: c.id, data: { sdp: `a${i}` } });
       b.send({ t: 'rtc', to: c.id, data: { sdp: `b${i}` } });
-      await wait(15);
+      await wait(CHAT_PACE_MS);
     }
     await wait(300);
 
@@ -57,7 +59,7 @@ describe('a meeting room is closed to people outside it', () => {
     }
     // The people inside did hear each other.
     expect(b.all('chat').filter((m) => m.scope === 'area')).toHaveLength(20);
-  });
+  }, 20_000);
 
   it('keeps the chat of someone alone in a room inside the room', async () => {
     const alone = await join('Alone', 2.5, 2.5);

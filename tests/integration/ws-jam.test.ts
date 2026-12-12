@@ -95,6 +95,7 @@ describe('walking into a Jam Room', () => {
     const [A, B] = [await connect('Ana'), await connect('Ben')];
     await enter(B);
     for (let i = 0; i < 50; i++) {
+      await sleep(40); // two moves a round: kept under the server's 60 moves a second
       const before = nulls(A);
       A.at(KITCHEN.x, KITCHEN.y);
       await until(() => live(A)?.listeners.includes('Ana') === true && nulls(A) === before, `Ana in, round ${i}`);
@@ -107,7 +108,7 @@ describe('walking into a Jam Room', () => {
     await sleep(100);
     expect(nulls(A)).toBe(50);
     expect(live(B)!.listeners).toContain('Ben');
-  });
+  }, 20_000);
 });
 
 describe('queueing songs', () => {
@@ -365,11 +366,14 @@ describe('rate limits', () => {
     await boot();
     const A = await connect('Ana');
     await enter(A);
-    for (let i = 0; i < 25; i++) A.send({ t: 'jam', op: 'skip' }); // over the 20-per-minute limit for other actions
-    await sleep(60);
+    // Over the 20-per-minute limit for other actions, sent over two seconds to stay under the 20 a second every connection has.
+    for (let i = 0; i < 15; i++) A.send({ t: 'jam', op: 'skip' });
+    await sleep(1050);
+    for (let i = 0; i < 10; i++) A.send({ t: 'jam', op: 'skip' });
+    await sleep(1050);
     await add(A, 1); // still allowed: adds have their own count
     expect(errors(A)).toEqual([]);
-  });
+  }, 15_000);
 });
 
 describe('hanging out', () => {

@@ -50,4 +50,14 @@ describe('Cooldown', () => {
     expect(c.ready('a', 1000)).toBe(true);
     expect(c.ready('b', 1)).toBe(true);
   });
+
+  it('sweeps keys whose cooldown has passed, so keys that never come back do not pile up', () => {
+    const c = new Cooldown(1000);
+    for (let i = 0; i < 300; i++) c.ready(`k${i}`, 0);
+    expect(c.size).toBe(300);
+    c.ready('fresh', 900); // still cooling at 900: none swept yet
+    for (let i = 0; i < 256; i++) c.ready('live', 5000);
+    expect(c.size).toBe(1); // only the key still in use
+    expect(c.ready('k0', 5001)).toBe(true); // a swept key starts afresh
+  });
 });

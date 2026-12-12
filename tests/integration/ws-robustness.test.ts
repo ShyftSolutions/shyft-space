@@ -70,20 +70,17 @@ describe('malformed messages', () => {
       'speaking', 'data', 'kind', 'until', 'op', 'deskId', 'areaId', 'allow', 'from', 'accept', 'reply', 'podId',
       'memberIds', 'ids', 'id',
     ];
-    const frames: string[] = [];
-    for (const t of types) {
-      for (const v of weird) {
-        frames.push(JSON.stringify(Object.fromEntries([['t', t], ...fields.map((f) => [f, v])])));
-      }
-    }
+    // One connection per value, sending each type once: well under every per-connection limit, so no frame is dropped
+    // before its handler sees it.
+    const batches = weird.map((v) => types.map((t) => JSON.stringify(Object.fromEntries([['t', t], ...fields.map((f) => [f, v])]))));
     // Same messages from an admin, so the admin-only branches are exercised too.
     const admin = await startTestServer({ adminToken: 'tok' });
     try {
-      await raw(admin.port, [JSON.stringify({ t: 'join', name: 'a', look: {}, admin: 'tok' }), ...frames]);
+      await Promise.all(batches.map((frames) => raw(admin.port, [JSON.stringify({ t: 'join', name: 'a', look: {}, admin: 'tok' }), ...frames])));
     } finally {
       await admin.close();
     }
-    await raw(server.port, frames, true);
+    await Promise.all(batches.map((frames) => raw(server.port, frames, true)));
     await officeStillWorks();
     expect(handlerFailures()).toEqual([]);
   });

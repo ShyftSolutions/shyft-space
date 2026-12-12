@@ -13,6 +13,8 @@ const NEXT_DOOR = [{ x: 8.5, y: 12.5 }, { x: 8.5, y: 11.5 }];
 let server: RunningServer;
 let clients: TestClient[] = [];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Chat is limited to 5 lines a second per connection: the loops below send at that pace so every line is really sent. */
+const CHAT_PACE_MS = 210;
 const uuid = () => crypto.randomUUID();
 
 const join = async (name: string, at: { x: number; y: number }, extra: Record<string, unknown> = {}) => {
@@ -42,7 +44,7 @@ async function expectNothingLeaks(a: TestClient, b: TestClient, c: TestClient) {
     a.send({ t: 'chat', text: `secret ${i}` });
     a.send({ t: 'rtc', to: c.id, data: { sdp: `a${i}` } });
     b.send({ t: 'rtc', to: c.id, data: { sdp: `b${i}` } });
-    await wait(15);
+    await wait(CHAT_PACE_MS);
   }
   await wait(300);
 
@@ -80,7 +82,7 @@ describe('a locked desk is closed to people outside it', () => {
     await b.untilLinks((l) => l.some((x) => x.peer === a.id));
 
     await expectNothingLeaks(a, b, c);
-  });
+  }, 20_000);
 
   it('also leaks nothing when the pod is switched to cubicle mode', async () => {
     const a = await join('A', SEAT, { memberId: uuid(), admin: 'letmein' });
@@ -93,7 +95,7 @@ describe('a locked desk is closed to people outside it', () => {
     await a.untilLinks((l) => l.some((x) => x.peer === b.id && x.kind === 'conversation'));
 
     await expectNothingLeaks(a, b, c);
-  });
+  }, 20_000);
 });
 
 describe('desk ownership', () => {
@@ -181,6 +183,7 @@ describe('invitations', () => {
     for (const bad of ['x'.repeat(50_000), 'not-an-id', 42]) {
       a.send({ t: 'deskInvite', memberId: bad as string });
       expect((await a.next('notify')).text).toMatch(/not someone you can invite/);
+      await wait(600); // invitations are limited to 2 a second
     }
     expect(await b.quiet('notify', 200)).toHaveLength(0);
 

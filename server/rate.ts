@@ -49,14 +49,16 @@ export class RateWindow {
   }
 }
 
-/** A cooldown per key: true at most once every `ms`. */
+/** A cooldown per key: true at most once every `ms`. Keys past their cooldown are swept now and then, as in RateWindow. */
 export class Cooldown {
   private last = new Map<string, number>();
+  private checks = 0;
 
   constructor(private ms: number) {}
 
   /** True when `key` is past its cooldown, and starts a new one then. */
   ready(key: string, now = Date.now()): boolean {
+    if (++this.checks % SWEEP_EVERY === 0) this.sweep(now);
     if (now - (this.last.get(key) ?? -Infinity) < this.ms) return false;
     this.last.set(key, now);
     return true;
@@ -64,5 +66,14 @@ export class Cooldown {
 
   forget(key: string) {
     this.last.delete(key);
+  }
+
+  /** How many keys are being tracked (for tests). */
+  get size() {
+    return this.last.size;
+  }
+
+  private sweep(now: number) {
+    for (const [key, at] of this.last) if (now - at >= this.ms) this.last.delete(key);
   }
 }

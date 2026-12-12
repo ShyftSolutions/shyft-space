@@ -15,6 +15,8 @@ const FAR = { x: 20.5, y: 19.5 };
 let server: RunningServer;
 let clients: TestClient[] = [];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Chat is limited to 5 lines a second per connection: the loops below send at that pace so every line is really sent. */
+const CHAT_PACE_MS = 210;
 const uuid = () => crypto.randomUUID();
 const join = async (name: string, at: { x: number; y: number }, extra: Record<string, unknown> = {}) => {
   const c = await connectClient(server.port, name, extra);
@@ -73,7 +75,7 @@ describe('the 3×3 desk space on the server', () => {
     for (let i = 0; i < 10; i++) {
       a.send({ t: 'chat', text: `secret ${i}` });
       a.send({ t: 'rtc', to: c.id, data: { sdp: `a${i}` } });
-      await wait(15);
+      await wait(CHAT_PACE_MS);
     }
     await wait(300);
     expect(c.all('chat')).toHaveLength(0);
@@ -82,5 +84,7 @@ describe('the 3×3 desk space on the server', () => {
       expect(m.links.map((l) => l.peer)).not.toContain(a.id);
       expect(m.links.map((l) => l.peer)).not.toContain(b.id);
     }
-  });
+    // The invited guest did hear every line.
+    expect(b.all('chat').filter((m) => m.scope === 'desk' && m.text.startsWith('secret'))).toHaveLength(10);
+  }, 20_000);
 });

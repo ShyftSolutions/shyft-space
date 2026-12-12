@@ -66,6 +66,14 @@ export interface ServerOptions {
   itemSavesPerMinute?: number;
   /** Least time between one member's studio draft saves. Default 1 s. */
   studioDraftCooldownMs?: number;
+  /** Least time between one member's knocks. Default 5 s. */
+  knockCooldownMs?: number;
+  /** Least time between two desk invitations to the same guest from one member. Default 5 s. */
+  inviteCooldownMs?: number;
+  /** Least time between two rings of the same person. Default 5 s. */
+  ringCooldownMs?: number;
+  /** Least time between two waves at the same person. Default 2 s. */
+  waveCooldownMs?: number;
   /** How often idle connections are pinged. One that misses a whole round is dropped, so a dead one goes within twice this. */
   pingMs?: number;
   /** Phase lengths for Office Arena; tests shorten them. */
@@ -126,7 +134,66 @@ const PER_SECOND = {
   statusPrefs: { count: 4 },
   /** Adopting, changing or placing a pet or plant: each is a broadcast and a save. */
   companion: { count: 4 },
+  /** Moves: the browser and the load bots send about 15 a second; each is a broadcast and a link update. */
+  move: { count: 60 },
+  /** Chat lines (there is a per-minute limit as well, CHAT_PER_MINUTE). */
+  chat: { count: 5 },
+  /** Claiming, releasing, locking or unlocking a desk: each tells everyone. */
+  desk: { count: 4 },
+  /** Desk invitations, to anyone (the same guest also waits inviteCooldownMs). */
+  deskInvite: { count: 2 },
+  /** Status changes. */
+  status: { count: 4 },
+  /** Mic, camera and speaking changes. */
+  media: { count: 20 },
+  /** Rings and waves, to anyone (the same person also has a cooldown). */
+  ring: { count: 1 },
+  wave: { count: 2 },
+  /** Every message type without a line of its own. */
+  other: { count: 20 },
 } satisfies Record<string, Limit>;
+/** Most chat lines from one connection in a minute. */
+const CHAT_PER_MINUTE: Limit = { count: 60 };
+
+/**
+ * Which PER_SECOND line each message type is counted against before it is handled. Kinds with a limit of their own in their
+ * handler that still answer every message (a refusal, an error) count as `other` too, so the answers are limited as well;
+ * null only for kinds whose own limit drops silently. A type missing here (a new one, or junk) counts as `other`.
+ */
+const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
+  join: null,
+  state: 'move',
+  chat: 'chat',
+  desk: 'desk',
+  deskInvite: 'deskInvite',
+  status: 'status',
+  media: 'media',
+  ring: 'other', // and 1 a second in its handler, after the per-person cooldown has given its answer
+  wave: 'wave',
+  walkToDesk: 'other',
+  admit: 'other',
+  ringReply: 'other',
+  admin: 'other',
+  knock: 'other',
+  jump: null,
+  deskLook: 'other',
+  statusPrefs: null,
+  avatar: null,
+  share: null,
+  arena: null,
+  fire: null,
+  buy: null,
+  jam: 'other',
+  jamTrack: 'other',
+  jamFail: 'other',
+  ink: null,
+  inkClear: null,
+  inkAllow: null,
+  pet: 'other',
+  plant: 'other',
+  care: 'other',
+  rtc: null,
+};
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
 const cleanName = (n: unknown) => String(n ?? '').trim().slice(0, 24) || 'Guest';
@@ -279,6 +346,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const jumpCooldown = new Cooldown(JUMP_COOLDOWN_MS - 50);
   /** "Slow down" goes to a drawer at most once a second. */
   const inkSlowCooldown = new Cooldown(1000);
+  /** One knock per member at a time, whichever room (the client's area id is never part of the key). */
+  const knockCooldown = new Cooldown(opts.knockCooldownMs ?? 5_000);
+  /** The same guest is sent one invitation from a member at a time. */
+  const inviteCooldown = new Cooldown(opts.inviteCooldownMs ?? 5_000);
+  /** A connection that goes over a limit is logged at most once a minute per kind. */
+  const floodLog = new Cooldown(60_000);
 
   function broadcast(msg: ServerMsg, except?: WebSocket) {
     const data = JSON.stringify(msg);
@@ -487,8 +560,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const rings = new Map<string, number>();
   const lastWave = new Map<string, number>();
   const RING_TTL_MS = 60_000;
-  const RING_COOLDOWN_MS = 5_000;
-  const WAVE_COOLDOWN_MS = 2_000;
+  const RING_COOLDOWN_MS = opts.ringCooldownMs ?? 5_000;
+  const WAVE_COOLDOWN_MS = opts.waveCooldownMs ?? 2_000;
   const broadcastOffice = () => broadcast({ t: 'office', ...office.snapshot() });
 
   // The office's clock (tests and OFFICE_FAKE_DATE start it elsewhere) and the season it shows.
@@ -741,6 +814,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!conn) return;
     const me = conn.p;
 
+    // Over its limit a message is dropped without a reply, as the limited kinds always were.
+    const limit = typeof msg.t === 'string' && Object.hasOwn(FLOOD_LIMIT, msg.t) ? FLOOD_LIMIT[msg.t] : 'other';
+    if (limit && !within(limit, me.id)) {
+      if (floodLog.ready(`${limit}:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "${limit}" messages; extra ones are dropped`);
+      return;
+    }
+
     if (msg.t === 'state') {
       const nx = num(msg.x, 0, MAP_W, me.x);
       const ny = num(msg.y, 0, MAP_H, me.y);
@@ -828,6 +908,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         send(ws, { t: 'notify', kind: 'error', text: invited.error });
         return;
       }
+      if (!inviteCooldown.ready(`${me.memberId}>${guestId}`)) return; // invited already: the guest is not told again so soon
       const guest = [...conns.values()].find((c) => c.p.memberId === guestId);
       if (guest) sendTo(guest.p.id, { t: 'notify', kind: 'deskInvite', from: me.id, deskId: invited.deskId, text: me.name });
       else send(ws, { t: 'notify', kind: 'error', text: 'They are not online right now.' });
@@ -849,7 +930,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         fail('You were not invited to that desk.');
       }
     } else if (msg.t === 'knock') {
-      const knock = typeof msg.areaId === 'string' ? office.knock(msg.areaId, me) : null;
+      // Only a knock on a real room is counted: a mistaken one still gets its answer and does not hold up the next.
+      const areaId = typeof msg.areaId === 'string' ? msg.areaId : '';
+      const room = !!areaById(areaId)?.restricted;
+      if (room && !knockCooldown.ready(me.memberId)) return;
+      const knock = room ? office.knock(areaId, me) : null;
       if (!knock) {
         send(ws, { t: 'notify', kind: 'error', text: 'You cannot knock there.' });
         return;
@@ -911,6 +996,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         sendAdminState(conn);
       }
     } else if (msg.t === 'chat') {
+      // Per member, kept after they leave (swept once old), so reconnecting does not start a new minute. A guest gets a new
+      // id with each connection, so for guests this stays per connection.
+      if (!perMinute.take(`chat:${me.memberId}`, CHAT_PER_MINUTE)) return;
       const text = String(msg.text ?? '').trim().slice(0, 300);
       if (!text) return;
       // Chat follows where the sender stands, not who they are talking to: someone alone in a
@@ -973,6 +1061,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const fail = (text: string) => send(ws, { t: 'notify', kind: 'error', text });
       if (!target || target.p.id === me.id) return fail('You cannot ring them.');
       if (Date.now() - (rings.get(key) ?? 0) < RING_COOLDOWN_MS) return fail('Give them a moment before ringing again.');
+      if (!within('ring', me.id)) return; // one ring a second to anyone: the rest are dropped
       rings.set(key, Date.now());
       sendTo(target.p.id, { t: 'notify', kind: 'ring', from: me.id, text: me.name });
       tellAway(ws, target);
