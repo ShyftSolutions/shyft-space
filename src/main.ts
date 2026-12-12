@@ -50,6 +50,7 @@ import { Station } from './jam/station';
 import { DeskLookPanel } from './desk-look/panel';
 import { setSeason } from './surfaces';
 import { extraLight } from './light';
+import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -707,8 +708,8 @@ function publishDevices() {
   const on = media.local();
   me.mic = on.mic;
   me.cam = on.cam;
-  micBtn.classList.toggle('off', !on.mic);
-  camBtn.classList.toggle('off', !on.cam);
+  markDevice(micBtn, on.mic);
+  markDevice(camBtn, on.cam);
   net.send({ t: 'media', mic: on.mic, cam: on.cam });
   refreshCallPanel();
 }
@@ -922,7 +923,7 @@ function setMode(next: ViewMode) {
   mode = next;
   if (mode === '3d') pitch = 0;
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
-  document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
   updateHints();
   sendState(true);
 }

@@ -1,5 +1,6 @@
 import type { PlayerStatus } from '../shared/protocol';
 import { statusId } from '../shared/status';
+import { markDevice } from './a11y';
 import { icon } from './icons';
 import { statusBadge } from './status-badge';
 /** One person in the conversation panel. */
@@ -203,7 +204,7 @@ export class CallPanel {
       };
       return b;
     };
-    const controls = { mic: button('mic', 'Mic'), cam: button('cam', 'Cam') };
+    const controls = { mic: button('mic', 'Microphone'), cam: button('cam', 'Camera') };
     const bar = document.createElement('div');
     bar.className = 'tilebar';
     bar.append(controls.mic, controls.cam);
@@ -229,8 +230,10 @@ export class CallPanel {
       tile.drawn = info.avatar;
     }
     tile.mark.hidden = !info.sharing;
-    tile.controls?.mic.classList.toggle('off', !info.mic);
-    tile.controls?.cam.classList.toggle('off', !info.cam);
+    if (tile.controls) {
+      markDevice(tile.controls.mic, info.mic);
+      markDevice(tile.controls.cam, info.cam);
+    }
     const label = `${info.mic ? '' : '🔇 '}${info.name}${info.self ? ' (you)' : ''}`;
     tile.who.replaceChildren(...(info.status && statusId(info.status) !== 'available' ? [statusBadge(info.status), document.createTextNode(' ')] : []), document.createTextNode(label));
   }

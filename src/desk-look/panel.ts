@@ -294,8 +294,10 @@ export class DeskLookPanel {
     const deskItems = [...cat.values()].filter((i) => i.kind === 'deskitem' && !COMPUTER_KINDS.includes(i.id));
     const list = el('div', 'dlItems');
     d.items.forEach((p, i) => {
-      const line = el('div', 'dlItem' + (this.selected?.kind === 'item' && this.selected.i === i ? ' on' : ''));
+      const isSelected = this.selected?.kind === 'item' && this.selected.i === i;
+      const line = el('div', 'dlItem' + (isSelected ? ' on' : ''));
       const name = Object.assign(el('button', 'dlName', cat.get(p.kind)?.name ?? p.kind), { type: 'button', title: 'Select, then drag it in the picture' });
+      name.setAttribute('aria-pressed', String(isSelected));
       name.onclick = () => {
         this.selected = { kind: 'item', i };
         this.render();

@@ -3,6 +3,7 @@ import { LAYER_ORDER } from '../shared/sprites';
 import {
   CLOTH_COLORS, DEFAULTS, HAIR_COLORS, SKIN_TONES, byKind, optionOf, outfitGroups, randomLook, type WardrobeKind,
 } from '../shared/wardrobe';
+import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
 import { session } from './session';
 import { readLocal, writeLocal } from './storage';
@@ -171,7 +172,8 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     b.type = 'button';
     b.className = 'opt';
     b.title = name;
-    b.classList.toggle('on', on);
+    b.setAttribute('aria-label', name);
+    markOn(b, on);
     if (l) {
       const c = document.createElement('canvas');
       c.width = c.height = 64;
@@ -198,7 +200,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
       b.className = 'swatch';
       b.style.background = color;
       b.setAttribute('aria-label', `${label} ${color}`);
-      b.classList.toggle('on', color.toLowerCase() === current.toLowerCase());
+      markOn(b, color.toLowerCase() === current.toLowerCase());
       b.onclick = () => pick(color);
       sw.append(b);
     }
@@ -211,7 +213,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = t.label;
-      b.classList.toggle('on', t === tab);
+      markOn(b, t === tab);
       b.onclick = () => {
         tab = t;
         renderPicker();
@@ -293,7 +295,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   const selects = new Map<Layer, HTMLSelectElement>();
 
   const markSheets = () => {
-    sheetsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', choice.kind === 'sheet' && b.dataset.id === choice.id));
+    sheetsEl.querySelectorAll('button').forEach((b) => markOn(b, choice.kind === 'sheet' && b.dataset.id === choice.id));
   };
   const fromLayers = () => {
     const chosen = Object.fromEntries(Object.entries(layerIds).filter(([, id]) => id)) as Partial<Record<Layer, string>>;
@@ -315,6 +317,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     b.textContent = s.name;
     b.dataset.id = s.id;
     b.title = s.author ? `by ${s.author}` : s.name;
+    b.setAttribute('aria-label', s.author ? `${s.name}, by ${s.author}` : s.name);
     b.onclick = () => {
       for (const sel of selects.values()) sel.value = '';
       for (const k of Object.keys(layerIds)) delete layerIds[k as Layer];
@@ -357,8 +360,8 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     backToMe.hidden = isCustom || !look.outfit;
     document.getElementById('panelBuiltIn')!.hidden = isCustom;
     document.getElementById('panelCustom')!.hidden = !isCustom;
-    tabBuiltIn.classList.toggle('on', !isCustom);
-    tabCustom.classList.toggle('on', isCustom);
+    markOn(tabBuiltIn, !isCustom);
+    markOn(tabCustom, isCustom);
   };
   tabBuiltIn.onclick = () => {
     showTab(false);

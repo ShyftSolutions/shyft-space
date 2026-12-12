@@ -12,12 +12,12 @@
     <canvas id="game"></canvas>
 
     <div id="hud" hidden>
-      <div id="zone" class="panel" hidden></div>
+      <div id="zone" class="panel" aria-live="polite" hidden></div>
       <div id="people" class="panel"></div>
       <div id="topright">
         <div id="modes" class="pill">
-          <button id="micBtn" class="icon off" title="Microphone (M)" aria-label="Microphone"></button>
-          <button id="camBtn" class="icon off" title="Camera (C)" aria-label="Camera"></button>
+          <button id="micBtn" class="icon off" aria-pressed="false" title="Microphone (M)" aria-label="Microphone"></button>
+          <button id="camBtn" class="icon off" aria-pressed="false" title="Camera (C)" aria-label="Camera"></button>
           <span class="sep"></span>
           <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
           <button id="characterBtn" title="Change your character">Character</button>
@@ -27,15 +27,15 @@
           <button id="adminBtn" title="Office admin" hidden>Admin</button>
         </div>
         <div id="viewToggle" class="pill" role="group" aria-label="View">
-          <button data-mode="2d" title="Top-down view (Tab)">2D</button>
-          <button data-mode="3d" title="First-person view (Tab)">3D</button>
+          <button data-mode="2d" aria-pressed="false" title="Top-down view (Tab)">2D</button>
+          <button data-mode="3d" aria-pressed="false" title="First-person view (Tab)">3D</button>
         </div>
       </div>
-      <button id="buildBtn" class="float" title="Rearrange the office (B)" hidden></button>
+      <button id="buildBtn" class="float" aria-label="Build" title="Rearrange the office (B)" hidden></button>
       <div id="builderPanel" class="panel" hidden></div>
       <div id="adminPanel" class="panel" hidden></div>
       <div id="statusPanel" class="panel" hidden></div>
-      <div id="areaBanner" class="panel" hidden></div>
+      <div id="areaBanner" class="panel" aria-live="polite" hidden></div>
       <div id="arenaPanel" class="panel" hidden></div>
       <div id="arenaBanner" class="panel" hidden></div>
       <div id="arenaHud" hidden></div>
@@ -49,13 +49,13 @@
       <div id="petsPanel" class="panel" hidden></div>
       <div id="careMenu" class="panel" hidden></div>
       <div id="jamCard" class="panel" hidden></div>
-      <div id="notices"></div>
+      <div id="notices" role="status" aria-live="polite"></div>
       <div id="callPanel" class="panel" hidden><div id="shareStage" hidden></div></div>
       <div id="chat" class="panel">
-        <div id="chatLog"></div>
+        <div id="chatLog" role="log" aria-label="Chat messages"></div>
         <div class="chatRow">
           <button id="chatScope" type="button" title="Who hears your messages" hidden>Nearby</button>
-          <input id="chatInput" placeholder="Press Enter to chat" maxlength="300" autocomplete="off" />
+          <input id="chatInput" aria-label="Chat" placeholder="Press Enter to chat" maxlength="300" autocomplete="off" />
         </div>
       </div>
       <div id="help" class="panel"></div>
@@ -69,24 +69,24 @@
       <form id="joinForm" class="card">
         <h1>Shyft Office</h1>
         <label>Name <input id="name" maxlength="24" placeholder="Your name" autocomplete="nickname" /></label>
-        <div class="tabs">
-          <button type="button" id="tabBuiltIn" class="on">Built-in</button>
-          <button type="button" id="tabCustom">Custom</button>
+        <div class="tabs" role="group" aria-label="Character type">
+          <button type="button" id="tabBuiltIn" class="on" aria-pressed="true">Built-in</button>
+          <button type="button" id="tabCustom" aria-pressed="false">Custom</button>
         </div>
         <div id="picker">
           <div id="previewCol">
-            <canvas id="preview" width="96" height="96"></canvas>
+            <canvas id="preview" width="96" height="96" role="img" aria-label="Your character"></canvas>
             <div id="views">
-              <canvas id="pvFront" width="64" height="64" title="Front"></canvas>
-              <canvas id="pvSide" width="64" height="64" title="Side"></canvas>
-              <canvas id="pvBack" width="64" height="64" title="Back"></canvas>
+              <canvas id="pvFront" width="64" height="64" role="img" aria-label="Front view" title="Front"></canvas>
+              <canvas id="pvSide" width="64" height="64" role="img" aria-label="Side view" title="Side"></canvas>
+              <canvas id="pvBack" width="64" height="64" role="img" aria-label="Back view" title="Back"></canvas>
             </div>
             <button type="button" id="surprise">Surprise me</button>
             <button type="button" id="backToMe" hidden>Back to my character</button>
           </div>
           <div id="pickerBody">
             <div id="panelBuiltIn">
-              <div id="cats" role="tablist"></div>
+              <div id="cats" role="group" aria-label="Character part"></div>
               <div id="options"></div>
               <div id="colors"></div>
             </div>

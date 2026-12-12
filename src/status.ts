@@ -11,6 +11,7 @@ import {
   statusLabel,
   type RecentStatus,
 } from '../shared/status';
+import { markOn } from './a11y';
 import { notice } from './office-ui';
 import { statusBadge } from './status-badge';
 export { statusBadge };
@@ -193,12 +194,14 @@ function limitLabel(id: StatusId): string {
 function statusButton(id: StatusId, current: boolean, onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
-  b.classList.toggle('on', current);
+  markOn(b, current);
   const dot = document.createElement('i');
   dot.className = 'dot';
   dot.style.background = STATUS_PRESETS[id].color;
   b.append(dot, document.createTextNode(`${STATUS_PRESETS[id].icon} ${STATUS_PRESETS[id].label}`.trim()));
   b.title = `${STATUS_PRESETS[id].label}${limitLabel(id)}`;
+  const limit = STATUS_PRESETS[id].defaultLimit;
+  b.setAttribute('aria-label', typeof limit === 'number' ? `${STATUS_PRESETS[id].label}, ${limit} minutes` : STATUS_PRESETS[id].label);
   b.onclick = onClick;
   return b;
 }
@@ -223,6 +226,7 @@ function renderPanel() {
       });
       if (r.emoji) b.firstChild!.nextSibling!.textContent = `${r.emoji} ${STATUS_PRESETS[id].label}`;
       if (r.text) b.append(Object.assign(document.createElement('small'), { textContent: ` ${r.text}` }));
+      b.setAttribute('aria-label', r.text ? `${STATUS_PRESETS[id].label}: ${r.text}` : STATUS_PRESETS[id].label);
       row.append(b);
     }
     panel.append(row);

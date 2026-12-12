@@ -559,8 +559,10 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 #studio .sshapes { display: flex; flex-wrap: wrap; gap: 4px; }
 #studio .sshapes button, #studio .sviews button { padding: 3px 8px; font-size: 12px; }
 #studio .slist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 80px; overflow-y: auto; }
-#studio .slist li { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; }
-#studio .slist li.on { border-color: var(--accent); background: rgba(241, 196, 83, 0.12); }
+#studio .slist li { display: flex; }
+#studio .slist .spart { flex: 1; display: flex; align-items: center; gap: 8px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; font: inherit; font-size: 13px; color: inherit; background: none; text-align: left; }
+#studio .slist .spart:hover { background: none; }
+#studio .slist .spart.on, #studio .slist .spart.on:hover { border-color: var(--accent); background: rgba(241, 196, 83, 0.12); color: inherit; }
 #studio .chip { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
 #studio .smiddle { align-items: center; }
 #studio .spreview { display: flex; flex-direction: column; align-items: center; gap: 4px; }

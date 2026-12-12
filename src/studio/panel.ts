@@ -132,11 +132,15 @@ export class StudioPanel {
     left.append(shapes);
     const list = el('ol', { className: 'slist' });
     d.parts.forEach((p, i) => {
-      const li = el('li', { className: i === s.selected ? 'on' : '' });
+      const li = el('li');
+      const b = el('button', { type: 'button', className: i === s.selected ? 'spart on' : 'spart' });
+      b.dataset.key = `part-${i}`; // focus survives the redraw
+      b.setAttribute('aria-pressed', String(i === s.selected));
+      b.onclick = () => a.select(i);
       const chip = el('span', { className: 'chip' });
       chip.style.background = p.color;
-      li.append(chip, el('span', { textContent: `${i + 1}  ${p.pattern} ${p.w}×${p.d}×${p.h}` }));
-      li.onclick = () => a.select(i);
+      b.append(chip, el('span', { textContent: `${i + 1}  ${p.pattern} ${p.w}×${p.d}×${p.h}` }));
+      li.append(b);
       list.append(li);
     });
     const tools = el('div', { className: 'sshapes' },
