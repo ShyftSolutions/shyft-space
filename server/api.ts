@@ -36,7 +36,8 @@ export interface ApiContext {
   /** The helper's status may have changed (after a failure): tell the builders. */
   helperChanged(): void;
   /** Tell everyone the studio items changed: the catalog is rebuilt here and the light index goes to everyone. */
-  itemsChanged(): void;
+  /** Tells everyone the items changed and, unless `reshape` is false (a publish follows), reshapes the office at once. */
+  itemsChanged(reshape?: boolean): void;
   /** Most item saves one member may make in a minute. */
   itemSavesPerMinute: number;
   /** Least time between one member's studio draft saves. */
@@ -287,8 +288,18 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       const { layout: pinnedLayout, pinned } = pinMisfits(ctx.layouts.current.layout, kind, prev, next, (k, v) => itemAt(k, v, catalog));
       const r = ctx.items.change(id, checked.item, pinned > 0);
       if (!r.ok) throw new HttpError(400, { error: 'bad-item', errors: r.errors });
-      ctx.itemsChanged();
-      if (pinned > 0) ctx.applyPublish(pinnedLayout, { memberId: who.memberId, name: who.name });
+      ctx.itemsChanged(pinned === 0);
+      // The item changes first, so the publish compiles the office with its new shape. When that publish cannot be saved
+      // (the office is then unchanged), the item change is taken back too: copies would otherwise be left unpinned.
+      if (pinned > 0) {
+        const rev = ctx.layouts.current.rev;
+        try {
+          ctx.applyPublish(pinnedLayout, { memberId: who.memberId, name: who.name });
+        } catch (err) {
+          if (ctx.layouts.current.rev === rev && ctx.items.undoChange(id, r.old.version)) ctx.itemsChanged();
+          throw err;
+        }
+      }
       return reply(res, 200, { item: r.item as unknown as Json, pinned });
     }
 

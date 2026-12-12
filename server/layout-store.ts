@@ -30,12 +30,27 @@ export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SYSTEM: Publisher = { memberId: 'system', name: 'Shyft' };
 const SAFE_ID = /^[a-z0-9-]{1,64}$/;
 
-/** Writes beside the real file, then renames: a crash mid-write never leaves half a file. */
+/** The office file format this build reads and writes. */
+const FORMAT = 1;
+
+/**
+ * Writes beside the real file, then renames: a crash mid-write never leaves half a file. A failed write throws and
+ * leaves the real file as it was, with no temporary file behind.
+ */
 function writeJson(file: string, data: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* the temporary file stays; the next write replaces it */
+    }
+    throw err;
+  }
 }
 
 /** Objects whose kind is not in the catalog (a custom object that was removed) are dropped, not fatal. */
@@ -56,7 +71,8 @@ export class LayoutStore {
 
   /**
    * Reads data/layout.json. A missing file starts the built-in office as revision 1 and saves it at once. A
-   * broken file is renamed aside (never deleted) and the built-in office is used.
+   * broken file is renamed aside (never deleted) and the built-in office is used. A file a newer build wrote (a higher
+   * `format`) stops the server starting, untouched: replacing it would lose that office and every desk in it.
    */
   static load(dir: string, catalog: () => Catalog = currentCatalog): LayoutStore {
     const file = path.join(dir, FILE);
@@ -72,6 +88,10 @@ export class LayoutStore {
       return store;
     };
     if (raw === undefined) return fresh();
+    const format = LayoutStore.formatOf(raw);
+    if (typeof format === 'number' && format > FORMAT) {
+      throw new Error(`${file} is format ${format}, newer than this server understands (${FORMAT}). Refusing to start so the office in it is not lost: run a newer build, or move the file aside.`);
+    }
 
     const revs = LayoutStore.parseFile(raw, catalog());
     if (!revs) {
@@ -87,6 +107,14 @@ export class LayoutStore {
     return new LayoutStore(dir, catalog, revs);
   }
 
+  private static formatOf(text: string): unknown {
+    try {
+      return (JSON.parse(text) as { format?: unknown } | null)?.format;
+    } catch {
+      return undefined;
+    }
+  }
+
   private static parseFile(text: string, catalog: Catalog): Revision[] | null {
     let json: { format?: unknown; current?: unknown; history?: unknown };
     try {
@@ -94,7 +122,7 @@ export class LayoutStore {
     } catch {
       return null;
     }
-    if (json?.format !== 1) return null;
+    if (json?.format !== FORMAT) return null;
     const revision = (v: unknown): Revision | null => {
       const r = v as Partial<Revision> | null;
       if (!r || !Number.isInteger(r.rev) || (r.rev as number) < 1) return null;
@@ -114,9 +142,9 @@ export class LayoutStore {
     return [current, ...older.slice(0, KEPT_HISTORY)];
   }
 
-  private save() {
-    const [current, ...history] = this.revs;
-    writeJson(path.join(this.dir, FILE), { format: 1, rev: current.rev, current, history });
+  private save(revs = this.revs) {
+    const [current, ...history] = revs;
+    writeJson(path.join(this.dir, FILE), { format: FORMAT, rev: current.rev, current, history });
   }
 
   get current(): Revision {
@@ -132,11 +160,15 @@ export class LayoutStore {
     return this.revs.find((r) => r.rev === rev);
   }
 
-  /** Makes `layout` the new current revision and returns it. */
+  /**
+   * Makes `layout` the new current revision and returns it. The file is written first: when that fails this throws and the
+   * current revision stays the one before, in memory and on disk.
+   */
   publish(layout: Layout, by: Publisher): Revision {
     const next: Revision = { rev: this.current.rev + 1, layout: cloneLayout(layout), by: { ...by }, at: Date.now() };
-    this.revs = [next, ...this.revs].slice(0, KEPT_HISTORY + 1);
-    this.save();
+    const revs = [next, ...this.revs].slice(0, KEPT_HISTORY + 1);
+    this.save(revs);
+    this.revs = revs;
     return next;
   }
 

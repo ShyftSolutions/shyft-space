@@ -32,7 +32,7 @@ import { moveAllowed, type Timings } from '../shared/arena';
 import { ShareRegistry } from './shares';
 import { OfficeState } from './office';
 import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
-import { StateStore, loadState } from './store';
+import { StateStore, loadState, refuseNewerState } from './store';
 import { loadCharacter } from './characters';
 import { Cooldown, RateWindow, type Limit } from './rate';
 import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
@@ -151,6 +151,20 @@ interface Conn {
   trail: Trail;
 }
 
+/**
+ * Wraps a timer's or a handler's body: an error thrown in it is logged with where it came from and the office keeps
+ * going (thrown from a timer it would otherwise stop the server for everyone).
+ */
+function guarded<A extends unknown[]>(source: string, fn: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      fn(...args);
+    } catch (err) {
+      console.error(`${source} failed:`, err);
+    }
+  };
+}
+
 export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const distDir = opts.distDir ?? path.resolve(import.meta.dirname, '../dist');
   const ice = opts.ice ?? [{ urls: 'stun:stun.l.google.com:19302' }];
@@ -223,7 +237,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res);
+    // A file that cannot be read (removed mid-request, a disk error) ends this one response, not the server.
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
@@ -273,6 +288,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   const dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-data-'));
+  // A state file written by a newer build stops the start before anything else in data/ is touched.
+  if (opts.dataDir) refuseNewerState(opts.dataDir);
   // Custom objects first: a layout may place them. Then the published layout, before saved desk claims, which are matched against its desks.
   const objects = ObjectsStore.load(path.join(dataDir, 'objects'));
   setCustomObjects(objects.list());
@@ -281,11 +298,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const layouts = LayoutStore.load(dataDir);
   items.prune(pinnedVersions(layouts.current.layout));
   items.pruneDrafts();
-  const draftPruner = setInterval(() => items.pruneDrafts(), 24 * 60 * 60 * 1000);
+  const draftPruner = setInterval(guarded('studio draft pruning', () => items.pruneDrafts()), 24 * 60 * 60 * 1000);
   draftPruner.unref();
   setWorld(compileWorld(layouts.current.layout, currentCatalog()));
   layouts.pruneDrafts();
-  const pruner = setInterval(() => layouts.pruneDrafts(), 24 * 60 * 60 * 1000);
+  const pruner = setInterval(guarded('office draft pruning', () => layouts.pruneDrafts()), 24 * 60 * 60 * 1000);
   pruner.unref();
   validateOffice();
   const store = opts.dataDir ? new StateStore(opts.dataDir) : null;
@@ -304,7 +321,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     clearTimeout(helperTimer);
     const at = helper.retryAt();
     if (at) {
-      helperTimer = setTimeout(broadcastHelper, at - Date.now() + 50);
+      helperTimer = setTimeout(guarded('helper status', broadcastHelper), at - Date.now() + 50);
       helperTimer.unref();
     }
   };
@@ -322,9 +339,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     items,
     helper,
     helperChanged: () => broadcastHelper(),
-    itemsChanged: () => {
+    itemsChanged: (reshape = true) => {
       setStudioItems(items.records(), items.olderRecords());
+      // Placed copies take the new shape now, on the server too: what is solid changes without waiting for a publish.
+      // Not when a publish follows (it recompiles, with misfit copies pinned to their old shape).
+      if (reshape) {
+        setWorld(compileWorld(layouts.current.layout, currentCatalog()));
+        moveOutOfBlocked();
+      }
       broadcast({ t: 'items', items: itemInfos() });
+      if (reshape) links.update();
     },
     itemSavesPerMinute: opts.itemSavesPerMinute ?? 20,
     studioDraftCooldownMs: opts.studioDraftCooldownMs ?? 1000,
@@ -430,7 +454,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   office.inArena = (id) => arena.isPlayer(id);
   office.matchPlayers = () => arena.players();
-  const arenaTimer = setInterval(() => arena.tick(), opts.arenaTimings ? 20 : 100);
+  const arenaTimer = setInterval(guarded('arena tick', () => arena.tick()), opts.arenaTimings ? 20 : 100);
   arenaTimer.unref();
   const jam = new JamEngine({
     send: sendTo,
@@ -457,7 +481,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const syncJamAll = () => {
     for (const c of conns.values()) syncJam(c);
   };
-  const jamTimer = setInterval(() => jam.tick(), jam.tickMs);
+  const jamTimer = setInterval(guarded('jam tick', () => jam.tick()), jam.tickMs);
   jamTimer.unref();
   /** Rings waiting for an answer, keyed `<ringer>><recipient>`, and when each was last sent. */
   const rings = new Map<string, number>();
@@ -473,13 +497,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const hemisphere = opts.clock?.hemisphere ?? 'north';
   const seasonNow = () => seasonOf(new Date(officeNow()), hemisphere);
   let lastSeason = seasonNow();
-  const seasonTimer = setInterval(() => {
+  const seasonTimer = setInterval(guarded('season check', () => {
     const now = seasonNow();
     if (now !== lastSeason) {
       lastSeason = now;
       broadcast({ t: 'season', season: now });
     }
-  }, opts.clock?.seasonCheckMs ?? 3_600_000);
+  }), opts.clock?.seasonCheckMs ?? 3_600_000);
   seasonTimer.unref();
 
   // ------------------------------------------------------------ pets and plants (feature 014)
@@ -580,8 +604,25 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     });
 
-    ws.on('close', () => onClose(ws));
+    ws.on('close', guarded('disconnect', () => onClose(ws)));
   });
+
+  /** Moves anyone the current world has left inside a wall or furniture to the nearest free tile, and tells them. */
+  function moveOutOfBlocked() {
+    const taken = new Set<string>();
+    for (const c of conns.values()) {
+      if (isBlocking(Math.floor(c.p.x), Math.floor(c.p.y))) continue;
+      taken.add(`${Math.floor(c.p.x)},${Math.floor(c.p.y)}`);
+    }
+    for (const c of conns.values()) {
+      if (!isBlocking(Math.floor(c.p.x), Math.floor(c.p.y))) continue;
+      const spot = nearestFreeTile(c.p.x, c.p.y, taken);
+      taken.add(`${Math.floor(spot.x)},${Math.floor(spot.y)}`);
+      c.p.x = spot.x;
+      c.p.y = spot.y;
+      send(c.ws, { t: 'teleport', ...spot, reason: 'layout' });
+    }
+  }
 
   /**
    * Makes a checked layout the office everyone shares: the world is recompiled, anyone left inside a wall or
@@ -598,19 +639,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       for (const c of online) send(c.ws, { t: 'notify', kind: 'deskRemoved', deskId, text: REMOVED_TEXT(memberId) });
     }
     broadcastLooks(); // a desk that moved keeps its look; one that is gone loses it (it stays saved with the member)
-    const taken = new Set<string>();
-    for (const c of conns.values()) {
-      if (isBlocking(Math.floor(c.p.x), Math.floor(c.p.y))) continue;
-      taken.add(`${Math.floor(c.p.x)},${Math.floor(c.p.y)}`);
-    }
-    for (const c of conns.values()) {
-      if (!isBlocking(Math.floor(c.p.x), Math.floor(c.p.y))) continue;
-      const spot = nearestFreeTile(c.p.x, c.p.y, taken);
-      taken.add(`${Math.floor(spot.x)},${Math.floor(spot.y)}`);
-      c.p.x = spot.x;
-      c.p.y = spot.y;
-      send(c.ws, { t: 'teleport', ...spot, reason: 'layout' });
-    }
+    moveOutOfBlocked();
     jam.roomsChanged(); // rooms that stopped being Jam Rooms close, then people standing in new ones join
     syncJamAll();
     broadcast({ t: 'layout', rev: rev.rev, by: { name: by.name }, at: rev.at });
@@ -1159,7 +1188,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
-  const pinger = setInterval(() => {
+  const pinger = setInterval(guarded('ping', () => {
     for (const ws of wss.clients) {
       if (!alive.has(ws)) {
         ws.terminate();
@@ -1168,7 +1197,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       alive.delete(ws);
       ws.ping();
     }
-  }, opts.pingMs ?? 5000);
+  }), opts.pingMs ?? 5000);
   pinger.unref();
 
   return new Promise((resolve, reject) => {
@@ -1191,12 +1220,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         close: () =>
           new Promise<void>((done) => {
             links.stop();
-            store?.flush();
+            store?.flush(false); // the last attempt
             clearInterval(pinger);
             clearInterval(pruner);
             clearInterval(arenaTimer);
             clearInterval(jamTimer);
-      clearInterval(seasonTimer);
+            clearInterval(seasonTimer);
             for (const ws of wss.clients) ws.terminate();
             wss.close(() => server.close(() => done()));
           }),

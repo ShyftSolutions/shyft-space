@@ -316,6 +316,23 @@ function keepAside(dir: string, why: string): string | undefined {
   }
 }
 
+/**
+ * Stops the start when `office-state.json` was written by a newer build (another branch, or before a rollback): starting from
+ * it as if empty would lose it on the next save. Only the version is read, so it can run before anything else in data/ is
+ * touched; the rest is read by `loadState` once the published office is the world.
+ */
+export function refuseNewerState(dir: string) {
+  let version: unknown;
+  try {
+    version = (JSON.parse(fs.readFileSync(path.join(dir, FILE), 'utf8')) as { version?: unknown } | null)?.version;
+  } catch {
+    return; // missing or unreadable: loadState deals with it
+  }
+  if (typeof version === 'number' && version > STATE_VERSION) {
+    throw new Error(`${path.join(dir, FILE)} is version ${version}, newer than this server understands (${STATE_VERSION}). Refusing to start so the desk claims and settings in it are not lost: run a newer build, or move the file aside.`);
+  }
+}
+
 export function loadState(dir: string): StoredState {
   let raw: unknown;
   try {
@@ -327,11 +344,8 @@ export function loadState(dir: string): StoredState {
     return emptyState();
   }
   const version = (raw as { version?: unknown } | null)?.version;
-  // A newer build (another branch, or before a rollback) wrote this: starting from it as if empty would lose it on the next save.
-  if (typeof version === 'number' && version > STATE_VERSION) {
-    console.warn(`${FILE} is version ${version}, newer than this server's ${STATE_VERSION}; starting fresh, with a copy kept at ${keepAside(dir, `v${version}`)}`);
-    return emptyState();
-  }
+  // A newer build wrote this: the server does not start and the file stays exactly as it is.
+  refuseNewerState(dir);
   const state = parseState(raw);
   if (version === 1 || version === 2) {
     // Save the upgraded file at once, so the upgrade happens exactly once.
@@ -341,6 +355,9 @@ export function loadState(dir: string): StoredState {
   }
   return state;
 }
+
+/** After a failed write, the state is tried again this long after. */
+export const RETRY_MS = 5000;
 
 /** Saves the state in the background: many changes in quick succession become one write. */
 export class StateStore {
@@ -355,22 +372,34 @@ export class StateStore {
     this.timer.unref?.();
   }
 
-  /** Writes any pending state now. Call on shutdown. */
-  flush() {
+  /**
+   * Writes any pending state now. Call on shutdown with `retry` false. A failed write keeps the state pending and, when
+   * `retry`, tries again in a few seconds; no temporary file is left behind.
+   */
+  flush(retry = true) {
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.pending) return;
     const state = this.pending;
-    this.pending = null;
+    const file = path.join(this.dir, FILE);
+    const tmp = `${file}.tmp`;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      const file = path.join(this.dir, FILE);
-      const tmp = `${file}.tmp`;
       // Write beside the real file, then rename: a crash mid-write never leaves half a file.
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
       fs.renameSync(tmp, file);
+      this.pending = null;
     } catch (err) {
-      console.error('Could not save office state:', (err as Error).message);
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* the temporary file stays; the next write replaces it */
+      }
+      console.error(`Could not save office state${retry ? `; trying again in ${RETRY_MS / 1000} s` : ''}:`, (err as Error).message);
+      if (retry) {
+        this.timer = setTimeout(() => this.flush(), RETRY_MS);
+        this.timer.unref?.();
+      }
     }
   }
 }

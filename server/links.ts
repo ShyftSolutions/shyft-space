@@ -74,7 +74,14 @@ export class LinkEngine {
   }
 
   start(tickMs: number) {
-    this.timer = setInterval(() => this.update(), tickMs);
+    this.timer = setInterval(() => {
+      // One bad tick is logged; the next one runs as usual (an error thrown here would otherwise stop the server).
+      try {
+        this.update();
+      } catch (err) {
+        console.error('link tick failed:', err);
+      }
+    }, tickMs);
     this.logTimer = setInterval(() => {
       if (this.maxTickMs > 0) console.log(`link tick: last ${this.tickMs.toFixed(2)} ms, max ${this.maxTickMs.toFixed(2)} ms`);
       this.maxTickMs = 0;

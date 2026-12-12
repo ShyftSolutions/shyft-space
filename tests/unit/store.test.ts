@@ -49,14 +49,14 @@ describe('state store', () => {
     expect(fs.readFileSync(path.join(dir, kept[0]), 'utf8')).toBe('{not json');
   });
 
-  it('keeps a copy of a state file from a newer version instead of losing it on the next save', () => {
+  it('refuses to start from a state file a newer build wrote, and leaves it exactly as it is', () => {
     const newer = { ...sample(), version: STATE_VERSION + 1, somethingNew: [1, 2, 3] };
-    fs.writeFileSync(path.join(dir, 'office-state.json'), JSON.stringify(newer));
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(loadState(dir)).toEqual(emptyState());
-    const kept = fs.readdirSync(dir).filter((f) => f.startsWith(`office-state.json.v${STATE_VERSION + 1}-`));
-    expect(kept).toHaveLength(1);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, kept[0]), 'utf8'))).toEqual(newer);
+    const file = path.join(dir, 'office-state.json');
+    fs.writeFileSync(file, JSON.stringify(newer));
+    const before = fs.readFileSync(file, 'utf8');
+    expect(() => loadState(dir)).toThrow(/office-state\.json.*newer/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before); // desk claims and everything else untouched
+    expect(fs.readdirSync(dir)).toEqual(['office-state.json']); // nothing copied aside or replaced
   });
 
   it('writes the version it says it writes', () => {
@@ -94,9 +94,47 @@ describe('state store', () => {
     expect(Object.keys(loadState(dir).deskClaims)).toEqual([DESKS[1].id]);
   });
 
-  it('ignores an unknown version', () => {
+  it('refuses an unknown higher version', () => {
     fs.writeFileSync(path.join(dir, 'office-state.json'), JSON.stringify({ ...sample(), version: 99 }));
-    expect(loadState(dir)).toEqual(emptyState());
+    expect(() => loadState(dir)).toThrow(/office-state\.json/);
+  });
+
+  it('keeps the state when a write fails, tries again a few seconds later, and leaves no temporary file', () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = fs.writeFileSync;
+    let fail = true;
+    vi.spyOn(fs, 'writeFileSync').mockImplementation(((...args: Parameters<typeof fs.writeFileSync>) => {
+      if (fail) {
+        real(...args); // a partly written temporary file, then the disk fills up
+        throw new Error('ENOSPC');
+      }
+      return real(...args);
+    }) as typeof fs.writeFileSync);
+    const store = new StateStore(dir, 1000);
+    store.save(sample());
+    vi.advanceTimersByTime(1100);
+    expect(fs.readdirSync(dir)).toEqual([]); // no .tmp left behind
+    fail = false;
+    vi.advanceTimersByTime(5000);
+    expect(loadState(dir)).toEqual(sample());
+  });
+
+  it('makes a last attempt on flush after a failed write', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = fs.renameSync;
+    let fail = true;
+    vi.spyOn(fs, 'renameSync').mockImplementation(((...args: Parameters<typeof fs.renameSync>) => {
+      if (fail) throw new Error('EIO');
+      return real(...args);
+    }) as typeof fs.renameSync);
+    const store = new StateStore(dir);
+    store.save(sample());
+    store.flush();
+    expect(fs.readdirSync(dir)).toEqual([]);
+    fail = false;
+    store.flush(false); // what closing the server does
+    expect(loadState(dir)).toEqual(sample());
   });
 
   it('writes to a temporary file and renames it into place', () => {

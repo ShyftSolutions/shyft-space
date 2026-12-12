@@ -41,8 +41,17 @@ const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 
 function writeFile(file: string, data: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(data));
-  fs.renameSync(`${file}.tmp`, file);
+  try {
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(data));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (err) {
+    try {
+      fs.rmSync(`${file}.tmp`, { force: true });
+    } catch {
+      /* the temporary file stays; the next write replaces it */
+    }
+    throw err;
+  }
 }
 
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -153,6 +162,21 @@ export class ItemsStore {
     writeFile(path.join(this.dir, `${id}.json`), next);
     this.items.set(id, next);
     return { ok: true, item: publicRecord(next), old: publicRecord(cur) };
+  }
+
+  /**
+   * Takes back a `change` made with `keepOld` whose follow-up could not be saved: `id` is the kept version `version` again,
+   * in memory and in its file, and the kept copy of that version is gone. False when there is nothing to take back.
+   */
+  undoChange(id: string, version: number): boolean {
+    const key = `${id}@${version}`;
+    const old = this.older.get(key);
+    if (!old || !this.items.has(id)) return false;
+    writeFile(path.join(this.dir, `${id}.json`), old);
+    this.items.set(id, old);
+    this.older.delete(key);
+    fs.rmSync(path.join(this.dir, `${key}.json`), { force: true });
+    return true;
   }
 
   /** Throws away older versions nothing is pinned to, and all but the last few of the rest. `pinned` lists `item:<id>@<version>`, as a layout's `v` fields give them. */

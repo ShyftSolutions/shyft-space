@@ -64,6 +64,32 @@ describe('published layouts', () => {
   });
 });
 
+describe('safe saves', () => {
+  it('keeps the old office in memory and on disk when the write fails, and leaves no temporary file', () => {
+    const store = LayoutStore.load(dir);
+    const file = path.join(dir, 'layout.json');
+    const before = fs.readFileSync(file, 'utf8');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    expect(() => store.publish(smallOffice(), by)).toThrow('ENOSPC');
+    expect(store.current.rev).toBe(1);
+    expect(store.current.layout).toEqual(defaultLayout());
+    expect(store.history()).toHaveLength(1);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    expect(fs.readdirSync(dir)).toEqual(['layout.json']);
+  });
+
+  it('refuses to start from an office file a newer build wrote, and leaves it exactly as it is', () => {
+    const file = path.join(dir, 'layout.json');
+    const newer = JSON.stringify({ format: 2, rev: 7, current: { rev: 7, somethingNew: true } });
+    fs.writeFileSync(file, newer);
+    expect(() => LayoutStore.load(dir)).toThrow(/layout\.json.*newer/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(newer);
+    expect(fs.readdirSync(dir)).toEqual(['layout.json']); // nothing renamed aside or replaced
+  });
+});
+
 describe('drafts', () => {
   it('saves, loads and deletes a draft for one member', () => {
     const store = LayoutStore.load(dir);
