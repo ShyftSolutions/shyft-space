@@ -16,10 +16,12 @@ import { startServer, type RunningServer } from '../server/app';
 
 const TICK_BUDGET_MS = 20;
 
-// Open floor spots at least five tiles apart, so groups never merge into one conversation.
+// Open floor spots at least five tiles apart, so groups never merge into one conversation. Each one keeps the whole
+// 1.1-tile ring (and the body's width) clear of furniture, walls, desk pods and private meeting rooms, so the server
+// accepts every move and the whole ring stays in one open conversation.
 const SPOTS = [
-  { x: 16.5, y: 2.5 }, { x: 23.5, y: 2.5 }, { x: 16.5, y: 8.5 }, { x: 23.5, y: 8.5 },
-  { x: 20.5, y: 19.5 }, { x: 6.5, y: 20.5 }, { x: 33.5, y: 20.5 },
+  { x: 20.5, y: 2.5 }, { x: 3.0, y: 13.0 }, { x: 16.5, y: 8.5 }, { x: 23.5, y: 8.5 },
+  { x: 20.5, y: 19.5 }, { x: 6.5, y: 23.5 }, { x: 26.0, y: 14.0 },
 ];
 
 const args = process.argv.slice(2);
