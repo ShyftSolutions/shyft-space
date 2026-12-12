@@ -4,6 +4,7 @@ import { setStudioItems } from '../../shared/catalog';
 import { defaultLayout } from '../../shared/default-layout';
 import { cloneLayout, type Layout } from '../../shared/layout';
 import { SPAWN, compileDefault, isBlocking, setWorld } from '../../shared/map';
+import { ALLOWANCE_CAP } from '../../shared/movement';
 import type { Team } from '../../shared/protocol';
 import { itemDef, openSpots } from '../unit/fixtures/items';
 import { api, connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
@@ -211,6 +212,39 @@ describe('every move the server makes re-anchors the allowance', () => {
     expect(await accepted(ben, t.x, t.y)).toBe(true);
     const step = isBlocking(Math.floor(t.x + 0.2), Math.floor(t.y)) ? -0.2 : 0.2;
     expect(await accepted(ben, t.x + step, t.y)).toBe(true);
+  });
+
+  it('being moved far by a publish (the nearest free floor is more than the allowance away)', async () => {
+    await boot();
+    const ana = await join('Ana');
+    const ben = await join('Ben');
+    const P = { x: 20.5, y: 13.5 }; // the desk aisle
+    expect(await accepted(ben, P.x, P.y)).toBe(true);
+    await sleep(1100); // a full allowance
+    // Walls on every tile within 11 of P inside the outer border: the nearest free floor is 12 tiles away.
+    const block: [number, number][] = [];
+    for (let ty = 13 - 11; ty <= 13 + 11; ty++) for (let tx = 20 - 11; tx <= 20 + 11; tx++) block.push([tx, ty]);
+    const walled = withWalls(defaultLayout(), block);
+    // Only walls and floor: furniture may not stand in a wall, and the rooms cut off by the block would be unreachable.
+    walled.objects = [];
+    walled.rooms = [];
+    walled.pods = [];
+    walled.spawn = { x: 35, y: 13 }; // the default spawn is inside the block
+    const pub = await api(server!.port, ana, 'POST', '/api/publish', { baseRev: 1, layout: walled });
+    expect(pub.status).toBe(200);
+    const t = await ben.next('teleport', (m) => m.reason === 'layout');
+    expect(Math.hypot(t.x - P.x, t.y - P.y)).toBeGreaterThan(ALLOWANCE_CAP + 0.4);
+    expect(server!.moveStats()).toEqual({ wall: 0, speed: 0 }); // the server's own move is not a refusal
+    expect(await accepted(ben, t.x, t.y)).toBe(true);
+    const step = isBlocking(Math.floor(t.x + 0.2), Math.floor(t.y)) ? -0.2 : 0.2;
+    expect(await accepted(ben, t.x + step, t.y)).toBe(true);
+    // The speed check is still on: a jump of more than 11 tiles to other free floor is refused.
+    const far = { x: t.x < 20 ? 37.5 : 1.5, y: 13.5 };
+    expect(isBlocking(Math.floor(far.x), Math.floor(far.y))).toBe(false);
+    expect(Math.hypot(far.x - t.x, far.y - t.y)).toBeGreaterThan(11);
+    ben.at(far.x, far.y);
+    expect(await ben.next('teleport', (m) => m.reason === 'layout')).toMatchObject({ reason: 'layout' });
+    expect(server!.moveStats().speed).toBe(1);
   });
 
   it('being moved out of an item that became solid', async () => {

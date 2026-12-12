@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
 import { startServer } from '../../server/app';
+import type { ClientMsg } from '../../shared/protocol';
 import { connectClient, startTestServer, type TestClient } from './helpers';
 
 // Hostile or broken input from one client must never take the office down for everyone else.
@@ -14,6 +15,25 @@ let server: RunningServer;
 let clients: TestClient[] = [];
 let warn: MockInstance<typeof console.warn>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Every field name of every client message. */
+type FieldOf<T> = T extends unknown ? keyof T : never;
+// Both lists are checked by the compiler against the protocol: a new message type or field that is missing here fails
+// `npm run typecheck`.
+const TYPES: Record<ClientMsg['t'], true> = {
+  join: true, state: true, chat: true, media: true, rtc: true, status: true, statusPrefs: true, avatar: true,
+  desk: true, deskInvite: true, walkToDesk: true, knock: true, admit: true, ring: true, ringReply: true, wave: true,
+  jump: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
+  jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true,
+};
+const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
+  name: true, look: true, memberId: true, avatar: true, admin: true, x: true, y: true, a: true, mode: true,
+  moving: true, text: true, to: true, mic: true, cam: true, speaking: true, data: true, resume: true, kind: true,
+  preset: true, emoji: true, auto: true, until: true, autoMeeting: true, op: true, deskId: true, areaId: true,
+  allow: true, from: true, accept: true, reply: true, seq: true, item: true, on: true, audio: true, w: true, h: true,
+  shareId: true, strokeId: true, pts: true, end: true, keep: true, scope: true, url: true, id: true, len: true,
+  color: true, target: true, action: true, podId: true, memberIds: true, enabled: true,
+};
 
 /** Opens a bare socket (no join) and sends raw frames. */
 async function raw(port: number, frames: (string | Buffer)[], joinFirst = false) {
@@ -60,19 +80,19 @@ describe('malformed messages', () => {
   });
 
   it('survives every message type with fields of the wrong type, and no handler throws', async () => {
-    const types = [
-      'join', 'state', 'chat', 'media', 'rtc', 'status', 'avatar', 'desk', 'deskInvite', 'walkToDesk',
-      'knock', 'admit', 'ring', 'ringReply', 'wave', 'admin',
-    ];
-    const weird: unknown[] = [null, 0, -1, 1e308, 'x', 'x'.repeat(20_000), [], [null], {}, { a: { b: [] } }, true];
-    const fields = [
-      'name', 'look', 'memberId', 'avatar', 'admin', 'x', 'y', 'a', 'mode', 'moving', 'text', 'to', 'mic', 'cam',
-      'speaking', 'data', 'kind', 'until', 'op', 'deskId', 'areaId', 'allow', 'from', 'accept', 'reply', 'podId',
-      'memberIds', 'ids', 'id',
-    ];
-    // One connection per value, sending each type once: well under every per-connection limit, so no frame is dropped
-    // before its handler sees it.
-    const batches = weird.map((v) => types.map((t) => JSON.stringify(Object.fromEntries([['t', t], ...fields.map((f) => [f, v])]))));
+    const types = Object.keys(TYPES);
+    const fields = Object.keys(FIELDS);
+    // A long string in every field, sized so the whole frame stays under the server's limits (64 KiB a frame, 48 KiB for
+    // call setup): a bigger frame closes the socket before any handler sees it.
+    const long = 'x'.repeat(Math.floor(40_000 / fields.length));
+    const weird: unknown[] = [null, 0, -1, 1e308, 'x', long, [], [null], {}, { a: { b: [] } }, true];
+    // One connection per value and per chunk of 10 types, sending each type once: the shared limit for most message
+    // types is 20 a second per connection and each type's own limit is at least 1, so no frame is dropped before its
+    // handler sees it.
+    const frame = (t: string, v: unknown) => JSON.stringify(Object.fromEntries([['t', t], ...fields.map((f) => [f, v])]));
+    expect(Buffer.byteLength(frame('deskInvite', long))).toBeLessThan(48 * 1024);
+    const chunks = Array.from({ length: Math.ceil(types.length / 10) }, (_, i) => types.slice(i * 10, i * 10 + 10));
+    const batches = weird.flatMap((v) => chunks.map((chunk) => chunk.map((t) => frame(t, v))));
     // Same messages from an admin, so the admin-only branches are exercised too.
     const admin = await startTestServer({ adminToken: 'tok' });
     try {

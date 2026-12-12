@@ -58,11 +58,25 @@ export async function connectClient(
 
   const waitFor = <R>(find: () => R | undefined, timeoutMs: number, what: string): Promise<R> =>
     new Promise((resolve, reject) => {
-      const deadline = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), timeoutMs);
+      // The wait is counted in slices of at most 100 ms. A process that stood still for seconds (an overloaded machine)
+      // loses one slice, not the whole wait, so messages that were already on their way are still read.
+      let left = timeoutMs;
+      let last = Date.now();
+      let over = false;
+      const clock = setInterval(() => {
+        const now = Date.now();
+        left -= Math.min(100, now - last);
+        last = now;
+        if (left > 0) return;
+        clearInterval(clock);
+        over = true;
+        reject(new Error(`timed out waiting for ${what}`));
+      }, 25);
       const check = () => {
+        if (over) return; // a wait that has timed out takes no later message
         const r = find();
         if (r !== undefined) {
-          clearTimeout(deadline);
+          clearInterval(clock);
           resolve(r);
         } else {
           waiters.push(check);

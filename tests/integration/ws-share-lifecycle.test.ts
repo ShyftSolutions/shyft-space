@@ -61,6 +61,19 @@ describe('screen share lifecycle', () => {
     await b.next('links', (m) => !m.conversation?.shares);
   });
 
+  it('still sees the share end when the machine stands still for two seconds in the middle of the wait', async () => {
+    const { a, b } = await pair('Pause');
+    a.send(START);
+    await a.next('shareState', (m) => m.on);
+    await b.next('links', (m) => !!m.conversation?.shares?.length);
+    a.at(38.5, 17.5);
+    const ended = a.next('shareState', (m) => !m.on);
+    // The whole process stands still, as on an overloaded machine: longer than the wait's 2 seconds.
+    const until = Date.now() + 2100;
+    while (Date.now() < until);
+    expect(await ended).toMatchObject({ on: false, reason: 'left' });
+  });
+
   it('refuses a share from someone alone on the open floor, without registering it', async () => {
     const solo = await connectClient(server.port, 'Solo');
     const other = await connectClient(server.port, 'SoloWatcher');
