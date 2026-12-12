@@ -119,8 +119,8 @@ const MIME: Record<string, string> = {
 const MAX_RTC_BYTES = 48 * 1024;
 /** Per connection, per second. */
 const PER_SECOND = {
-  /** Call setup: a full meeting sends a burst of offers and candidates, nothing like this much. */
-  rtc: { count: 200, weight: 1024 * 1024 },
+  /** Call setup: someone joining a 50-person meeting sends an answer and a dozen candidates to each, about 650 in the first second. The size limit is the real guard. */
+  rtc: { count: 1000, weight: 1024 * 1024 },
   /** Character changes: each is a broadcast and a save. */
   avatar: { count: 4 },
   /** Starting, stopping or resizing a screen share. */

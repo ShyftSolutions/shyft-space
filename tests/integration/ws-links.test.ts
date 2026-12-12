@@ -60,14 +60,14 @@ describe('proximity links', () => {
     expect(await b.quiet('rtc', 300)).toHaveLength(0);
   });
 
-  it('relays at most 200 call-setup messages per second from one connection', async () => {
+  it('relays at most 1000 call-setup messages per second from one connection', async () => {
     const a = await join('A3r');
     const b = await join('B3r', 17.5);
     await a.untilLinks((l) => l.some((x) => x.peer === b.id));
-    for (let i = 0; i < 260; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
+    for (let i = 0; i < 1100; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
     await b.quiet('rtc', 400);
     expect(b.all('rtc').length).toBeGreaterThan(0);
-    expect(b.all('rtc').length).toBeLessThanOrEqual(200);
+    expect(b.all('rtc').length).toBeLessThanOrEqual(1000);
   });
 
   it('puts a third player who walks into range of either participant in the same conversation', async () => {
