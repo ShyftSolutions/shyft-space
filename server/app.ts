@@ -38,6 +38,7 @@ import { Cooldown, RateWindow, type Limit } from './rate';
 import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
 import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
+import { originAllowed } from './origin';
 
 export interface ServerOptions {
   port: number;
@@ -69,6 +70,8 @@ export interface ServerOptions {
   pingMs?: number;
   /** Phase lengths for Office Arena; tests shorten them. */
   arenaTimings?: Timings;
+  /** Web origins allowed to connect besides the office's own address (ALLOWED_ORIGINS, for a proxy that rewrites Host). */
+  allowedOrigins?: string[];
   /** Fixed team spawn points for Office Arena, instead of ones worked out from the layout. For tests. */
   arenaSpawns?: Record<'blue' | 'orange', { x: number; y: number }[]>;
   /** How often Jam Rooms are ticked and how long the gap between songs is; tests shorten both. */
@@ -223,7 +226,20 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     fs.createReadStream(file).pipe(res);
   }
 
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
+  // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
+  const allowedOrigins = opts.allowedOrigins ?? [];
+  const refusedOrigins = new Set<string>();
+  const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
+    const origin = info.req.headers.origin;
+    const host = info.req.headers.host;
+    if (originAllowed(origin, host, allowedOrigins)) return done(true);
+    if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
+      refusedOrigins.add(origin);
+      console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
+    }
+    done(false, 403);
+  };
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient });
   const conns = new Map<WebSocket, Conn>();
   const byId = new Map<string, Conn>();
   const sessions = new Map<string, Conn>();

@@ -287,13 +287,17 @@ export class OfficeState {
   }
 
   /**
-   * Call after a player's position changed. A lock ends when its owner leaves the desk area.
+   * Call after a player's position changed. A lock ends when its owner leaves the desk area in every tab they have open.
    * Returns true when something changed that everyone should see.
    */
   afterMove(p: OfficePlayer): boolean {
     const deskId = this.deskOf(p.memberId);
-    if (deskId && this.locked.has(deskId) && deskAt(p.x, p.y)?.id !== deskId) return this.unlock(p.memberId);
-    return false;
+    if (!deskId || !this.locked.has(deskId) || deskAt(p.x, p.y)?.id === deskId) return false;
+    // The same member may be online in several tabs: the desk stays locked while any of them is still at it.
+    for (const other of this.players()) {
+      if (other.memberId === p.memberId && deskAt(other.x, other.y)?.id === deskId) return false;
+    }
+    return this.unlock(p.memberId);
   }
 
   podMode(podId: string): PodMode {

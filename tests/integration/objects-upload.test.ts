@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import zlib from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
 import { setCustomObjects } from '../../shared/catalog';
 import { defaultLayout } from '../../shared/default-layout';
@@ -23,6 +24,53 @@ function sheetPng(meta = META, size = expectedSize(meta)): string {
     }
   }
   return PNG.sync.write(png).toString('base64');
+}
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc = (b: Buffer) => {
+  let c = 0xffffffff;
+  for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const chunk = (type: string, data: Buffer) => {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32BE(crc(body));
+  return Buffer.concat([len, body, sum]);
+};
+/** A hand-made 8-bit RGBA PNG: any header size, interlaced or not, with the given (uncompressed) image data. */
+function rawPng(width: number, height: number, interlace: boolean, raw: Buffer): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[12] = interlace ? 1 : 0;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+/** The same sheet as sheetPng, written Adam7-interlaced (pngjs only writes plain files). */
+function interlacedSheetPng(meta = META): string {
+  const plain = PNG.sync.read(Buffer.from(sheetPng(meta), 'base64'));
+  const { width, height, data } = plain;
+  const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+  const rows: Buffer[] = [];
+  for (const [x0, y0, dx, dy] of passes) {
+    if (x0 >= width || y0 >= height) continue;
+    for (let y = y0; y < height; y += dy) {
+      const row: number[] = [0];
+      for (let x = x0; x < width; x += dx) row.push(...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4));
+      rows.push(Buffer.from(row));
+    }
+  }
+  return rawPng(width, height, true, Buffer.concat(rows)).toString('base64');
 }
 
 let server: RunningServer | undefined;
@@ -82,6 +130,60 @@ describe('uploading a custom object', () => {
     expect((await upload(a, sheetPng(), { ...META, height: 60 })).body.errors).toEqual(['bad-height']);
     expect((await upload(a, Buffer.from('not a png').toString('base64'))).body.errors).toEqual(['not-png']);
     expect((await api(server!.port, a, 'POST', '/api/objects', { meta: META })).status).toBe(400);
+  });
+
+  it('refuses a file whose header claims a different size without decoding it', async () => {
+    const a = await join('Ana');
+    // 10,000 × 10,000 claimed, a few KB sent: today the decoder would spend seconds and hundreds of MB on it.
+    const liar = rawPng(10_000, 10_000, false, Buffer.alloc(4 * 1024 * 1024));
+    const read = vi.spyOn(PNG.sync, 'read');
+    try {
+      const t0 = performance.now();
+      const r = await upload(a, liar.toString('base64'));
+      expect(r).toMatchObject({ status: 400, body: { error: 'bad-sheet', errors: ['bad-size:64x160'] } });
+      expect(performance.now() - t0).toBeLessThan(500);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('refuses an interlaced file whose data is far bigger than its honest size says', async () => {
+    const a = await join('Ana');
+    const { width, height } = expectedSize(META);
+    const bomb = rawPng(width, height, true, Buffer.alloc(64 * 1024 * 1024));
+    expect(bomb.length).toBeLessThan(512 * 1024);
+    const read = vi.spyOn(PNG.sync, 'read');
+    try {
+      const r = await upload(a, bomb.toString('base64'));
+      expect(r).toMatchObject({ status: 400, body: { error: 'bad-sheet', errors: ['not-png'] } });
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('refuses a file with a second header chunk that claims a different size', async () => {
+    const a = await join('Ana');
+    const { width, height } = expectedSize(META);
+    const honest = rawPng(width, height, false, Buffer.alloc(0));
+    const liar = rawPng(10_000, 10_000, false, Buffer.alloc(0));
+    // Signature + honest IHDR (8 + 25 bytes), then the lying file's IHDR, IDAT and IEND.
+    const both = Buffer.concat([honest.subarray(0, 33), liar.subarray(8)]);
+    const read = vi.spyOn(PNG.sync, 'read');
+    try {
+      const r = await upload(a, both.toString('base64'));
+      expect(r).toMatchObject({ status: 400, body: { error: 'bad-sheet', errors: ['not-png'] } });
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('still accepts a valid interlaced sheet', async () => {
+    const a = await join('Ana');
+    const r = await upload(a, interlacedSheetPng());
+    expect(r.status).toBe(201);
   });
 
   it('refuses guests', async () => {

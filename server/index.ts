@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { startServer } from './app';
 import { drafterFromEnv } from './helper';
+import { parseAllowedOrigins } from './origin';
 
 const ice: { urls: string | string[]; username?: string; credential?: string }[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -21,6 +22,7 @@ const server = await startServer({
   dataDir: path.join(root, 'data'),
   spritesDir: path.join(root, 'sprites'),
   adminToken: process.env.ADMIN_TOKEN,
+  allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
   ice,
   // The item helper is only available when an admin has set ITEM_AI_KEY (see README, Furnishing the office).
   drafter: helper.drafter,

@@ -123,6 +123,34 @@ describe('desk ownership', () => {
     expect(Math.floor(t.x) === 6 && Math.floor(t.y) === 12).toBe(false); // A is sitting in the chair
   });
 
+  it('keeps the desk locked, invitations and all, when the owner moves in another tab', async () => {
+    const idA = uuid();
+    const idB = uuid();
+    const a = await join('A', SEAT, { memberId: idA });
+    a.send({ t: 'desk', op: 'claim', deskId: DESK });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.owner?.memberId === idA));
+    a.send({ t: 'desk', op: 'lock' });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.locked));
+    const b = await join('B', { x: 20.5, y: 19.5 }, { memberId: idB });
+    a.send({ t: 'deskInvite', memberId: idB });
+    await b.next('notify', (m) => m.kind === 'deskInvite');
+
+    // A's second tab walks around the lobby: the tab at the desk is still there, so nothing changes.
+    const a2 = await join('A', { x: 20.5, y: 19.5 }, { memberId: idA });
+    a2.at(21.5, 19.5);
+    a2.at(22.5, 19.5);
+    await wait(150);
+    const desk = () => a.all('office').at(-1)!.desks.find((d) => d.id === DESK)!;
+    expect(desk().locked).toBe(true);
+    b.send({ t: 'walkToDesk', deskId: DESK });
+    const t = await b.next('teleport');
+    expect(deskAt(t.x, t.y)?.id).toBe(DESK);
+
+    // Once no tab of A's is at the desk, it unlocks as before.
+    a.at(20.5, 19.5);
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && !d.locked));
+  });
+
   it('keeps claims across a server restart', async () => {
     const idA = uuid();
     const dataDir = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'shyft-restart-'));
