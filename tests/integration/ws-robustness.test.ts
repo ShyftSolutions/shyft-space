@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
 import { startServer } from '../../server/app';
@@ -12,7 +12,7 @@ import { connectClient, startTestServer, type TestClient } from './helpers';
 
 let server: RunningServer;
 let clients: TestClient[] = [];
-let warn: ReturnType<typeof vi.spyOn>;
+let warn: MockInstance<typeof console.warn>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Opens a bare socket (no join) and sends raw frames. */
