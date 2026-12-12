@@ -53,6 +53,11 @@ export interface ServerOptions {
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
   /** How often links are recomputed regardless of movement. */
   tickMs?: number;
+  /**
+   * Moves within the same area and desk, and changes of who is talking, recompute links at most once per this many ms
+   * (the first at once, the rest together at the end of the window). Default 50; 0 recomputes on every one.
+   */
+  linkCoalesceMs?: number;
   /** Most custom-object uploads one member may make in a minute. Default 10. */
   uploadsPerMinute?: number;
   /** Least time between one member's publishes. Default 2 s. */
@@ -459,6 +464,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
+    coalesceMs: opts.linkCoalesceMs ?? 50,
   });
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
@@ -499,8 +505,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     // Contexts are counted once per tick so this stays linear in the number of players.
     const contexts = new Map<string, string>();
     const perArea = new Map<string, number>();
+    const input = office.linkInput(); // once: it walks every locked desk and every person
     for (const c of conns.values()) {
-      const ctx = positionContext(c.p.x, c.p.y, c.p.id, office.linkInput());
+      const ctx = positionContext(c.p.x, c.p.y, c.p.id, input);
       contexts.set(c.p.id, ctx);
       if (ctx.startsWith('area:')) perArea.set(ctx, (perArea.get(ctx) ?? 0) + 1);
     }
@@ -912,6 +919,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         return;
       }
       const before = areaAt(me.x, me.y)?.id ?? null;
+      const deskBefore = deskAt(me.x, me.y)?.id ?? null;
       if (moved) conn.placed = true;
       if (allowance) {
         conn.allowance = allowance;
@@ -931,9 +939,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         syncJam(conn);
         broadcastOffice();
       }
-      if (office.afterMove(me)) broadcastOffice(); // leaving your desk unlocks it
+      const unlocked = office.afterMove(me);
+      if (unlocked) broadcastOffice(); // leaving your desk unlocks it
       broadcast({ t: 'state', id: me.id, x: me.x, y: me.y, a: me.a, mode: me.mode, moving: me.moving }, ws);
-      links.update();
+      // A step into or out of an area or a desk can cross a privacy edge: its links are worked out at once, before any
+      // call setup that follows. Steps within the same place are batched in busy moments (linkCoalesceMs).
+      if (unlocked || before !== after || deskBefore !== (deskAt(me.x, me.y)?.id ?? null)) links.update();
+      else links.markDirty();
     } else if (msg.t === 'jump') {
       // Only for show, but still limited: one jump at a time per person, told to everyone who is sent their moves.
       if (!jumpCooldown.ready(me.id)) return;
@@ -1106,7 +1118,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       me.cam = !!msg.cam && !off;
       if (msg.speaking !== undefined) {
         links.noteSpeaking(me.id, !!msg.speaking);
-        links.update();
+        links.markDirty();
       }
       broadcast({ t: 'presence', id: me.id, mic: me.mic, cam: me.cam, ...(msg.speaking === undefined ? {} : { speaking: !!msg.speaking }) }, ws);
     } else if (msg.t === 'status') {

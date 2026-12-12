@@ -51,6 +51,10 @@ export class LinkEngine {
   private peakMs = 0;
   private timer: NodeJS.Timeout | undefined;
   private logTimer: NodeJS.Timeout | undefined;
+  /** When the last recompute started (any kind), and the recompute waiting for the end of that window, if any. */
+  private lastRunAt = -Infinity;
+  private pending: NodeJS.Timeout | undefined;
+  private coalesceMs: number;
 
   private opts: { maxOpen?: number };
   private office: () => OfficeInput;
@@ -66,9 +70,12 @@ export class LinkEngine {
       office?: () => OfficeInput;
       /** The running screen shares of these players, oldest first. */
       shares?: (members: string[]) => ShareInfo[];
+      /** See `markDirty`. 0 recomputes on every change. */
+      coalesceMs?: number;
     } = {},
   ) {
     this.opts = { maxOpen: inputs.maxOpen };
+    this.coalesceMs = inputs.coalesceMs ?? 0;
     this.office = inputs.office ?? (() => ({}));
     this.shares = inputs.shares ?? (() => []);
   }
@@ -93,6 +100,32 @@ export class LinkEngine {
   stop() {
     clearInterval(this.timer);
     clearInterval(this.logTimer);
+    clearTimeout(this.pending);
+    this.pending = undefined;
+  }
+
+  /**
+   * For changes that cannot move anyone across a boundary (a step within the same area and desk, a change of who is
+   * talking): recomputes at once when none ran in the last `coalesceMs`, otherwise once at the end of that window, so a
+   * busy office does one recompute for many moves and the last state always gets one. A quiet office (fewer than one
+   * change per window) behaves exactly as with `update()`.
+   */
+  markDirty() {
+    if (this.pending) return;
+    const wait = this.lastRunAt + this.coalesceMs - Date.now();
+    if (wait <= 0) {
+      this.update();
+      return;
+    }
+    // From its own timer, outside any handler: a throw is logged here, and update() has already cleared `pending`.
+    this.pending = setTimeout(() => {
+      try {
+        this.update();
+      } catch (err) {
+        console.error('links failed:', err);
+      }
+    }, wait);
+    this.pending.unref?.();
   }
 
   /** How long a recompute takes: the last one, and the slowest since the engine started. */
@@ -126,6 +159,10 @@ export class LinkEngine {
   }
 
   update() {
+    // Any recompute starts a new window and covers a pending one.
+    clearTimeout(this.pending);
+    this.pending = undefined;
+    this.lastRunAt = Date.now();
     const t0 = performance.now();
     this.beforeUpdate();
     const players = this.players();
