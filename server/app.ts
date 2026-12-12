@@ -317,7 +317,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(200, { 'content-type': 'text/plain' }).end('Shyft Office server is running. Use `npm run dev` and open the Vite URL.');
       return;
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+    // The page is always checked for a new version; Vite's hashed assets never change under their name.
+    const headers: Record<string, string> = { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' };
+    if (file === path.join(distDir, 'index.html')) headers['cache-control'] = 'no-cache';
+    else if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = 'public, max-age=31536000, immutable';
+    res.writeHead(200, headers);
     // A file that cannot be read (removed mid-request, a disk error) ends this one response, not the server.
     fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
