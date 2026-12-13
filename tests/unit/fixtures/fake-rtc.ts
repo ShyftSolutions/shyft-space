@@ -15,6 +15,9 @@
  * - ICE: a pair is `connected` when both are stable, each holds the other's current creds, at least one candidate of the
  *   current creds arrived in either direction and `net.up`. `net.cut()` moves connected pcs to `disconnected`, then
  *   `failed` after 10 s; `net.restore()` lets pairs whose creds still match reconnect with no signalling.
+ * - An answer from a connection that no longer exists is applied like any other, and counted (`stats.staleAnswers`): the
+ *   fake heals most stale traffic by itself (its renegotiation after an answer repairs a wrong remote description), so
+ *   the count is what pins "an old connection's answer must not reach a new one".
  * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
  *
  * What it cannot show: Chrome's slot matching (`slotOf`), real ICE, SDP. Quickstart scenarios 2 to 5 (a share that the other
@@ -33,6 +36,8 @@ export interface RtcStats {
   created: number;
   firstOfferRollbacks: number;
   restartIce: number;
+  /** Answers applied that came from a connection that no longer exists: what stale traffic from before a flap looks like. */
+  staleAnswers: number;
 }
 
 function parseSdp(sdp: string): { pc: number; creds: number } {
@@ -153,7 +158,7 @@ export class FakeNet {
 
 export class FakePc {
   static net = new FakeNet();
-  static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0 };
+  static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   private static nextId = 1;
 
   readonly id = FakePc.nextId++;
@@ -245,6 +250,8 @@ export class FakePc {
         this.signalingState = 'have-remote-offer';
       } else {
         if (this.signalingState !== 'have-local-offer') throw invalidState(`cannot set an answer in ${this.signalingState}`);
+        const from = FakePc.net.byId(parsed.pc);
+        if (!from || from.closed) FakePc.stats.staleAnswers++;
         this.remoteDescription = { type: d.type, sdp: d.sdp };
         this.signalingState = 'stable';
         this.ownSlotsNegotiated = true;
@@ -326,7 +333,7 @@ export class FakePc {
 /** Puts the fakes where `MeshTransport` looks for browser objects. Call `uninstallFakeRtc()` after each test. */
 export function installFakeRtc(): { net: FakeNet; stats: RtcStats } {
   FakePc.net = new FakeNet();
-  FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0 };
+  FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('MediaStream', FakeMediaStream);
   vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => undefined });
