@@ -80,6 +80,48 @@ describe('the z-index scale', () => {
   });
 });
 
+/** The bodies of every `@media … { … }` block, found by matching braces. */
+function mediaBlocks(text: string): string[] {
+  const out: string[] = [];
+  const re = /@media[^{]*\{/g;
+  while (re.exec(text)) {
+    let depth = 1;
+    let i = re.lastIndex;
+    while (i < text.length && depth > 0) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') depth--;
+      i++;
+    }
+    out.push(text.slice(re.lastIndex, i - 1));
+    re.lastIndex = i;
+  }
+  return out;
+}
+
+describe('the zones place the pieces; no special case does', () => {
+  const placed = ['#topright', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#buildBtn', '#help'];
+  const placing = /(^|[;\s{])(top|right|bottom|left|inset|max-height)\s*:/;
+  const mentions = (selector: string) =>
+    selector.split(',').some((part) => placed.some((id) => new RegExp(`${id}(?![\\w-])`).test(part)));
+
+  it('no `body:has(` rule sets an offset or a max-height on them', () => {
+    const bad = rules(css).filter((r) => /body:has\(/.test(r.selector) && mentions(r.selector) && placing.test(r.body));
+    expect(bad.map((r) => r.selector)).toEqual([]);
+  });
+
+  it('no @media rule sets an offset or a max-height on them', () => {
+    const bad = mediaBlocks(css)
+      .flatMap((block) => rules(block))
+      .filter((r) => mentions(r.selector) && placing.test(r.body));
+    expect(bad.map((r) => r.selector)).toEqual([]);
+  });
+
+  it('the music card has no left, right or bottom rule (the grid and its class place it)', () => {
+    const bad = rules(css).filter((r) => /#jamCard(?![\w-])/.test(r.selector) && /(^|[;\s{])(left|right|bottom|inset)\s*:/.test(r.body));
+    expect(bad.map((r) => r.selector)).toEqual([]);
+  });
+});
+
 describe('the overlay markup (index.html)', () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const at = (needle: string) => html.indexOf(needle);

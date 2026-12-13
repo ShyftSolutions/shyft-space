@@ -238,7 +238,6 @@ select {
   flex-direction: column;
   gap: 8px;
 }
-body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
 #statusPanel .head { font: 800 12px/1.4 var(--font); color: var(--muted); }
 #statusPanel .kinds { display: flex; flex-direction: column; gap: 4px; }
 #statusPanel .kinds button { display: flex; align-items: center; text-align: left; }
@@ -274,7 +273,6 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
   flex-direction: column;
   gap: 8px;
 }
-body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #adminPanel .head { font: 800 12px/1.4 var(--font); color: var(--muted); }
 #adminPanel .sys { color: var(--muted); }
 #adminPanel .group { display: flex; flex-direction: column; gap: 2px; }
@@ -333,12 +331,6 @@ body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #viewToggle button { background: transparent; padding: 6px 14px; }
 #viewToggle button:hover { background: var(--line); }
 #viewToggle button.on { background: var(--accent); color: var(--ink); }
-body:has(#viewToggle [data-mode='3d'].on) #topright { top: 140px; }
-/* Where the top bar wraps to two rows, the admin panel starts under the second row instead of on it. */
-@media (max-width: 1150px) {
-  body:has(#viewToggle [data-mode='2d'].on) #adminPanel { top: 122px; }
-  body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 246px; }
-}
 
 /* Mic and camera as icon buttons: filled when on, muted red with a slash when off. */
 button.icon { display: grid; place-items: center; padding: 6px 9px; text-decoration: none; }
@@ -597,7 +589,6 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 @media (max-width: 700px) {
   #callPanel { top: 56px; }
   #help { display: none; }
-  #people { max-height: 22vh; }
 }
 #builderPanel .items { display: flex; flex-direction: column; gap: 8px; }
 #builderPanel .groups { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -712,7 +703,6 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #arenaPanel .head { font: 800 14px/1.2 var(--font); }
 #arenaPanel .sys { font-size: 12px; color: var(--muted); }
 #arenaPanel .arenaTeam { font-size: 12px; font-weight: 700; }
-body:has(#viewToggle [data-mode='3d'].on) #arenaPanel { top: 196px; }
 #arenaBanner {
   top: 64px;
   left: 50%;
