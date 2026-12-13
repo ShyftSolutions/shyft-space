@@ -131,6 +131,27 @@ export async function shareScreen(): Promise<ShareResult> {
   return { ok: true, video, audio: stream.getAudioTracks()[0] ?? null, w: width, h: height };
 }
 
+/** Plain-words help for a camera or microphone that could not start (shown in the chat as a system line). */
+const SECURE_ADDRESS_HELP =
+  'Camera and microphone only work on a secure address: open the office with https, or on this computer at localhost. You can still chat and walk around.';
+
+/**
+ * Browsers only offer cameras and microphones on a secure address (https, or localhost). On plain http at a LAN
+ * address `navigator.mediaDevices` does not exist, so say so before asking.
+ */
+export function deviceSupportError(env: { isSecureContext: boolean; mediaDevices?: { getUserMedia?: unknown } }): 'insecure' | undefined {
+  return env.isSecureContext && typeof env.mediaDevices?.getUserMedia === 'function' ? undefined : 'insecure';
+}
+
+export function deviceHelp(error?: string): string {
+  if (error === 'insecure' || error === 'TypeError') return SECURE_ADDRESS_HELP;
+  if (error === 'NotAllowedError') {
+    return 'Camera or microphone access is blocked. Allow it in your browser site settings (the icon by the address bar) and try again. You can still chat and stay in the conversation.';
+  }
+  if (error === 'NotFoundError') return 'No camera or microphone was found. You can still chat and stay in the conversation.';
+  return 'Could not start your camera or microphone.';
+}
+
 /** One RTCPeerConnection per linked peer, using the "perfect negotiation" pattern. */
 export class MeshTransport implements MediaTransport {
   onSignalOut: (to: string, data: unknown) => void = () => {};
@@ -204,6 +225,13 @@ export class MeshTransport implements MediaTransport {
 
   async setLocal(state: { mic: boolean; cam: boolean }) {
     let error: string | undefined;
+    if ((state.mic && !this.audioTrack) || (state.cam && !this.videoTrack)) {
+      const unsupported = deviceSupportError({ isSecureContext: window.isSecureContext, mediaDevices: navigator.mediaDevices });
+      if (unsupported) {
+        this.onChange();
+        return { ok: false, error: unsupported };
+      }
+    }
     if (state.mic && !this.audioTrack) {
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });

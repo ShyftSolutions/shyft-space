@@ -11,7 +11,7 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { CallPanel, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
-import { MeshTransport, shareScreen } from './media';
+import { MeshTransport, deviceHelp, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
@@ -596,15 +596,6 @@ chatScopeBtn.onclick = () => {
 function updateChatScope() {
   chatScopeBtn.hidden = !(conversation && conversation.context === 'open');
   chatScopeBtn.textContent = chatTo === 'nearby' ? 'Nearby' : 'Office';
-}
-
-function deviceHelp(error?: string) {
-  if (error === 'NotAllowedError') {
-    return 'Camera or microphone access is blocked. Allow it in your browser site settings (the icon by the address bar) and try again. You can still chat and stay in the conversation.';
-  }
-  if (error === 'NotFoundError') return 'No camera or microphone was found. You can still chat and stay in the conversation.';
-  if (error === 'TypeError') return 'Camera and microphone need a secure connection (https, or localhost).';
-  return 'Could not start your camera or microphone.';
 }
 
 let wantMic = false;
