@@ -170,7 +170,8 @@ body.building #deskLookPanel { display: none; }
 #notices {
   position: fixed;
   right: 16px;
-  bottom: 112px;
+  /* Above the Build button (bottom 112 + about 38 tall + 8 gap), so no notice covers it. */
+  bottom: 158px;
   width: min(320px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
@@ -228,9 +229,9 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
 .person .st { width: 8px; height: 8px; margin-left: -2px; }
 .person .what { color: var(--muted); font-size: 13px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .acts { margin-left: auto; display: flex; gap: 4px; }
-/* Three buttons must not make the list wider: the buttons take at least the room Wave and Ring took before (their width
-   is all this adds to the row) and any space left on the name line; Go to wraps under them, right-aligned. */
-.person .acts { flex: 1 0 92px; min-width: 92px; contain: inline-size; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
+/* Three buttons must not make the list wider: the buttons take the room Wave and Ring need side by side (about 97 px with
+   their gap, as on main) and any space left on the name line; Go to wraps under them, right-aligned. */
+.person .acts { flex: 1 0 97px; min-width: 97px; contain: inline-size; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .person .acts button { font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); }
 
 #adminPanel {
