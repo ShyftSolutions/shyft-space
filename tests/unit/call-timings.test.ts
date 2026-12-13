@@ -345,8 +345,7 @@ describe('routeKind', () => {
   it('Firefox: a nominated, succeeded pair without selected still counts', () => {
     const reports = firefox('host', 'host').map((r) => {
       if (r.id !== 'CPb') return r;
-      const { selected: _s, ...rest } = r;
-      return rest;
+      return { ...r, selected: undefined };
     });
     expect(routeKind(reports)).toBe('direct');
   });
