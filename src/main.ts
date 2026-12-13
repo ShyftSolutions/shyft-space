@@ -15,7 +15,7 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, blocked, closeDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
@@ -1301,7 +1301,7 @@ onWorldChange((w) => {
   if (!builder.active) renderer2d.setWorld(w);
   raycaster.rebuild();
   hoverDesk = null;
-  closeDeskCard();
+  refreshDeskCard();
   lastPeopleKey = '';
 });
 

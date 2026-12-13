@@ -958,9 +958,15 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       } else if (msg.op === 'unclaim') {
         office.unclaim(me.memberId);
       } else if (msg.op === 'lock') {
+        const from = positionContext(me.x, me.y, me.id, office.linkInput());
         const r = office.lock(me);
         if (!r.ok) return fail(r.error);
+        // The owner did not move and locking only narrows who can see: their own share goes on in the desk's new
+        // context (who sees it still follows the links). Anyone else's share at the desk is left to the rules, as before.
+        shares.rebase(me.id, from, positionContext(me.x, me.y, me.id, office.linkInput()));
       } else if (msg.op === 'unlock') {
+        // Unlocking widens the audience, so a share never carries over it: it ends, as a share begun behind the lock
+        // must never reach the neighbours.
         office.unlock(me.memberId);
       } else {
         return;

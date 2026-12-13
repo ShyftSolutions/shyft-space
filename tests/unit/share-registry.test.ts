@@ -110,4 +110,14 @@ describe('drawing on a share', () => {
     r.stop('a');
     expect(r.byId(id)).toBeUndefined();
   });
+
+  it('moves a share to a new context only from the one it is still in', () => {
+    const r = new ShareRegistry();
+    r.start('a', spec, 'open', [], 1);
+    expect(r.rebase('a', 'area:room-a', 'desk:d1')).toBe(false); // already left its origin: not moved
+    expect(r.rebase('a', 'open', 'desk:d1')).toBe(true);
+    expect(r.sweep(() => place({ context: 'desk:d1', inConversation: false, atDesk: true }))).toEqual([]);
+    expect(r.sweep(() => place({ context: 'open', inConversation: false, atDesk: true }))).toEqual([{ sharer: 'a', reason: 'left' }]);
+    expect(r.rebase('nobody', 'open', 'open')).toBe(false);
+  });
 });

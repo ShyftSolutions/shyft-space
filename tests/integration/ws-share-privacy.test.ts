@@ -152,3 +152,78 @@ describe('a screen share stays inside its conversation', () => {
     expect(await a.quiet('rtc', 300)).toHaveLength(0);
   });
 });
+
+describe('a share started alone at your own desk', () => {
+  const atOwnDesk = async () => {
+    const idA = uuid();
+    const idB = uuid();
+    const a = await join('A', SEAT, { memberId: idA });
+    const b = await join('B', FAR, { memberId: idB });
+    const c = await join('C', FAR, { memberId: uuid() });
+    a.send({ t: 'desk', op: 'claim', deskId: DESK });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.owner?.memberId === idA));
+    a.send(START);
+    const started = await a.next('shareState');
+    expect(started.on).toBe(true);
+    return { a, b, c, idB };
+  };
+
+  it('keeps running when the owner locks the desk, and reaches a guest invited in, never the neighbour', async () => {
+    const { a, b, c, idB } = await atOwnDesk();
+    a.send({ t: 'desk', op: 'lock' });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.locked));
+    await wait(400);
+    expect(a.all('shareState').filter((m) => !m.on)).toEqual([]);
+
+    const before = c.all('links').length;
+    a.send({ t: 'deskInvite', memberId: idB });
+    await b.next('notify', (m) => m.kind === 'deskInvite');
+    b.at(BEHIND.x, BEHIND.y);
+    const seen = await b.next('links', (m) => !!m.conversation?.shares?.length);
+    expect(seen.conversation?.shares?.[0].sharer).toBe(a.id);
+    for (let i = 0; i < 6; i++) {
+      c.at(NEXT_DOOR[i % 2].x, NEXT_DOOR[i % 2].y);
+      await wait(60);
+    }
+    expect(sharesOf(c, before)).toEqual([]);
+    expect(a.all('shareState').filter((m) => !m.on)).toEqual([]);
+  });
+
+  it('ends when the owner unlocks the desk again: a share never carries over to a wider audience', async () => {
+    const { a } = await atOwnDesk();
+    a.send({ t: 'desk', op: 'lock' });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.locked));
+    a.send({ t: 'desk', op: 'unlock' });
+    expect(await a.next('shareState', (m) => !m.on)).toMatchObject({ on: false, reason: 'left' });
+  });
+
+  it('a share begun behind the lock ends on unlock and never reaches the neighbour', async () => {
+    const idA = uuid();
+    const a = await join('A', SEAT, { memberId: idA });
+    const c = await join('C', FAR, { memberId: uuid() });
+    a.send({ t: 'desk', op: 'claim', deskId: DESK });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.owner?.memberId === idA));
+    a.send({ t: 'desk', op: 'lock' });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.locked));
+    a.send(START);
+    expect((await a.next('shareState')).on).toBe(true);
+    c.at(NEXT_DOOR[0].x, NEXT_DOOR[0].y);
+    await wait(200);
+    const before = c.all('links').length;
+    a.send({ t: 'desk', op: 'unlock' });
+    expect(await a.next('shareState', (m) => !m.on)).toMatchObject({ on: false, reason: 'left' });
+    for (let i = 0; i < 6; i++) {
+      c.at(NEXT_DOOR[i % 2].x, NEXT_DOOR[i % 2].y);
+      await wait(60);
+    }
+    expect(sharesOf(c, before)).toEqual([]);
+  });
+
+  it('still ends when the owner walks away from the locked desk', async () => {
+    const { a } = await atOwnDesk();
+    a.send({ t: 'desk', op: 'lock' });
+    await a.next('office', (m) => m.desks.some((d) => d.id === DESK && d.locked));
+    a.at(FAR.x, FAR.y);
+    expect(await a.next('shareState', (m) => !m.on)).toMatchObject({ on: false, reason: 'left' });
+  });
+});

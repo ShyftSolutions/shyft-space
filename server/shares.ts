@@ -47,6 +47,18 @@ export class ShareRegistry {
     return this.shares.delete(sharer);
   }
 
+  /**
+   * Moves a running share's origin to the sharer's new context, for when the context changed around a sharer who
+   * stayed put (they locked or unlocked their own desk). Only a share still in `from` moves, so a share whose sharer
+   * already left its origin still ends. False when nothing moved.
+   */
+  rebase(sharer: string, from: LinkContext, to: LinkContext): boolean {
+    const s = this.shares.get(sharer);
+    if (!s || s.origin !== from) return false;
+    s.origin = to;
+    return true;
+  }
+
   has(sharer: string): boolean {
     return this.shares.has(sharer);
   }

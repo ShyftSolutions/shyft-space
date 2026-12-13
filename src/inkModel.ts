@@ -52,11 +52,19 @@ export class InkStore {
     }
   }
 
-  /** Removes all of a share's strokes (`all`), or only one drawer's (`mine`), kept or not. */
-  clear(shareId: string, scope: 'mine' | 'all', from: string): void {
+  /**
+   * Removes all of a share's strokes (`all`), or only one drawer's (`mine`), kept or not.
+   * Returns how many went, so the caller knows a repaint is due (a screen of finished kept lines is not redrawn on its own).
+   */
+  clear(shareId: string, scope: 'mine' | 'all', from: string): number {
+    let removed = 0;
     for (const [key, s] of [...this.strokes]) {
-      if (s.shareId === shareId && (scope === 'all' || s.from === from)) this.strokes.delete(key);
+      if (s.shareId === shareId && (scope === 'all' || s.from === from)) {
+        this.strokes.delete(key);
+        removed++;
+      }
     }
+    return removed;
   }
 
   dropShare(shareId: string): void {

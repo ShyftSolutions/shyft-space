@@ -359,6 +359,7 @@ export class ShareStage {
       const id = this.current?.shareId;
       if (!id) return;
       this.store?.clear(id, 'mine', this.selfId());
+      this.layer?.wake(); // finished kept lines stop the paint loop; repaint so they go from this screen too
       this.onInkClear(id, 'mine');
       this.clearMine.blur();
       this.refreshInk();
@@ -368,6 +369,7 @@ export class ShareStage {
       const id = this.current?.shareId;
       if (!id) return;
       this.store?.clear(id, 'all', this.selfId());
+      this.layer?.wake();
       this.onInkClear(id, 'all');
       this.clearAll.blur();
       this.refreshInk();

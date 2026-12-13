@@ -69,6 +69,17 @@ describe('InkStore', () => {
     expect(s.count('z:1')).toBe(1);
   });
 
+  it('"Clear mine" removes the drawer\'s own finished kept line and says so, leaving others\'', () => {
+    const s = new InkStore();
+    s.add(batch({ from: 'b', keep: true, end: true }), 1, 100);
+    s.add(batch({ from: 'c', strokeId: 2, keep: true, end: true }), 2, 100);
+    expect(s.visible('a:1', 60_000)).toHaveLength(2); // kept lines stay; no frame will repaint them
+    expect(s.clear('a:1', 'mine', 'b')).toBe(1);
+    expect(s.count('a:1', 'b')).toBe(0);
+    expect(s.visible('a:1', 60_000).map((v) => v.stroke.from)).toEqual(['c']);
+    expect(s.clear('a:1', 'mine', 'b')).toBe(0);
+  });
+
   it('drops a whole share', () => {
     const s = new InkStore();
     s.add(batch(), 1, 100);

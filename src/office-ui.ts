@@ -367,6 +367,15 @@ export function closeDeskCard() {
   renderDeskCard();
 }
 
+/**
+ * The office was compiled again (a layout revision, or a desk look arrived with a claim). Keep the card on
+ * the same desk and draw it again; it closes only when that desk no longer exists.
+ */
+export function refreshDeskCard() {
+  if (cardDesk && !deskById(cardDesk)) cardDesk = null;
+  renderDeskCard();
+}
+
 export const deskCardOpen = () => cardDesk !== null;
 // A running time limit counts down on an open desk card.
 window.setInterval(() => {
