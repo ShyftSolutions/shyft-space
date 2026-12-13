@@ -237,6 +237,8 @@ export class MeshTransport implements MediaTransport {
     try {
       if (description) {
         if (verdict === 'legacy') {
+          // The same rule `acceptSignal` applies to tagged messages: only an offer or an answer is ever applied.
+          if (description.type !== 'offer' && description.type !== 'answer') return;
           const collision = description.type === 'offer' && (peer.makingOffer || !(pc.signalingState === 'stable' || peer.answerPending));
           peer.ignoreOffer = !peer.polite && collision;
           if (peer.ignoreOffer) return;

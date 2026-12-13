@@ -83,6 +83,26 @@ describe('messages from a client without tags (an old tab)', () => {
     expect(h.pc('1', '2')?.received.has('900:1')).toBe(true);
   });
 
+  it('ignore a description that is neither an offer nor an answer (rollback, pranswer)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { Harness } = await import('./fixtures/fake-rtc');
+    const h = new Harness(['1']);
+    h.setLinks('1', ['2']);
+    const t = h.t('1');
+    await h.advance(5);
+    const pc = h.pc('1', '2');
+    expect(pc).toBeTruthy();
+    const apply = vi.spyOn(pc!, 'setRemoteDescription');
+    await t.onSignal('2', { description: { type: 'rollback' } });
+    await t.onSignal('2', { description: { type: 'pranswer', sdp: 'fake:900:1' } });
+    await t.onSignal('2', { description: {} });
+    expect(apply).not.toHaveBeenCalled();
+    // A real offer after them is still taken.
+    await t.onSignal('2', { description: offerOf(900) });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(h.sent('answer', '1')).toBe(1);
+  });
+
   it('ignores a tagged message whose tag is not a short string', async () => {
     const { Harness } = await import('./fixtures/fake-rtc');
     const h = new Harness(['1']);

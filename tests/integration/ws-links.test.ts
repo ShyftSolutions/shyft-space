@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
-import { areaById } from '../../shared/map';
+import { areaAt, areaById, isBlocking } from '../../shared/map';
 import { connectClient, startTestServer, type TestClient } from './helpers';
 
 // Row 19 of the lobby (x 14-25) is open floor.
@@ -88,13 +88,25 @@ describe('proximity links', () => {
   });
 
   it('relays at most 1000 call-setup messages per second from one connection', async () => {
-    const a = await join('A3r');
-    const b = await join('B3r', 17.5);
-    await a.untilLinks((l) => l.some((x) => x.peer === b.id));
-    for (let i = 0; i < 1100; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
-    await b.quiet('rtc', 400);
-    expect(b.all('rtc').length).toBeGreaterThan(0);
-    expect(b.all('rtc').length).toBeLessThanOrEqual(1000);
+    // Open floor links at most 8 people together, so the 13 share a meeting room, where everyone is linked.
+    const tiles: { x: number; y: number }[] = [];
+    for (let y = 0; y < 12; y++) {
+      for (let x = 24; x < 42; x++) if (!isBlocking(x, y) && areaAt(x + 0.5, y + 0.5)?.id === 'meet-b') tiles.push({ x: x + 0.5, y: y + 0.5 });
+    }
+    expect(tiles.length).toBeGreaterThanOrEqual(13);
+    const a = await join('A3r', tiles[0].x, tiles[0].y);
+    const others: TestClient[] = [];
+    // 12 linked receivers, 100 messages each (1200 in all): no pair passes the per-pair 100 a second, so only the
+    // per-connection 1000 can stop this.
+    for (let i = 0; i < 12; i++) others.push(await join(`R3r${i}`, tiles[i + 1].x, tiles[i + 1].y));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    for (let i = 0; i < 100; i++) for (const o of others) a.send({ t: 'rtc', to: o.id, data: { i } });
+    await others[0].quiet('rtc', 500);
+    const got = others.reduce((n, o) => n + o.all('rtc').filter((m) => m.from === a.id).length, 0);
+    expect(got).toBeGreaterThan(0);
+    expect(got).toBeLessThanOrEqual(1000);
+    // Fewer than 100 reached some pair would mean the per-pair limit, not the connection limit, did the stopping.
+    expect(got).toBeGreaterThan(900);
   });
 
   it('lets one sender pass at most 100 call-setup messages a second to one person, and still reach another', async () => {
