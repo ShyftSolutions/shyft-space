@@ -266,7 +266,12 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
 npm run typecheck
 npm test                                       # unit and integration tests
 npm run bots -- --count 25 --groups 5x5        # 25 headless players: checks links and server speed
+node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```
+
+The UI sweep (`tools/e2e/ui-sweep.mjs`, options in its header) drives two real browsers through every place and open panel at several
+window sizes and writes `FINDINGS.md` and pictures to `--out`; it exits 1 on a new BLOCKER or MAJOR. Run it only against a copy of
+the app with throwaway data (a try port): it claims a desk and starts a match, and it refuses ports 5173 and 3001.
 
 Calls between direct browser connections work well for small groups: an open-floor conversation is capped at 8
 people, and in a meeting room of more than 8 only the six most recent speakers send video. For bigger groups the
