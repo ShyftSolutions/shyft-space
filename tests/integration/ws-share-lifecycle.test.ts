@@ -20,10 +20,15 @@ const START = { t: 'share', on: true, audio: false, w: 1920, h: 1080 } as const;
 const Y = 19.5;
 
 async function pair(name: string) {
+  // Everyone joins at the spawn point, so two people who joined together are linked there for a moment. B joins only
+  // once A has moved away: the only conversation they can then have is the one at Y, and a share started after the
+  // waits below is never judged against the brief one at the spawn point.
   const a = await connectClient(server.port, `${name}A`);
-  const b = await connectClient(server.port, `${name}B`);
-  clients.push(a, b);
+  clients.push(a);
   a.at(15.5, Y);
+  const b = await connectClient(server.port, `${name}B`);
+  clients.push(b);
+  if (!b.players.some((p) => p.id === a.id && p.x === 15.5)) await b.next('state', (m) => m.id === a.id && m.x === 15.5);
   b.at(16.5, Y);
   await a.untilLinks((l) => l.some((x) => x.peer === b.id && x.kind === 'conversation'));
   await b.untilLinks((l) => l.some((x) => x.peer === a.id && x.kind === 'conversation'));
