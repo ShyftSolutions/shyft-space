@@ -6,14 +6,18 @@ export interface Box { x: number; y: number; w: number; h: number }
 export const HUD_GAP = 8;
 
 /**
- * Where the area-name pill goes (its left edge, in CSS pixels). It sits in the middle of the page, but moves left of the
- * actions pill (and right of the people list) when the middle is taken; if it cannot fit between them it keeps the people list clear.
+ * Where a piece of `width` goes (its left edge, in CSS pixels): in the middle of the page when that fits between `minLeft` and
+ * `maxRight`, else as near the middle as the gap allows; if it cannot fit at all it keeps `minLeft` (the people list stays clear).
+ * Used for the area-name pills, the call panel and the centre dialogs.
  */
-export function zoneLeft(width: number, pageWidth: number, minLeft: number, maxRight: number): number {
+export function centreWithin(width: number, pageWidth: number, minLeft: number, maxRight: number): number {
   const ideal = (pageWidth - width) / 2;
   const fitted = Math.min(ideal, maxRight - width);
   return Math.max(fitted, minLeft);
 }
+
+/** @deprecated The old name of centreWithin, still imported by src/main.ts (placeZone); step 2b.3 removes both. */
+export const zoneLeft = centreWithin;
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
@@ -120,7 +124,6 @@ export function barMaxWidth(viewW: number, peopleW: number): number {
 }
 
 export interface BarLayoutInput {
-  viewW: number;
   /** --hud-bar-max-w. */
   barMaxW: number;
   /** One bar row's height. */
@@ -136,7 +139,7 @@ export interface BarLayoutInput {
   toggleW: number;
 }
 export interface BarLayout {
-  /** Below BAR_SPLIT_BELOW: the two groups are two pills. */
+  /** The two groups are two pills (below BAR_SPLIT_BELOW), known from the measured groups. */
   split: boolean;
   rows: number;
   /** The bar's height: the rows and the gaps between them. */
@@ -153,7 +156,9 @@ export interface BarLayout {
 export function barLayout(input: BarLayoutInput): BarLayout {
   const pos = (n: number) => Math.max(0, n);
   const room = pos(input.barMaxW);
-  const split = input.viewW < BAR_SPLIT_BELOW;
+  // From what is measured, not from the page width: the style sheet's media query decides which boxes exist, so the script and the
+  // query can never disagree (at fractional widths in browser zoom). The two groups are boxes (width > 0) only when the bar is split.
+  const split = input.meW > 0 || input.placesW > 0;
   const items = split ? [pos(input.meW), pos(input.toggleW)] : [pos(input.modesW), pos(input.toggleW)];
   const rows = barRows(items, room, HUD_GAP);
   const widths = rows.map((r) => r.reduce((sum, i) => sum + items[i], 0) + (r.length - 1) * HUD_GAP);
@@ -165,6 +170,38 @@ export function barLayout(input: BarLayoutInput): BarLayout {
     height: count * pos(input.rowH) + Math.max(0, count - 1) * HUD_GAP,
     fits: widths.every((w) => w <= room),
   };
+}
+
+/** The one-line form of the lock hint (the text and the "Invert mouse up/down" checkbox on one row), the height the reserve keeps for it. The style sheet sizes the bottom form to this. */
+export const LOCK_HINT_LINE_H = 40;
+/** The centred form (two lines: the text, then the checkbox). */
+export const LOCK_HINT_CENTRE_H = 72;
+/** A centre dialog (desk card, shop, board) is given at least this much height; under it the dialog sits over the call panel instead. */
+export const CENTRE_MIN = 300;
+/** The notices column's widest: `min(320px, 100vw - 32px)` in src/style.css. */
+export const NOTICES_MAX_W = 320;
+/** The notices column's width (the centre zone always keeps clear of it, whether a notice shows or not). */
+export const noticesWidth = (viewW: number) => Math.max(0, Math.min(NOTICES_MAX_W, viewW - 2 * HUD_INSET));
+/**
+ * N1: the people list narrows a zone only where its box reaches the zone's top. One flip: set this to false and the list always counts
+ * (the call then never changes width when the list grows past row 2's top).
+ */
+const PEOPLE_COUNT_ONLY_WHERE_IT_REACHES_TOP = true;
+
+/** --hud-bottom-reserve: the tallest of chat, the bottom-centre column (without the hint) plus the hint's one line while it shows, and the bottom-right column. The music card and the notices are not in it. */
+export function bottomReserveOf(i: { chatH: number; bottomCentreH: number; bottomRightH: number; hintShows?: boolean }): number {
+  const pos = (n: number) => Math.max(0, n);
+  const centre = pos(i.bottomCentreH) + (i.hintShows ? LOCK_HINT_LINE_H + HUD_GAP : 0);
+  return HUD_INSET + Math.max(pos(i.chatH), centre, pos(i.bottomRightH)) + HUD_GAP;
+}
+
+/** The bar and the space it takes: shared by hudReserves (where the side slot starts) and topBand (where row 2 starts). */
+function barBand(i: { viewW: number; view: '2d' | '3d'; mapW: number; mapH: number; peopleW: number; modesW: number; meW: number; placesW: number; viewToggleW: number; barRowH: number }) {
+  const barMaxW = barMaxWidth(i.viewW, i.peopleW);
+  const minimapRoomH = i.view === '3d' ? Math.max(0, (() => { const b = minimapBox(i.viewW, i.mapW, i.mapH); return b.y + b.h - HUD_INSET; })()) : 0;
+  const bar = barLayout({ barMaxW, rowH: i.barRowH, modesW: i.modesW, meW: i.meW, placesW: i.placesW, toggleW: i.viewToggleW });
+  const slotTop = HUD_INSET + (minimapRoomH > 0 ? minimapRoomH + HUD_GAP : 0) + bar.height + HUD_GAP;
+  return { barMaxW, minimapRoomH, bar, slotTop };
 }
 
 export interface HudReservesInput {
@@ -185,9 +222,11 @@ export interface HudReservesInput {
   chatH: number;
   /** The music card: which side it sits on and its height, or null when it is not shown. */
   card: { side: 'left' | 'right'; h: number } | null;
-  /** The bottom-right column (Build button over the help) and the bottom-centre column (desk hint, arena health). */
+  /** The bottom-right column (Build button over the help) and the bottom-centre column (desk hint, arena health), measured WITHOUT the lock hint. */
   bottomRightH: number;
   bottomCentreH: number;
+  /** The lock hint shows (first person, mouse not captured): its one line is reserved whichever form it is drawn in. */
+  hintShows?: boolean;
   /** The notices stack as measured (it may already be clipped at the last max height). */
   noticesH: number;
   /** A side panel is open (hudPanels.sideOwner() !== null): only then the side slot keeps SIDE_SLOT_MIN_H. */
@@ -221,12 +260,10 @@ export interface HudReserves {
 export function hudReserves(input: HudReservesInput): HudReserves {
   const gap = HUD_GAP;
   const pos = (n: number) => Math.max(0, n);
-  const barMaxW = barMaxWidth(input.viewW, input.peopleW);
-  const minimapRoomH = input.view === '3d' ? (() => { const b = minimapBox(input.viewW, input.mapW, input.mapH); return pos(b.y + b.h - HUD_INSET); })() : 0;
-  const bar = barLayout({ viewW: input.viewW, barMaxW, rowH: input.barRowH, modesW: input.modesW, meW: input.meW, placesW: input.placesW, toggleW: input.viewToggleW });
-  const rows = bar.rows;
-  const barH = bar.height;
-  const slotTop = HUD_INSET + (minimapRoomH > 0 ? minimapRoomH + gap : 0) + barH + gap;
+  const band = barBand(input);
+  const { barMaxW, minimapRoomH } = band;
+  const rows = band.bar.rows;
+  const slotTop = band.slotTop;
 
   const cardH = input.card ? pos(input.card.h) : 0;
   const cardLeft = input.card?.side === 'left' && cardH > 0;
@@ -238,7 +275,7 @@ export function hudReserves(input: HudReservesInput): HudReserves {
   const noticeBottomBase = HUD_INSET + pos(input.bottomRightH) + gap;
   const noticeBottomCard = noticeBottomBase + gap + cardH;
   const noticeBottom = cardRight && roomAbove(noticeBottomCard) >= NOTICE_MIN_H ? noticeBottomCard : noticeBottomBase;
-  const bottomReserve = Math.max(blReserve, noticeBottom, HUD_INSET + pos(input.bottomCentreH) + gap);
+  const bottomReserve = bottomReserveOf(input);
 
   const noticesMaxH = Math.max(NOTICE_MIN_H, roomAbove(noticeBottom));
   const noticesH = Math.min(pos(input.noticesH), noticesMaxH);
@@ -262,4 +299,158 @@ export const JAM_PEOPLE_MIN_H = 90;
  */
 export function jamMaxH(viewH: number, chatH: number, peopleMinH = JAM_PEOPLE_MIN_H): number {
   return Math.max(0, viewH - 2 * HUD_INSET - Math.max(0, chatH) - 2 * HUD_GAP - Math.max(0, peopleMinH));
+}
+
+// ---- Step 2b: the pills, the call panel and the centre dialogs ---------------------------------------------------
+// topBand and centreZone share one pair of bounds: left = the people list's right edge (only where it reaches the zone's top) or the
+// music card's right edge while it shows on the left, plus a gap; right = the open side panel's left edge or the music card's left
+// edge while it shows on the right (the page's right inset when neither), minus a gap.
+
+/** What bounds a zone sideways. Measured by src/hudZones.ts, never from what the zone itself writes. */
+export interface HudSides {
+  viewW: number;
+  /** The people list's box (it starts at the top-left inset). */
+  peopleW: number;
+  peopleH: number;
+  /** The music card when it shows: its side and box size (it counts whenever it shows, so the bounds never depend on the call's height). */
+  card: { side: 'left' | 'right'; w: number; h: number } | null;
+  /** The open side panel's left edge (page x), or null when none is open. */
+  sidePanelLeft: number | null;
+}
+
+/** The zone's left and right bounds (page x, gaps included) for a zone starting at `zoneTop`; `withCard` false leaves the music card out (the pills sit above it). */
+function sideBounds(s: HudSides, zoneTop: number, withCard = true) {
+  const pos = (n: number) => Math.max(0, n);
+  const peopleReaches = !PEOPLE_COUNT_ONLY_WHERE_IT_REACHES_TOP || HUD_INSET + pos(s.peopleH) > zoneTop;
+  const peopleRight = s.peopleW > 0 && peopleReaches ? HUD_INSET + pos(s.peopleW) : HUD_INSET;
+  const cardShows = withCard && s.card !== null && s.card.h > 0 && s.card.w > 0;
+  const cardLeftRight = cardShows && s.card?.side === 'left' ? HUD_INSET + s.card.w : HUD_INSET;
+  const left = Math.max(peopleRight, cardLeftRight) + HUD_GAP;
+  let rightEdge = s.viewW - HUD_INSET;
+  if (cardShows && s.card?.side === 'right') rightEdge = Math.min(rightEdge, s.viewW - HUD_INSET - s.card.w);
+  if (s.sidePanelLeft !== null) rightEdge = Math.min(rightEdge, s.sidePanelLeft);
+  return { left, right: Math.max(left, rightEdge - HUD_GAP) };
+}
+
+export interface TopBandInput extends HudSides {
+  viewH: number;
+  view: '2d' | '3d';
+  mapW: number;
+  mapH: number;
+  /** The bar's measured widths (see BarLayoutInput) and one row's height; `barW` is the bar's own width (its widest row). */
+  modesW: number;
+  meW: number;
+  placesW: number;
+  viewToggleW: number;
+  barRowH: number;
+  barW: number;
+  /** The pills zone: the widest pill on one line (its natural width) and the zone's height (single-line pills). */
+  pillsW: number;
+  pillsH: number;
+  /** The call panel's own width (it follows callMaxW). */
+  callW: number;
+  /** The bottom cells (see HudReservesInput); the bottom-centre column is measured without the lock hint. */
+  chatH: number;
+  bottomRightH: number;
+  bottomCentreH: number;
+  hintShows: boolean;
+}
+export interface TopBand {
+  /** --hud-pills-left, --hud-pills-w */
+  pillsLeft: number;
+  pillsW: number;
+  /** --hud-row2-top: under the whole bar (and the minimap room in first person), and under the pills when they are taller. */
+  row2Top: number;
+  /** The call panel's bounds (page x) and the width between them: --hud-call-max-w. */
+  callBoundLeft: number;
+  callBoundRight: number;
+  callMaxW: number;
+  /** --hud-call-max-h */
+  callMaxH: number;
+  /** --hud-call-left: centred on the page when it fits. */
+  callLeft: number;
+  /** The share stage's width: min(960, callMaxW - 20). */
+  shareStageW: number;
+  /** --hud-bottom-reserve */
+  bottomReserve: number;
+}
+
+/** Row 2 of the top band and everything that hangs from it: the pills, the call panel's room, the shared bottom reserve. Pure; no measurement here. */
+export function topBand(i: TopBandInput): TopBand {
+  const pos = (n: number) => Math.max(0, n);
+  const band = barBand(i);
+  const pillsBottom = HUD_INSET + pos(i.pillsH);
+  const row2Top = Math.max(band.slotTop, i.pillsH > 0 ? pillsBottom + HUD_GAP : 0);
+
+  // The pills sit at the top inset, between the people list and the right column (the minimap in first person, the bar, which is beside them in
+  // top-down and, in first person, only when they are tall enough to reach it).
+  const pillsLeftBound = sideBounds(i, HUD_INSET, false).left;
+  const barBeside = i.view === '2d' || pillsBottom > HUD_INSET + band.minimapRoomH + HUD_GAP;
+  let pillsRightEdge = i.viewW - HUD_INSET - (barBeside ? pos(i.barW) : 0);
+  if (i.view === '3d') pillsRightEdge = Math.min(pillsRightEdge, minimapBox(i.viewW, i.mapW, i.mapH).x);
+  const pillsRight = Math.max(pillsLeftBound, pillsRightEdge - HUD_GAP);
+  const pillsW = Math.min(pos(i.pillsW), pillsRight - pillsLeftBound);
+  const pillsLeft = centreWithin(pillsW, i.viewW, pillsLeftBound, pillsRight);
+
+  const bottomReserve = bottomReserveOf(i);
+  const b = sideBounds(i, row2Top);
+  const callMaxW = b.right - b.left;
+  const callW = Math.min(pos(i.callW), callMaxW);
+  return {
+    pillsLeft, pillsW, row2Top,
+    callBoundLeft: b.left, callBoundRight: b.right, callMaxW,
+    callMaxH: pos(i.viewH - row2Top - bottomReserve - HUD_GAP),
+    callLeft: centreWithin(callW, i.viewW, b.left, b.right),
+    shareStageW: pos(Math.min(960, callMaxW - 20)),
+    bottomReserve,
+  };
+}
+
+export interface CentreZoneInput extends HudSides {
+  viewH: number;
+  /** From topBand. */
+  row2Top: number;
+  bottomReserve: number;
+  /** The bottom-centre column's height without the lock hint. */
+  bottomCentreH: number;
+  /** The call panel's height; 0 when it is not shown. */
+  callH: number;
+}
+export interface CentreZone {
+  /** --hud-centre-top: under the call panel when that leaves CENTRE_MIN, else over it (never above row 2, never negative). */
+  top: number;
+  /** The zone's page x bounds (right clears the open side panel, the music card and the notices column, notice or no notice) and the width between. */
+  left: number;
+  right: number;
+  width: number;
+  /** The zone's height: to the bottom reserve. */
+  height: number;
+  /** The dialog sits over the call panel (body[data-centre-over]). */
+  over: boolean;
+  /** Where the lock hint is drawn: centred in the free area under the call, or as a line above the bottom-centre column when that area is too short. Follows the call's height only. */
+  hintIn: 'centre' | 'bottom';
+  /** The hint's top edge in either form. */
+  hintTop: number;
+}
+
+/** The centre zone of the dialogs (desk card, shop, board) and the lock hint. Notices are not an input: the zone clears their column always. */
+export function centreZone(i: CentreZoneInput): CentreZone {
+  const pos = (n: number) => Math.max(0, n);
+  const floor = pos(i.viewH - i.bottomReserve);
+  const callShows = i.callH > 0;
+  const underCall = callShows ? i.row2Top + i.callH + HUD_GAP : i.row2Top;
+  const fits = floor - underCall >= CENTRE_MIN;
+  const over = callShows && !fits;
+  const top = pos(fits || !callShows ? underCall : Math.max(i.row2Top, floor - CENTRE_MIN));
+
+  const b = sideBounds(i, top);
+  const noticesLeft = i.viewW - HUD_INSET - noticesWidth(i.viewW);
+  const right = Math.max(b.left, Math.min(b.right, noticesLeft - HUD_GAP));
+
+  const free = floor - underCall;
+  const hintIn = free >= LOCK_HINT_CENTRE_H + 2 * HUD_INSET ? 'centre' : 'bottom';
+  const hintTop = hintIn === 'centre'
+    ? underCall + (free - LOCK_HINT_CENTRE_H) / 2
+    : pos(i.viewH - HUD_INSET - pos(i.bottomCentreH) - HUD_GAP - LOCK_HINT_LINE_H);
+  return { top, left: b.left, right, width: right - b.left, height: pos(floor - top), over, hintIn, hintTop };
 }
