@@ -18,6 +18,10 @@ import {
   areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
+import { noticeShown } from './office-ui';
+import { areaById } from '../shared/map';
+import { initReach } from './reach';
+import { initReachUi, offerCard } from './reach-ui';
 import { Net } from './net';
 import { session } from './session';
 import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
@@ -141,6 +145,17 @@ for (const ev of ['pointerdown', 'keydown'] as const) {
     if (jamClient.inRoom() && jamClient.needsClick) void jamClient.unlock();
   }, true);
 }
+const reach = initReach({
+  myStatus: () => me.status,
+  roomName: (areaId) => areaById(areaId)?.name,
+  isOnline: (id) => others.has(id),
+  send: (m) => net.send(m),
+  notice: (text, o) => notice(text, o),
+  noticeShown,
+  focusWindow: () => window.focus(),
+});
+initReachUi({ notice: (text, o) => notice(text, o), noticeShown, reach });
+for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => reach.unlockAudio(), true);
 /** The music dips under voices (yours and everyone you can hear) and under a shared screen with sound. */
 window.setInterval(() => {
   if (!jamClient.inRoom() || !me) return;
@@ -368,6 +383,20 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('blur', () => keys.clear());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) keys.clear();
+  else {
+    try {
+      reach.onFront();
+    } catch {
+      /* the in-page notices do not depend on it */
+    }
+  }
+});
+window.addEventListener('focus', () => {
+  try {
+    reach.onFront();
+  } catch {
+    /* the in-page notices do not depend on it */
+  }
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -992,6 +1021,11 @@ function onMessage(msg: ServerMsg) {
       renderPeople();
       setHelperStatus(msg.helper, msg.helperCooling);
       void afterWelcome(msg.layoutRev, msg.items ?? []);
+      try {
+        offerCard();
+      } catch {
+        /* the card is optional */
+      }
       break;
     case 'join':
       others.set(msg.player.id, toPlayer(msg.player));
@@ -1070,6 +1104,11 @@ function onMessage(msg: ServerMsg) {
       }
       break;
     case 'notify':
+      try {
+        void reach.onNotify(msg).catch(() => {});
+      } catch {
+        /* a fault there must not cost the in-page notice */
+      }
       if (msg.kind === 'error' && msg.text && jamCard.refusal(msg.text)) break; // a refused song shows under the add field
       if (!handleSocialNotify(msg)) onNotify(msg);
       break;

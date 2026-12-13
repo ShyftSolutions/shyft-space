@@ -211,6 +211,11 @@ interface NoticeOpts {
   lead?: HTMLElement;
 }
 
+/** Whether a notice with this key is on screen right now. */
+export function noticeShown(key: string): boolean {
+  return $('notices').querySelector(`[data-key="${CSS.escape(key)}"]`) !== null;
+}
+
 export function notice(text: string, opts: NoticeOpts = {}) {
   const box = $('notices');
   if (opts.key) box.querySelectorAll(`[data-key="${CSS.escape(opts.key)}"]`).forEach((el) => el.remove());
