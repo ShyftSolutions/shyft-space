@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LOCK_HINT_LINE_H } from '../../src/hudLayout';
+import { DESK_CUE_LINE_H, LOCK_HINT_LINE_H } from '../../src/hudLayout';
 import { Z_SCALE } from '../../src/hudSlots';
 
 const root = path.resolve(__dirname, '../..');
@@ -363,5 +363,13 @@ describe('the centre dialogs and the lock hint are placed on the page middle by 
     const hint = r.find((x) => x.selector === '#lockHint')?.body ?? '';
     expect(hint).toMatch(/left\s*:\s*var\(--hud-hint-left/);
     expect(hint).not.toMatch(/margin\s*:[^;]*auto/);
+  });
+});
+
+describe('the desk cue', () => {
+  it('has the fixed height the layout counts (DESK_CUE_LINE_H), border box', () => {
+    const bodies = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
+    expect(/(?:^|[;\s])height\s*:\s*(\d+)px/.exec(bodies)?.[1]).toBe(String(DESK_CUE_LINE_H));
+    expect(bodies).toMatch(/box-sizing\s*:\s*border-box/);
   });
 });

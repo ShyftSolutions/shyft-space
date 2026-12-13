@@ -561,7 +561,7 @@ describe('topBand: where row 2 starts (under the whole bar)', () => {
     expect(bandScenario(1280, 720, 'plain', '3d', { over: { pillsH: 300 } }).out.row2Top).toBe(16 + 300 + 8);
   });
   it('N2: top-down, row 2 is the same with and without the desk cue (the call panel does not move when it appears)', () => {
-    const cue = { h: 31, gap: 8 };
+    const cue = { h: DESK_CUE_LINE_H, gap: 8 };
     for (const [w, h] of [[1024, 768], [1280, 720]] as const) for (const role of ['plain', 'admin'] as const) {
       const without = bandScenario(w, h, role, '2d').out;
       const withCue = bandScenario(w, h, role, '2d', { over: { pillsH: PILLS.h + cue.gap + cue.h, cueH: cue.h } }).out;
