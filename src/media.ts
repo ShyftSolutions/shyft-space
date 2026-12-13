@@ -159,14 +159,13 @@ export interface DeviceLineShown { text: string; at: number }
 export const DEVICE_LINE_QUIET_MS = 30_000;
 
 /**
- * Whether to show a device-help line: not when the same line was shown within the quiet time, and the secure-address
- * line only once per page load (nothing changes until the office is opened at another address).
+ * Whether to show a device-help line: not when the same line was shown within the quiet time (mic, then camera), but
+ * again after it, so a later click still says why.
  */
 export function shouldShowDeviceLine(last: DeviceLineShown | undefined, error: string | undefined, now: number): boolean {
   if (!last) return true;
   const text = deviceHelp(error);
   if (last.text !== text) return true;
-  if (text === SECURE_ADDRESS_HELP) return false;
   return now - last.at >= DEVICE_LINE_QUIET_MS;
 }
 

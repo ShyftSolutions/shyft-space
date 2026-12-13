@@ -34,11 +34,12 @@ describe('the device-help line is not repeated', () => {
     expect(shouldShowDeviceLine(undefined, 'insecure', 0)).toBe(true);
   });
 
-  it('shows the secure-address line once per page, even when mic and camera are both refused', () => {
+  it('shows the secure-address line once when mic and camera are both refused, and again on a later click', () => {
     const last = { text: deviceHelp('insecure'), at: 0 };
     expect(shouldShowDeviceLine(last, 'insecure', 1000)).toBe(false);
     expect(shouldShowDeviceLine(last, 'TypeError', 1000)).toBe(false);
-    expect(shouldShowDeviceLine(last, 'insecure', 10 * DEVICE_LINE_QUIET_MS)).toBe(false);
+    expect(shouldShowDeviceLine(last, 'insecure', DEVICE_LINE_QUIET_MS)).toBe(true);
+    expect(shouldShowDeviceLine(last, 'insecure', 10 * 60_000)).toBe(true);
   });
 
   it('does not repeat another line within the quiet time, but does after it', () => {
