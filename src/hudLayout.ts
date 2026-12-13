@@ -77,6 +77,15 @@ export function minimapBox(viewW: number, mapW: number, mapH: number): Box {
   return { x: viewW - mw - HUD_INSET - frame, y: HUD_INSET - frame, w: mw + frame * 2, h: mh + frame * 2 };
 }
 
+/** What the canvas draws that the page's pieces can cover, by name: the first-person minimap, or the room label in top-down. */
+export interface CanvasBox extends Box { id: 'minimap' | 'mapLabel' }
+
+/** The boxes `?uicheck` publishes (`window.__shyftUi.canvasBoxes()`); the UI sweep adds them as pieces under the page. */
+export function canvasBoxes(view: '2d' | '3d', viewW: number, mapW: number, mapH: number, mapLabel: Box | null): CanvasBox[] {
+  if (view === '3d') return [{ id: 'minimap', ...minimapBox(viewW, mapW, mapH) }];
+  return mapLabel ? [{ id: 'mapLabel', ...mapLabel }] : [];
+}
+
 /** How the items of the bar wrap, as a flex row with `gap` would: groups of item indexes, one group per row. An item wider than `maxW` gets its own row. */
 export function barRows(itemWidths: readonly number[], maxW: number, gap: number): number[][] {
   const rows: number[][] = [];

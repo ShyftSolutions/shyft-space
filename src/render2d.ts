@@ -373,6 +373,8 @@ export class Renderer2D {
   areaLabel: string | null = null;
   /** Page boxes (CSS pixels) the room label keeps clear of, such as the call panel. */
   labelAvoid: readonly Box[] = [];
+  /** The box (CSS pixels) the room label was last drawn in, or null when none is drawn; read by `?uicheck`. */
+  mapLabelBox: Box | null = null;
   /** Claimed desks to label and highlight. */
   deskTags: DeskTag[] = [];
   /** The desk space you are standing in, drawn with a strong fill and an edge; null when you are in none. */
@@ -611,7 +613,8 @@ export class Renderer2D {
       const { w: lw, h: lh } = nameTagBox(ctx, this.areaLabel, 22, false);
       const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64);
       drawNameTag(ctx, this.areaLabel, at.cx, at.bottom, 22);
-    }
+      this.mapLabelBox = { x: Math.round(at.cx - lw / 2), y: Math.round(at.bottom - lh), w: lw, h: lh };
+    } else this.mapLabelBox = null;
 
     for (const tag of this.deskTags) {
       if (tag.show) drawNameTag(ctx, tag.text, (ox + tag.anchor.x * s) / dpr, (oy + (tag.anchor.y - 0.35) * s) / dpr, 16, tag.dot);

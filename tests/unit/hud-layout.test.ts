@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_MORE_BELOW, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, hudReserves, jamCardSide, minimapBox, placeMapLabel, zoneLeft,
+  BAR_MORE_BELOW, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, minimapBox, placeMapLabel, zoneLeft,
   type BarOverflowInput, type HudReservesInput,
 } from '../../src/hudLayout';
 
@@ -122,6 +122,17 @@ describe('minimapBox (the first-person minimap, as drawMinimap paints it)', () =
     // drawMinimap: x = w - mw - 16, y = 16, frame = fillRect(x - 3, y - 3, mw + 6, mh + 6)
     expect(minimapBox(1280, 40, 30)).toEqual({ x: 1280 - 160 - 16 - 3, y: 13, w: 166, h: 126 });
     expect(minimapBox(1024, 52, 36)).toEqual({ x: 1024 - 208 - 16 - 3, y: 13, w: 214, h: 150 });
+  });
+});
+
+describe('canvasBoxes (what ?uicheck publishes)', () => {
+  it('is the minimap in first person, whatever the room label last was', () => {
+    expect(canvasBoxes('3d', 1280, 40, 30, { x: 5, y: 5, w: 50, h: 20 })).toEqual([{ id: 'minimap', ...minimapBox(1280, 40, 30) }]);
+  });
+  it('is the room label in top-down, and nothing when no label is drawn', () => {
+    const label = { x: 600, y: 80, w: 160, h: 26 };
+    expect(canvasBoxes('2d', 1280, 40, 30, label)).toEqual([{ id: 'mapLabel', ...label }]);
+    expect(canvasBoxes('2d', 1280, 40, 30, null)).toEqual([]);
   });
 });
 

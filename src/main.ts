@@ -44,7 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { HUD_GAP, jamCardSide, minimapBox, zoneLeft } from './hudLayout';
+import { HUD_GAP, canvasBoxes, jamCardSide, minimapBox, zoneLeft } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -60,6 +60,14 @@ import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
 
 // Art checks in tools/e2e read the avatar painter from the page.
 if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unknown }).__shyftArt = { makeAvatar, CATALOG };
+
+// The UI sweep (tools/e2e/ui-sweep.mjs) reads what the canvas draws under the page: the first-person minimap, the top-down room label.
+// Only with ?uicheck; without it nothing is published.
+if (location.search.includes('uicheck')) {
+  (window as unknown as { __shyftUi: { canvasBoxes: () => unknown } }).__shyftUi = {
+    canvasBoxes: () => canvasBoxes(mode, canvas.clientWidth, MAP_W, MAP_H, renderer2d.mapLabelBox),
+  };
+}
 
 const TURN_SPEED = 2.6; // radians per second
 const MOUSE_SENS = 0.0028;
