@@ -69,7 +69,7 @@ describe('a tile for a person whose voice has not arrived', () => {
   });
 
   it('(b) their voice arrives on the other side: B hears A, so B records a voice step', async () => {
-    const { h, A, B, b } = makePair();
+    const { h, A, b } = makePair();
     await h.devices(A, { mic: true, cam: false });
     expect(await h.until(() => b.callTimings().links[0]?.sound !== undefined, 3000, 5)).not.toBeNull();
     expect(b.tileState(A, true, now())?.connecting).toBe(false);
