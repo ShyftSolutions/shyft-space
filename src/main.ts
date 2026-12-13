@@ -785,6 +785,7 @@ function refreshCallPanel() {
       self,
       talking: self ? media.selfTalking() : talking.has(p.id),
       sharing: conversation.shares?.some((sh) => sh.sharer === p.id),
+      connecting: !self && !!media.tileState(p.id, p.mic, performance.now())?.showText,
     });
   }
   callPanel.render(plan.heading, tiles, convFull, 'conversation');

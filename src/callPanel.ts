@@ -19,6 +19,8 @@ export interface TileInfo {
   talking: boolean;
   /** They are sharing their screen: the tile gets a screen mark. */
   sharing?: boolean;
+  /** A call is set up with them but their sound has not arrived yet: the tile reads "Connecting…". */
+  connecting?: boolean;
 }
 
 /** What the Share screen button shows. */
@@ -30,6 +32,7 @@ interface Tile {
   avatar: HTMLElement;
   who: HTMLElement;
   mark: HTMLElement;
+  conn: HTMLElement;
   /** Your own tile only: the mic and camera buttons. */
   controls?: { mic: HTMLButtonElement; cam: HTMLButtonElement };
   /** The picture currently drawn in `avatar`, so a changed character is noticed. */
@@ -188,8 +191,12 @@ export class CallPanel {
     mark.innerHTML = icon('screen');
     mark.title = 'Sharing their screen';
     mark.hidden = true;
-    el.append(avatar, video, who, mark);
-    if (!info.self) return { el, video, avatar, who, mark };
+    const conn = document.createElement('span');
+    conn.className = 'conn';
+    conn.textContent = 'Connecting…';
+    conn.hidden = true;
+    el.append(avatar, video, who, mark, conn);
+    if (!info.self) return { el, video, avatar, who, mark, conn };
     // Your own tile carries the mic and camera buttons, like the controls on a tile in a video call.
     const button = (which: 'mic' | 'cam', label: string) => {
       const b = document.createElement('button');
@@ -209,7 +216,7 @@ export class CallPanel {
     bar.className = 'tilebar';
     bar.append(controls.mic, controls.cam);
     el.append(bar);
-    return { el, video, avatar, who, mark, controls };
+    return { el, video, avatar, who, mark, conn, controls };
   }
 
   private update(tile: Tile, info: TileInfo) {
@@ -230,6 +237,7 @@ export class CallPanel {
       tile.drawn = info.avatar;
     }
     tile.mark.hidden = !info.sharing;
+    tile.conn.hidden = !info.connecting;
     if (tile.controls) {
       markDevice(tile.controls.mic, info.mic);
       markDevice(tile.controls.cam, info.cam);
