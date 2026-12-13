@@ -166,18 +166,38 @@ export function groupFindings(list) {
   return [...groups.values()].sort((x, y) => rank(x.level) - rank(y.level) || x.key.localeCompare(y.key));
 }
 
-/** The keys in a known-list file's contents: an array of keys, or `{ keys: [...] }`. */
+/**
+ * A known-list file's contents as a Map from key to the level recorded with it (null for a plain key: any level counts as known).
+ * The file is an array or `{ keys: [...] }` whose entries are keys (strings) or `{ key, level }`.
+ */
 export function parseKnown(text) {
   const data = JSON.parse(text);
-  const keys = Array.isArray(data) ? data : data?.keys;
-  if (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string')) throw new Error('the known list must be a JSON array of finding keys (or { "keys": [...] })');
-  return new Set(keys);
+  const list = Array.isArray(data) ? data : data?.keys;
+  const bad = () => new Error('the known list must be a JSON array of finding keys or { "key": ..., "level": ... } entries (or { "keys": [...] })');
+  if (!Array.isArray(list)) throw bad();
+  const known = new Map();
+  for (const e of list) {
+    if (typeof e === 'string') known.set(e, null);
+    else if (e && typeof e.key === 'string' && (e.level === undefined || LEVELS.includes(e.level))) known.set(e.key, e.level ?? null);
+    else throw bad();
+  }
+  return known;
 }
 
-/** Splits groups into new ones and known ones. */
-export function splitKnown(groups, known) {
-  return { fresh: groups.filter((g) => !known.has(g.key)), known: groups.filter((g) => known.has(g.key)) };
+/** True when the group is on the known list and not worse than the level recorded there. `known` is a Map from `parseKnown` (or a Set of keys). */
+export function isKnown(group, known) {
+  if (!known.has(group.key)) return false;
+  const recorded = known instanceof Map ? known.get(group.key) : null;
+  return !recorded || rank(group.level) >= rank(recorded);
 }
+
+/** Splits groups into new ones and known ones (a known one that got worse is new). */
+export function splitKnown(groups, known) {
+  return { fresh: groups.filter((g) => !isKnown(g, known)), known: groups.filter((g) => isKnown(g, known)) };
+}
+
+/** What a run writes as its known-keys file: every group's key with its level. */
+export const knownEntries = (groups) => groups.map((g) => ({ key: g.key, level: g.level }));
 
 /** True when any group fails a run (BLOCKER or MAJOR). */
 export const failsRun = (groups) => groups.some((g) => FAILING.includes(g.level));

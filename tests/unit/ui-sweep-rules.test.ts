@@ -118,13 +118,28 @@ describe('the known list', () => {
     const { fresh, known: old } = splitKnown(groups, known);
     expect(fresh).toHaveLength(1);
     expect(old).toHaveLength(1);
-    expect(failsRun(splitKnown(groups, new Set(groups.map((g) => g.key))).fresh)).toBe(false);
+    expect(failsRun(splitKnown(groups, parseKnown(JSON.stringify(groups.map((g) => g.key)))).fresh)).toBe(false);
     expect(failsRun(fresh)).toBe(true);
   });
   it('reads a list or an object with keys, and refuses anything else', () => {
-    expect([...parseKnown('["a","b"]')]).toEqual(['a', 'b']);
-    expect([...parseKnown('{"keys":["a"]}')]).toEqual(['a']);
+    expect([...parseKnown('["a","b"]').keys()]).toEqual(['a', 'b']);
+    expect([...parseKnown('{"keys":["a"]}').keys()]).toEqual(['a']);
     expect(() => parseKnown('{"x":1}')).toThrow();
+  });
+  it('reads keys with their level, next to plain keys', () => {
+    const known = parseKnown('[{"key":"a","level":"MINOR"},"b"]');
+    expect(known.get('a')).toBe('MINOR');
+    expect(known.get('b')).toBeNull();
+    expect(() => parseKnown('[{"key":"a","level":"HUGE"}]')).toThrow();
+    expect(() => parseKnown('[{"level":"MINOR"}]')).toThrow();
+  });
+  it('a known MINOR that is now MAJOR is new; the same or a lower level stays known', () => {
+    const groups = groupFindings([f({ level: 'MAJOR' })]);
+    const key = groups[0].key;
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'MINOR' }]))).fresh).toHaveLength(1);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'MAJOR' }]))).fresh).toHaveLength(0);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'BLOCKER' }]))).fresh).toHaveLength(0);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([key]))).fresh).toHaveLength(0); // a plain key: any level
   });
 });
 

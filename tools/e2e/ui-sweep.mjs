@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
-import { LEVELS, failsRun, groupFindings, judge, parseKnown, splitKnown } from './ui-rules.mjs';
+import { LEVELS, failsRun, groupFindings, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
 import { INTENDED, OPENS, OPEN_ORDER, WHERES, reset, selectWheres, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -31,7 +31,7 @@ function usage(msg) {
   console.error('usage: node tools/e2e/ui-sweep.mjs --url http://localhost:33NN --admin <token> [--quick|--full] [--only a,b] [--out DIR] [--known FILE]');
   console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, four window sizes (long: run it as an e2e job).');
   console.error('  --only: place ids (office, desk, private, music, fp-office, fp-private, build, studio, character, match, share-large), or open ids (status, arena, call, ...).');
-  console.error('  --known FILE: a JSON list of finding keys already on a card; only new findings are reported.');
+  console.error('  --known FILE: a JSON list of finding keys (or {key, level}) already on a card; only new or worse findings are reported.');
   process.exit(2);
 }
 
@@ -555,11 +555,11 @@ async function main() {
       run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: sizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },
       counts: { new: count(split.fresh), known: count(split.known) },
       keys: groups.map((x) => x.key),
-      groups: groups.map(({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures }) => ({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures, known: known ? known.has(key) : false })),
+      groups: groups.map(({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures }) => ({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures, known: known ? isKnown({ key, level }, known) : false })),
       unreachable, exclusive, states: stateRecords,
     }, null, 1));
     // Every key of this run, ready to be used as a known list for the next one.
-    fs.writeFileSync(path.join(opts.out, 'known-keys.json'), JSON.stringify(groups.map((x) => x.key), null, 1));
+    fs.writeFileSync(path.join(opts.out, 'known-keys.json'), JSON.stringify(knownEntries(groups), null, 1));
 
     console.log(`done in ${fmt(elapsed)}: new ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? `; known ${split.known.length}` : ''}; unreachable ${unreachable.length}; findings in ${path.join(opts.out, 'FINDINGS.md')}`);
     process.exitCode = failsRun(split.fresh) ? 1 : 0;

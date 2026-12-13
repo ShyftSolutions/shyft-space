@@ -29,7 +29,10 @@ export function isIntended(intended: [string, string, string?][] | undefined, a:
 export function judge(state: MeasuredState, intended?: [string, string, string?][]): Finding[];
 export function findingKey(f: Pick<Finding, 'rule' | 'a' | 'b'>, windowName: string | undefined): string;
 export function groupFindings(list: (Finding & { window?: string; state?: string; picture?: string })[]): Group[];
-export function parseKnown(text: string): Set<string>;
-export function splitKnown(groups: Group[], known: Set<string>): { fresh: Group[]; known: Group[] };
+export type Known = Map<string, Level | null>;
+export function parseKnown(text: string): Known;
+export function isKnown(group: Pick<Group, 'key' | 'level'>, known: Known | Set<string>): boolean;
+export function splitKnown(groups: Group[], known: Known | Set<string>): { fresh: Group[]; known: Group[] };
+export function knownEntries(groups: Pick<Group, 'key' | 'level'>[]): { key: string; level: Level }[];
 export function failsRun(groups: Pick<Group, 'level'>[]): boolean;
 export function pairsOf<T>(ids: T[]): [T, T][];
