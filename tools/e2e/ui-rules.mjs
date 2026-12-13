@@ -51,9 +51,13 @@ const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 /** An id in the intended list, or a pattern: `notice#*` stands for any notice (`notice#1`, `notice#2`, ...). */
 const sameId = (pattern, id) => pattern === id || (pattern.endsWith('#*') && id.startsWith(pattern.slice(0, -1)) && /^\d+$/.test(id.slice(pattern.length - 1)));
 
-/** True when the pair is listed as an intended overlap (order does not matter). `intended` is `[a, b, reason][]`; an id may end in `#*`. */
-export function isIntended(intended, a, b) {
-  return (intended ?? []).some(([x, y]) => (sameId(x, a) && sameId(y, b)) || (sameId(x, b) && sameId(y, a)));
+/**
+ * True when the pair is listed as an intended overlap (order does not matter). `intended` is `[a, b, reason, { when? }?][]`; an id may end in `#*`.
+ * An entry with `{ when: '<selector>' }` applies only when that selector is in `matched` (the selectors that matched in this state; none by default).
+ */
+export function isIntended(intended, a, b, matched = []) {
+  const on = new Set(matched ?? []);
+  return (intended ?? []).some(([x, y, , opts]) => (!opts?.when || on.has(opts.when)) && ((sameId(x, a) && sameId(y, b)) || (sameId(x, b) && sameId(y, a))));
 }
 
 const px = (n) => `${Math.round(n)} px`;
@@ -62,9 +66,11 @@ const px = (n) => `${Math.round(n)} px`;
  * Findings for one measured state.
  * `state`: `{ viewport: {w, h}, pieces: [{id, box, fullScreen?, beneath?}], pairTop?: {"a|b": id}, controls: [{id, piece, box, centreCovered?, coveredBy?, partCovered?}],
  *  errors?: string[], cut?: {id, piece}[], unknownFixed?: string[] }`; `intended`: `[a, b, reason][]`.
+ * `matched`: the `when` selectors of `intended` that matched in this state (default none, so a `when` entry never applies without it).
+ * An intended pair is skipped for piece overlaps and for controls one covers of the other.
  * A finding is `{ level, rule, a, b?, px?, text }`.
  */
-export function judge(state, intended = []) {
+export function judge(state, intended = [], matched = []) {
   const out = [];
   const { w: vw, h: vh } = state.viewport;
   const add = (level, rule, a, b, text, size) => out.push({ level, rule, a, ...(b ? { b } : {}), ...(size === undefined ? {} : { px: Math.round(size) }), text });
@@ -74,7 +80,7 @@ export function judge(state, intended = []) {
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
       const p = pieces[i], q = pieces[j];
-      if (isIntended(intended, p.id, q.id)) continue;
+      if (isIntended(intended, p.id, q.id, matched)) continue;
       const k = pairKey(p.id, q.id);
       const top = state.pairTop?.[k];
       if (p.fullScreen || q.fullScreen) {
@@ -117,10 +123,11 @@ export function judge(state, intended = []) {
     if (!pieces.some((p) => p.id === c.piece)) continue; // its piece is hidden under a full-screen screen
     const off = offscreen(c.box, vw, vh);
     const by = c.coveredBy && c.coveredBy !== c.piece ? c.coveredBy : null; // something inside the same piece is its own layout, not a clash between pieces
+    const onPurpose = by && isIntended(intended, by, c.piece, matched);
     if (off.centre) tally('BLOCKER', 'offscreen-center', c.piece, undefined, c);
-    else if (c.centreCovered && by) tally('BLOCKER', 'covered-center', by, c.piece, c, Math.min(c.box.w, c.box.h));
+    else if (c.centreCovered && by && !onPurpose) tally('BLOCKER', 'covered-center', by, c.piece, c, Math.min(c.box.w, c.box.h));
     else if (off.share > 0.02) tally('MAJOR', 'offscreen-part', c.piece, undefined, c, off.share * area(c.box));
-    else if (c.partCovered && by) tally('MAJOR', 'covered-part', by, c.piece, c, Math.min(c.box.w, c.box.h));
+    else if (c.partCovered && by && !onPurpose) tally('MAJOR', 'covered-part', by, c.piece, c, Math.min(c.box.w, c.box.h));
     if (c.box.w < MIN_TARGET || c.box.h < MIN_TARGET) tally('NOTE', 'small-target', c.piece, undefined, c);
   }
   const plural = (n, one, many) => (n === 1 ? one : many);

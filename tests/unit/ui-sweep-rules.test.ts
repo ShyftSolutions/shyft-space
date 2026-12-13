@@ -57,6 +57,44 @@ describe('judge: pieces', () => {
   });
 });
 
+describe('judge: intended pairs that apply only when flagged', () => {
+  const FLAG = 'body[data-centre-over]';
+  const intended: [string, string, string, { when: string }][] = [['#q', '#p', 'the card sits over the panel on purpose', { when: FLAG }]];
+  const piece = { id: '#p', box: box(100, 100, 200, 100) };
+  const over = { id: '#q', box: box(150, 100, 200, 100) };
+  const ctl = (extra: object) => ({ id: '#p > Go', piece: '#p', box: box(120, 120, 60, 30), ...extra });
+  const covered = (extra: object, ...rest: [string[]?]) => judge(state({ pieces: [piece, over], pairTop: { '#p|#q': '#q' }, controls: [ctl(extra)] }), intended, ...rest);
+
+  it('gives no overlap finding for an intended pair once its flag matched, and a finding without it', () => {
+    const s = state({ pieces: [piece, over], pairTop: { '#p|#q': '#q' } });
+    expect(judge(s, intended, [FLAG])).toEqual([]);
+    expect(judge(s, intended, [])).toMatchObject([{ rule: 'overlap' }]);
+    expect(judge(s, intended)).toMatchObject([{ rule: 'overlap' }]);
+    expect(judge(s, intended, ['body[data-other]'])).toMatchObject([{ rule: 'overlap' }]);
+  });
+  it('gives no covered-center or covered-part finding for an intended pair once flagged', () => {
+    expect(covered({ centreCovered: true, coveredBy: '#q' }, [FLAG]).filter((f) => f.rule.startsWith('covered'))).toEqual([]);
+    expect(covered({ partCovered: true, coveredBy: '#q' }, [FLAG]).filter((f) => f.rule.startsWith('covered'))).toEqual([]);
+  });
+  it('is a BLOCKER (or MAJOR) as today without the flag', () => {
+    expect(covered({ centreCovered: true, coveredBy: '#q' }).find((f) => f.rule === 'covered-center')).toMatchObject({ level: 'BLOCKER', a: '#q', b: '#p' });
+    expect(covered({ partCovered: true, coveredBy: '#q' }).find((f) => f.rule === 'covered-part')).toMatchObject({ level: 'MAJOR' });
+  });
+  it('still reports a control covered by a piece that is not intended', () => {
+    const f = judge(state({ pieces: [piece, over, { id: '#z', box: box(110, 100, 100, 100) }], controls: [ctl({ centreCovered: true, coveredBy: '#z' })] }), intended, [FLAG]);
+    expect(f.find((x) => x.rule === 'covered-center')).toMatchObject({ level: 'BLOCKER', a: '#z', b: '#p' });
+  });
+  it('lets an entry without a `when` apply to controls too, as before', () => {
+    const f = judge(state({ pieces: [piece, over], controls: [ctl({ centreCovered: true, coveredBy: '#q' })] }), [['#q', '#p', 'on purpose']]);
+    expect(f.filter((x) => x.rule === 'covered-center')).toEqual([]);
+  });
+  it('isIntended honours the flag', () => {
+    expect(isIntended(intended, '#p', '#q', [FLAG])).toBe(true);
+    expect(isIntended(intended, '#p', '#q', new Set([FLAG]))).toBe(true);
+    expect(isIntended(intended, '#p', '#q')).toBe(false);
+  });
+});
+
 describe('judge: full-screen screens', () => {
   const screen = { id: '#studio', box: box(0, 0, 1000, 600), fullScreen: true };
   it('reports a piece drawn over a full-screen screen as MAJOR', () => {

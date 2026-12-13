@@ -368,13 +368,15 @@ export const WHERES = [
 ];
 
 /**
- * The pieces that are meant to overlap, with a reason each (`[a, b, why]`). Ids are the sweep's piece ids.
+ * The pieces that are meant to overlap, with a reason each (`[a, b, why, { when }?]`). Ids are the sweep's piece ids.
+ * With `{ when: '<selector>' }` the entry applies only in a state where that selector matches (the page flags the case itself).
  * Only overlaps a person has decided are right go here.
  */
 export const INTENDED = [
   ['#arenaHud>#ahCross', '#lockHint', 'until the mouse is captured the hint replaces aiming'],
   ['#arenaHud>#ahCross', '#arenaBoard', 'the scoreboard is held open with K on purpose; aiming waits while it is held'],
   ['notice#*', '#jamCard', 'with too little room above the music card, notices draw over it, as before the HUD zones, so a notice is never cut off'],
+  ['#deskCard', '#callPanel', 'a desk card opened while a large share leaves less than 300 px under the call panel sits over it on purpose; short-lived, closes with Esc', { when: 'body[data-centre-over]' }],
 ];
 
 /** Of these opens, the ones this place does not let open (build mode holds the side slot, so the side panels refuse). */

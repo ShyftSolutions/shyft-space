@@ -424,6 +424,8 @@ async function main() {
     };
 
     // ---------------------------------------------------------------------------- measuring
+    // The `when` selectors of the intended list: an entry applies in a state only when its selector matches in the page.
+    const WHEN_SELECTORS = [...new Set(INTENDED.map((e) => e[3]?.when).filter(Boolean))];
     let errorsSeen = 0;
     // The page settles on its own clock (the area name is re-placed on a quarter-second tick), so a reading right after a resize or an
     // open/close can show a position that is gone a moment later. `changedAt` is stamped by every resize and open/close; a state is
@@ -454,7 +456,9 @@ async function main() {
       addCanvasPieces(state, boxes, estimate);
       state.errors = a.consoleLines.slice(errorsSeen).filter((l) => l.startsWith('exception:')).map((l) => l.slice(11).trim().split('\n')[0]);
       errorsSeen = a.consoleLines.length;
-      const findings = judge(state, INTENDED).map((f) => ({ ...f, window: label, state: `${whereId}--${stateId}` }));
+      const matched = [];
+      for (const sel of WHEN_SELECTORS) if (await a.eval(`!!document.querySelector(${JSON.stringify(sel)})`)) matched.push(sel);
+      const findings = judge(state, INTENDED, matched).map((f) => ({ ...f, window: label, state: `${whereId}--${stateId}` }));
       return { state, findings, label };
     }
 

@@ -48,6 +48,18 @@ describe('the UI sweep state table', () => {
     expect(pairs).toContain('#jamCard|notice#*');
   });
 
+  it('accepts a desk card over the call panel only while the page flags it', () => {
+    const e = INTENDED.find(([a, b]) => [a, b].sort().join('|') === '#callPanel|#deskCard');
+    expect(e).toBeDefined();
+    const [a, b, why, opts] = e!;
+    expect(typeof why === 'string' && why.length > 10).toBe(true);
+    const page = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+    for (const id of [a, b]) expect(page.includes(`id="${id.slice(1)}"`), id).toBe(true);
+    expect(opts).toEqual({ when: 'body[data-centre-over]' });
+    expect(isIntended(INTENDED, '#deskCard', '#callPanel')).toBe(false);
+    expect(isIntended(INTENDED, '#deskCard', '#callPanel', ['body[data-centre-over]'])).toBe(true);
+  });
+
   it('matches any notice number for the notice-over-music-card pair, in either order, and nothing else', () => {
     expect(isIntended(INTENDED, 'notice#1', '#jamCard')).toBe(true);
     expect(isIntended(INTENDED, '#jamCard', 'notice#12')).toBe(true);

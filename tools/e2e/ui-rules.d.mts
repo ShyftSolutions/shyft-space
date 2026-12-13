@@ -25,8 +25,10 @@ export function intersect(a: Box, b: Box): Box | null;
 export function overlapShare(a: Box, b: Box): number;
 export function gapBetween(a: Box, b: Box): number;
 export function offscreen(b: Box, vw: number, vh: number): { share: number; centre: boolean };
-export function isIntended(intended: [string, string, string?][] | undefined, a: string, b: string): boolean;
-export function judge(state: MeasuredState, intended?: [string, string, string?][]): Finding[];
+export interface IntendedWhen { when?: string }
+export type Intended = [string, string, string?, IntendedWhen?];
+export function isIntended(intended: Intended[] | undefined, a: string, b: string, matched?: Iterable<string>): boolean;
+export function judge(state: MeasuredState, intended?: Intended[], matched?: Iterable<string>): Finding[];
 export function findingKey(f: Pick<Finding, 'rule' | 'a' | 'b'>, windowName: string | undefined): string;
 export function groupFindings(list: (Finding & { window?: string; state?: string; picture?: string })[]): Group[];
 export type Known = Map<string, Level | null>;

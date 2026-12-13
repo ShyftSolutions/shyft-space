@@ -23,7 +23,7 @@ export interface WhereDef {
 export const OPEN_ORDER: string[];
 export const OPENS: Record<string, OpenDef>;
 export const WHERES: WhereDef[];
-export const INTENDED: [string, string, string][];
+export const INTENDED: [string, string, string, { when?: string }?][];
 export function reset(g: any): Promise<void>;
 export function statesFor(where: Pick<WhereDef, 'opens'> & Partial<WhereDef>, only?: string[]): { id: string; opens: string[] }[];
 export function selectWheres(only: string[], all: boolean): WhereDef[];
