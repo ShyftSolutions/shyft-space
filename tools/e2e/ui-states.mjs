@@ -324,7 +324,11 @@ export const WHERES = [
   },
   {
     id: 'match-buy', label: 'match, buy phase', group: 'match', quick: true, opens: ['notice', 'status', 'arena', 'shop', 'board'],
-    async enter(g) { await ensurePhase(g, 'buy'); },
+    async enter(g) {
+      // Buy comes back only with the next round (after a 120 s play phase): from any other phase, start a new match (about 5 s).
+      if (!(await phaseIs(g, /Buy|Waiting/))) await leaveMatch(g);
+      await ensurePhase(g, 'buy');
+    },
     live: (g) => phaseIs(g, /Buy/),
   },
   {
