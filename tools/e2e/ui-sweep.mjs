@@ -422,9 +422,25 @@ async function main() {
 
     // ---------------------------------------------------------------------------- measuring
     let errorsSeen = 0;
+    // The page settles on its own clock (the area name is re-placed on a quarter-second tick), so a reading right after a resize or an
+    // open/close can show a position that is gone a moment later. `changedAt` is stamped by every resize and open/close; a state is
+    // measured once at least SETTLE_MIN ms have passed since then and two readings in a row give the same boxes (at most SETTLE_CAP).
+    const SETTLE_MIN = 300, SETTLE_CAP = 1000;
+    let changedAt = Date.now();
+    const boxesOf = (s) => JSON.stringify([s.pieces.map((p) => [p.id, p.box]), s.controls.map((c) => [c.id, c.box])]);
+    async function settled() {
+      let prev = null, state;
+      for (;;) {
+        state = await a.eval(MEASURE);
+        const sig = boxesOf(state), since = Date.now() - changedAt;
+        if (since >= SETTLE_CAP || (since >= SETTLE_MIN && sig === prev)) return state;
+        prev = sig;
+        await sleep(100);
+      }
+    }
     async function measure(whereId, stateId, size, mode) {
       const label = `${size[0]}x${size[1]}`;
-      const state = await a.eval(MEASURE);
+      const state = await settled();
       if (mode === '3d') {
         const mw = world.w * 4 + 6, mh = world.h * 4 + 6;
         const box = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
@@ -473,6 +489,7 @@ async function main() {
       if (curSize && curSize[0] === size[0] && curSize[1] === size[1]) return;
       await a.resize(size[0], size[1]);
       curSize = size;
+      changedAt = Date.now();
       await sleep(100);
     }
     /** Opens what `target` names (and what those need), closes everything else, and says which wanted ones would not stay open. */
@@ -486,6 +503,7 @@ async function main() {
       const stray = open.filter((id) => !want.includes(id));
       if (stray.length) { for (const id of stray.reverse()) await OPENS[id].close(g); open = await openNow(); }
       await sleep(40);
+      changedAt = Date.now();
       return want.filter((id) => !open.includes(id));
     }
 
