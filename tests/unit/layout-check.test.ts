@@ -89,20 +89,23 @@ describe('checkLayout', () => {
     expect(codes(l)).toContain('too-many-objects');
   });
 
-  it('checks a 100×100 office in under 5 ms', () => {
+  it('checks a 100×100 office in under 5 ms', async () => {
     const l = emptyLayout(100, 100);
     for (let i = 0; i < 300; i++) l.objects.push({ id: `p${i}`, kind: 'plant', x: 2 + (i % 90), y: 2 + Math.floor(i / 90) * 2, rot: 0 });
-    for (let i = 0; i < 3; i++) checkLayout(l); // warm up
-    // The fastest of 15 runs: other work on the machine can only add time to a run, never take it away, so the fastest
-    // run is the closest to what the check itself costs. A real slowdown in the check raises the fastest run too.
-    const fastest = Math.min(
-      ...Array.from({ length: 15 }, () => {
-        const t = performance.now();
-        checkLayout(l);
-        return performance.now() - t;
-      }),
-    );
-    expect(fastest).toBeLessThan(5);
+    // Measured on the dev container: the optimised check takes about 0.6 ms; the same check before Node has optimised it
+    // (node --max-opt=0) takes about 6 ms. Node optimises on a background thread, so on a busy machine a burst of runs
+    // straight after each other can all happen before that finishes and all measure the slow version. So: keep the
+    // fastest run, pause between runs so the optimised code can arrive, and stop as soon as one run is under budget.
+    // A real slowdown in the check raises every run, optimised or not, and still fails after the last sample.
+    const budgetMs = 5;
+    let fastest = Infinity;
+    for (let run = 0; run < 100 && fastest >= budgetMs; run++) {
+      const t = performance.now();
+      checkLayout(l);
+      fastest = Math.min(fastest, performance.now() - t);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(fastest).toBeLessThan(budgetMs);
   });
 });
 
