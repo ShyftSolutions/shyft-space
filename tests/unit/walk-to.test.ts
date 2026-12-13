@@ -68,7 +68,7 @@ interface DriveOptions {
   speed?: number;
   /** seconds per frame */
   dt?: number;
-  office?: (t: number) => WalkOffice | null | undefined;
+  office?: (t: number, me: Point) => WalkOffice | null | undefined;
   maxMs?: number;
   /** runs at the top of each frame, before the walker is asked (a world or office change) */
   beforeFrame?: (t: number) => void;
@@ -85,7 +85,7 @@ function drive(w: WalkTo, from: Point, o: DriveOptions): Run {
   let t = 0;
   for (; t <= (o.maxMs ?? 30_000); t += dt * 1000) {
     o.beforeFrame?.(t);
-    const office = o.office?.(t);
+    const office = o.office?.(t, me);
     const r = w.step({ me, target: o.target(t), now: t, office });
     if (!r) break;
     if ('end' in r) {
@@ -322,5 +322,110 @@ describe('WalkTo: a moving target and changes in the world', () => {
     w.step({ me, target, now: 20, office: lockedOffice('desk-a') });
     expect(w.plans).toBe(2);
     expect(crossed(w.currentRoute)).toBe(false);
+  });
+});
+
+// The step guard (E1, Principle III). Each test drives the body with the real moveWithCollision and checks the
+// context of every position on the way, at walk speed (short frames) and at run speed (long frames).
+const SPEEDS = [
+  ['walk', WALK_SPEED, 1 / 60],
+  ['run', WALK_SPEED * RUN_MULT, 0.1],
+] as const;
+
+describe.each(SPEEDS)('step guard at %s speed', (_name, speed, dt) => {
+  it('1. round the outside corners of a private room, no centre is ever on a room tile', () => {
+    load(roomInTheWay());
+    const base = walkRules({ me: { x: 2.5, y: 3.5 } });
+    const target = { x: 17.5, y: 3.5 };
+    for (const from of [{ x: 2.5, y: 3.5 }, { x: 5.5, y: 0.5 + 1 }, { x: 4.5, y: 9.5 }]) {
+      const w = new WalkTo();
+      w.start('ana', 0);
+      const run = drive(w, from, { target: fixed(target), speed, dt });
+      expect(run.end?.end).toBe('arrived');
+      for (const p of run.positions) expect(base.contextAt(p.x, p.y), `at ${p.x},${p.y}`).toBe('open');
+    }
+  });
+
+  it('2. a slide off a wall into a room is refused, the walk plans again and still arrives, never inside', () => {
+    // Room below row 5; a wall tile at (8, 4) beside it. A shove with an east part and a south part slides the body
+    // along the wall, which leaves it with only the south part: its centre would land inside the room.
+    load(withWall(withRoom(emptyLayout(20, 12), { id: 'room', private: true, rects: [[4, 5, 12, 9]] }), 8, 4, '#'));
+    const base = walkRules({ me: { x: 2.5, y: 2.5 } });
+    const me = { x: 7.5, y: 4.5 }, target = { x: 16.5, y: 3.5 };
+    const w = new WalkTo();
+    w.start('ana', 0);
+    expect(w.step({ me, target, now: 0 })).not.toBeNull();
+    const slid = moveWithCollision(me.x, me.y, 0.4, 0.8);
+    expect(slid.x).toBe(me.x);
+    expect(base.contextAt(slid.x, slid.y)).toBe('area:room');
+    expect(w.allows(me, slid)).toBe(false);
+
+    const run = drive(w, me, { target: fixed(target), speed, dt });
+    expect(w.plans).toBeGreaterThanOrEqual(2);
+    expect(run.end?.end).toBe('arrived');
+    for (const p of run.positions) expect(base.contextAt(p.x, p.y)).toBe('open');
+  });
+
+  it('2b. a second refused step in a row ends the walk `stuck`; an accepted step in between resets the count', () => {
+    load(withWall(withRoom(emptyLayout(20, 12), { id: 'room', private: true, rects: [[4, 5, 12, 9]] }), 8, 4, '#'));
+    const me = { x: 7.5, y: 4.5 }, target = { x: 16.5, y: 3.5 };
+    const slid = moveWithCollision(me.x, me.y, 0.4, 0.8);
+    const ok = { x: 7.6, y: 4.4 };
+    const w = new WalkTo();
+    w.start('ana', 0);
+    w.step({ me, target, now: 0 });
+    expect(w.allows(me, slid)).toBe(false);
+    expect(w.allows(me, ok)).toBe(true);
+    expect(w.allows(me, slid)).toBe(false);
+    expect(w.step({ me, target, now: 50 })).toMatchObject({ dir: expect.anything() });
+    expect(w.allows(me, slid)).toBe(false);
+    expect(w.step({ me, target, now: 100 })).toEqual({ end: 'stuck', moved: true });
+    expect(w.active).toBe(false);
+  });
+
+  it.each([true, false])('3. a desk locked mid-walk is never entered afterwards (walker told: %s)', (told) => {
+    load(corridorOffice());
+    const target = { x: 12.5, y: 3.5 }, from = { x: 8.5, y: 3.5 };
+    const locked = lockedOffice('desk-a');
+    let changed = false;
+    const w = new WalkTo();
+    w.start('ana', 0, { memberId: 'm-me' });
+    const after: Point[] = [];
+    const run = drive(w, from, {
+      target: fixed(target),
+      speed,
+      dt: Math.min(dt, 1 / 30),
+      // The change comes just before the body reaches the desk (its first tile is x 9).
+      office: (_t, me) => {
+        if (!changed && me.x >= 8.6) {
+          changed = true;
+          if (told) w.replan();
+        }
+        return changed ? locked : openOffice;
+      },
+    });
+    expect(changed).toBe(true);
+    // Told: the walker planned round the desk before the step. Not told: the guard refused the step first.
+    if (told) expect(run.refusals).toBe(0);
+    else expect(run.refusals).toBeGreaterThan(0);
+    expect(run.end?.end).toBe('arrived');
+    const rules = walkRules({ me: from, meMemberId: 'm-me', office: locked });
+    const changeAt = run.positions.findIndex((p) => p.x >= 8.6);
+    for (const p of run.positions.slice(changeAt + 1)) after.push(p);
+    expect(after.length).toBeGreaterThan(10);
+    for (const p of after) expect(rules.contextAt(p.x, p.y), `at ${p.x},${p.y}`).toBe('open');
+    // It went the long way: down column 8, along row 9 and up column 12.
+    expect(run.positions.some((p) => p.y > 8)).toBe(true);
+  });
+
+  it('4. the door of a room: the walk ends on the door tile and no position is on a room tile', () => {
+    load(walledRoom());
+    const base = walkRules({ me: { x: 13.5, y: 9.5 } });
+    const w = new WalkTo();
+    w.start('ana', 0);
+    const run = drive(w, { x: 13.5, y: 9.5 }, { target: fixed({ x: 5.5, y: 5.5 }), speed, dt });
+    expect(run.end?.end).toBe('door');
+    expect(tileKey(run.me)).toBe('9,5');
+    for (const p of run.positions) expect(base.contextAt(p.x, p.y), `at ${p.x},${p.y}`).toBe('open');
   });
 });
