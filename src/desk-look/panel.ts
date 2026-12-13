@@ -236,7 +236,11 @@ export class DeskLookPanel {
 
   private render() {
     const t = this.target();
-    this.root.hidden = !this.open || !t;
+    if (this.open && !t) {
+      this.hide(); // the desk is gone: give the top-right spot back too, or every other panel stays refused
+      return;
+    }
+    this.root.hidden = !this.open;
     if (!this.open || !t) return;
     const cat = currentCatalog();
     const [hw, hd] = t.placed.item.footprint;
