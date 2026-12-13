@@ -107,6 +107,9 @@ const MEASURE = `(() => {
     const flash = (k) => { const r = k.getBoundingClientRect(); return r.width * r.height >= 0.9 * vw * vh; };
     for (const [el, id] of hudPieces(hud.children, flash)) add(el, id);
   }
+  // #notices sits outside #hud in newer builds (shown even while the HUD is hidden); inside #hud, hudPieces already has it
+  const notices = document.getElementById('notices');
+  if (notices && !(hud && hud.contains(notices))) { let n = 0; for (const k of notices.children) add(k, 'notice#' + (++n)); }
   add(document.getElementById('studio'), '#studio', { fullScreen: true });
   add(document.getElementById('join'), '#join', { fullScreen: true });
   const pieceOf = (el) => { for (const p of list) if (p.el.contains(el)) return p; return null; };
