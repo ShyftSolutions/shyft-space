@@ -165,6 +165,11 @@ const arena = new ArenaClient({
   onSound: (kind) => {
     if (arena.inMatch()) playArenaSound(kind);
   },
+  // A match is played in first person; this waits for the server to list us as a player, so a refused click changes nothing.
+  // Our own screen share ends through the server's shareState (reason 'arena'), which is handled where shares are.
+  onJoined: () => {
+    if (mode !== '3d') setMode('3d');
+  },
 });
 const arenaHud = new ArenaHud($('arenaHud'), arena, nameOfPlayer);
 const arenaBoard = new ArenaBoard($('arenaBoard'), arena, nameOfPlayer);
@@ -174,17 +179,10 @@ const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
     // Remember how we were standing, so leaving puts us back the same way.
     if (m.t === 'arena' && (m.op === 'start' || m.op === 'join')) {
       arena.returnPose = { a: me.a, mode };
-      if (mode !== '3d') setMode('3d'); // a match is played in first person
     }
     net.send(m);
   },
   nameOf: nameOfPlayer,
-  beforeJoin: () => {
-    if (shareStatus === 'sharing') {
-      endShare();
-      notice('Screen sharing stopped: you cannot share during a match.', { key: 'arena-share', ttlMs: 4000 });
-    }
-  },
   confirm: (text) => window.confirm(text),
 });
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */

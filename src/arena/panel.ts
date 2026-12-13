@@ -12,7 +12,7 @@ export class ArenaPanel {
     private panel: HTMLElement,
     private banner: HTMLElement,
     private arena: ArenaClient,
-    private deps: { send: (m: ClientMsg) => void; nameOf: (id: string) => string; beforeJoin: () => void; confirm: (text: string) => boolean },
+    private deps: { send: (m: ClientMsg) => void; nameOf: (id: string) => string; confirm: (text: string) => boolean },
   ) {}
 
   toggle() {
@@ -26,7 +26,6 @@ export class ArenaPanel {
   }
 
   private op(op: Extract<ClientMsg, { t: 'arena' }>['op']) {
-    if (op === 'start' || op === 'join') this.deps.beforeJoin();
     this.deps.send({ t: 'arena', op });
   }
 
