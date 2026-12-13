@@ -554,7 +554,7 @@ function renderAdmin() {
   if (!restricted.length) {
     panel.append(Object.assign(document.createElement('div'), {
       className: 'sys',
-      textContent: 'No private areas are set up in this office.',
+      textContent: 'No room is set to “Knock to enter” yet. A builder can tick it on a room.',
     }));
     return;
   }
