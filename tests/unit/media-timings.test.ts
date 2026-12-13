@@ -244,3 +244,153 @@ describe('the first picture', () => {
     expect(got).toHaveLength(1);
   });
 });
+
+describe('a browser that never unmutes the voice track', () => {
+  // (j) The voice bytes rise 35 s after the connection is up; the track stays muted for good.
+  it('(j) stays connecting until the voice bytes rise, then is live within about a second, with a voice step', async () => {
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 35000;
+    const { h, A, B, a } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    await h.devices(A, { mic: false, cam: false });
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    const upAt = now();
+
+    await h.advance(1000);
+    expect(a.tileState(B, true, now())).toMatchObject({ connecting: true, showText: true });
+    await h.advance(29000); // 30 s after connect: still no bytes
+    expect(now() - upAt).toBeGreaterThanOrEqual(30000);
+    expect(FakePc.voiceBytesRoseAt).toBeNull();
+    expect(a.tileState(B, true, now())?.connecting).toBe(true);
+    expect(a.callTimings().links[0].sound).toBeUndefined();
+
+    expect(await h.until(() => a.tileState(B, true, now())?.connecting === false, 8000, 25)).not.toBeNull();
+    const rose = FakePc.voiceBytesRoseAt;
+    expect(rose).not.toBeNull();
+    const link = a.callTimings().links[0];
+    expect(link.sound).toBeDefined();
+    expect((link.sound ?? 0) - (rose ?? 0)).toBeGreaterThanOrEqual(0);
+    expect((link.sound ?? 0) - (rose ?? 0)).toBeLessThanOrEqual(1050);
+    expect(link.live).toBeDefined();
+  });
+
+  it('(j) a read that fails is ignored and tried again at the next second', async () => {
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 3000;
+    const { h, A, B, a } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    const rx = h.pc(A, B)?.transceivers[0].receiver;
+    if (!rx) throw new Error('no voice receiver');
+    const real = rx.getStats;
+    let failures = 0;
+    rx.getStats = () => {
+      failures++;
+      return failures <= 2 ? Promise.reject(new Error('no stats')) : real();
+    };
+    expect(await h.until(() => a.callTimings().links[0].sound !== undefined, 8000, 25)).not.toBeNull();
+    expect(failures).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('the voice poll leaves nothing behind', () => {
+  // (k)
+  it('(k) with a normal unmute there is no read after the voice arrived, and no timer after close', async () => {
+    FakePc.voiceNeverUnmutes = false;
+    const { h, A, B, a, b } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => a.callTimings().links[0]?.sound !== undefined, 3000, 5)).not.toBeNull();
+    expect(b.tileState(A, false, now())?.connecting).toBe(false); // their mic is off: B's tile is live too
+    await h.advance(1500); // B's read that was already armed ends
+    const reads = FakePc.voiceStatsReads;
+    await h.advance(5000);
+    expect(FakePc.voiceStatsReads).toBe(reads);
+    expect(a.tileState(B, true, now())?.connecting).toBe(false);
+    a.close();
+    b.close();
+    await h.advance(1000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('(k) their mic off: the poll stops once the tile is live, and no poll timer is left', async () => {
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 60000; // their voice never comes: their mic is off
+    const { h, A, B, a, b } = makePair();
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    await h.advance(2500); // it polls while the tile has not been asked about
+    expect(FakePc.voiceStatsReads).toBeGreaterThan(0);
+    expect(a.tileState(B, false, now())?.connecting).toBe(false); // live: no voice awaited
+    expect(b.tileState(A, false, now())?.connecting).toBe(false);
+    await h.advance(1500); // the timer that was already armed fires once and stops
+    const reads = FakePc.voiceStatsReads;
+    await h.advance(10000);
+    expect(FakePc.voiceStatsReads).toBe(reads);
+    const peerOf = (t: unknown) => (t as { peers: Map<string, { voiceTimer?: number }> }).peers.get(B);
+    expect(peerOf(a)?.voiceTimer).toBeUndefined();
+    a.close();
+    b.close();
+    await h.advance(60000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('(k) close() while the poll is waiting leaves no timer', async () => {
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 60000;
+    const { h, A, B, a, b } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    await h.advance(1500);
+    expect(a.callTimings().links[0].sound).toBeUndefined();
+    a.close();
+    b.close();
+    await h.advance(61000); // the fake's own 60 s unmute timers end too
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // (l)
+  it('(l) a rebuilt or dropped connection stops its poll, and a late read from it stamps nothing', async () => {
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 4000;
+    FakePc.voiceStatsDelayMs = 2500; // a slow read: it is still out when the link ends
+    const { h, A, B, a } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    const oldPc = h.pc(A, B);
+    await h.advance(4200); // the bytes have risen on the old connection, a read is in flight
+    expect(oldPc?.transceivers[0].receiver).toBeDefined();
+    expect(FakePc.voiceStatsReads).toBeGreaterThan(0);
+    expect(a.callTimings().links[0].sound).toBeUndefined(); // the reads are slower than the rise
+
+    h.setLinks(A, []); // dropped while a read is out
+    h.setLinks(A, [B]); // a new link, a new connection
+    const fresh = h.pc(A, B);
+    expect(fresh).not.toBe(oldPc);
+    expect(a.callTimings().links).toHaveLength(2);
+    await h.advance(2400); // the old read comes back, with bytes in it
+    const links = a.callTimings().links; // newest first
+    expect(links[1].sound).toBeUndefined(); // the ended record got no voice step from the old connection
+    expect(links[0].sound).toBeUndefined(); // and the new link did not take it either
+  });
+
+  it('(l) a rebuild keeps one poll at a time and drops the old one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    FakePc.voiceNeverUnmutes = true;
+    FakePc.mediaDelayMs = 60000;
+    const { h, A, B, a, b } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    h.dropRule = (m) => m.kind === 'offer' && m.at < 5500;
+    expect(await h.until(() => h.up(A, B), 20000, 50)).not.toBeNull();
+    expect(a.callTimings().links[0].rebuilds).toBeGreaterThanOrEqual(1);
+    expect(b.tileState(A, false, now())).not.toBeNull(); // B's own poll ends with its live tile
+    await h.advance(1500);
+    const before = FakePc.voiceStatsReads;
+    await h.advance(3000);
+    const reads = FakePc.voiceStatsReads - before;
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(reads).toBeLessThanOrEqual(3); // one poll at a time, about once a second
+    a.close();
+    await h.advance(1000);
+    const peerCount = (t: unknown) => (t as { peers: Map<string, unknown> }).peers.size;
+    expect(peerCount(a)).toBe(0);
+  });
+});

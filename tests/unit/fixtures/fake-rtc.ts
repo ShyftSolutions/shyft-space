@@ -92,6 +92,8 @@ class FakeSender {
 
 class FakeTransceiver {
   readonly sender: FakeSender;
+  /** The receiver's stats (media mode, where a pc gives its voice slot one); other slots have none. */
+  receiver: { getStats: () => Promise<Map<string, Record<string, unknown>>> } | undefined;
   constructor(
     readonly kind: 'audio' | 'video',
     onTrack?: () => void,
@@ -187,6 +189,17 @@ export class FakePc {
   static mediaDelayMs = 0;
   /** Media mode: how long `getUserMedia` takes. */
   static deviceDelayMs = 0;
+  /**
+   * Media mode, opt-in: the remote voice track never fires `unmute` (some browsers do not), while the voice slot's receiver
+   * reports 0 received bytes until the moment the track would have unmuted and more after it.
+   */
+  static voiceNeverUnmutes = false;
+  /** Media mode: how long a voice receiver's `getStats` takes to answer. */
+  static voiceStatsDelayMs = 0;
+  /** Media mode: how many voice receiver `getStats` reads were started, over all connections. */
+  static voiceStatsReads = 0;
+  /** Media mode: when (fake clock) a voice receiver's bytes first rose on any connection, or null. */
+  static voiceBytesRoseAt: number | null = null;
   /** Extra time `setRemoteDescription(answer)` takes to apply, as in a browser that is busy with several connections. */
   static answerDelayMs = 0;
   static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
@@ -213,6 +226,8 @@ export class FakePc {
   onconnectionstatechange: (() => void) | null = null;
 
   private unmutePending = false;
+  /** Media mode, `voiceNeverUnmutes`: the voice slot has started to receive bytes. */
+  private voiceFlowing = false;
   private busy = 0;
   private chain: Promise<unknown> = Promise.resolve();
   private needsNegotiation = false;
@@ -317,7 +332,9 @@ export class FakePc {
         for (const i of slots) {
           const track = new FakeTrack(i === 0 ? 'audio' : 'video', FakePc.media);
           this.remoteTracks[i] = track;
-          this.ontrack?.({ track, transceiver: this.transceivers[i] });
+          const tx = this.transceivers[i];
+          if (i === 0 && FakePc.media) tx.receiver = { getStats: () => this.voiceStats() };
+          this.ontrack?.({ track, transceiver: tx });
         }
       }
       this.settled();
@@ -385,11 +402,24 @@ export class FakePc {
       for (const i of [0, 1]) {
         const track = this.remoteTracks[i];
         if (track?.muted && other.transceivers[i]?.sender.track) {
+          if (i === 0 && FakePc.voiceNeverUnmutes) {
+            if (!this.voiceFlowing) FakePc.voiceBytesRoseAt = performance.now();
+            this.voiceFlowing = true;
+            continue;
+          }
           track.muted = false;
           track.onunmute?.();
         }
       }
     }, FakePc.mediaDelayMs);
+  }
+
+  /** The voice receiver's stats report, after `voiceStatsDelayMs`. */
+  private voiceStats(): Promise<Map<string, Record<string, unknown>>> {
+    FakePc.voiceStatsReads++;
+    const report = () => new Map<string, Record<string, unknown>>([['in1', { type: 'inbound-rtp', kind: 'audio', bytesReceived: this.voiceFlowing ? 4000 : 0 }]]);
+    if (FakePc.voiceStatsDelayMs <= 0) return Promise.resolve(report());
+    return new Promise((resolve) => setTimeout(() => resolve(report()), FakePc.voiceStatsDelayMs));
   }
 
   private sdp() {
@@ -476,6 +506,10 @@ export function installFakeRtc(opts: { media?: boolean } = {}): { net: FakeNet; 
   FakePc.media = opts.media === true;
   FakePc.mediaDelayMs = 0;
   FakePc.deviceDelayMs = 0;
+  FakePc.voiceNeverUnmutes = false;
+  FakePc.voiceStatsDelayMs = 0;
+  FakePc.voiceStatsReads = 0;
+  FakePc.voiceBytesRoseAt = null;
   FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('MediaStream', FakeMediaStream);

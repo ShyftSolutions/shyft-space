@@ -1,6 +1,6 @@
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
-import { CallTimings, routeKind, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
+import { CallTimings, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
@@ -69,6 +69,8 @@ export interface MediaTransport {
 const LOST_AFTER_MS = 5000;
 /** How long the polite side waits for the other side's first offer before making its own. */
 const FIRST_OFFER_WAIT_MS = 1500;
+/** How often a connection that is up reads the voice receiver's bytes, while no voice has been heard on the link. */
+const VOICE_POLL_MS = 1000;
 
 interface Peer {
   id: string;
@@ -93,6 +95,12 @@ interface Peer {
   restarted: boolean;
   /** Checks that the connection came up (offering side only). */
   retryTimer?: number;
+  /** The voice slot's receiver (slot 0), once its track arrived: its received bytes tell the first voice for browsers that never unmute the track. */
+  voiceRx?: RTCRtpReceiver;
+  /** The next read of the voice bytes; one at a time, never an interval. */
+  voiceTimer?: number;
+  /** A voice read is out. */
+  voiceReading?: boolean;
   /** Looks again at an offer that nobody answered, once the call is up (either side). */
   offerWatch?: number;
   /** Times that offer was sent again; reset once it is answered. */
@@ -452,6 +460,11 @@ export class MeshTransport implements MediaTransport {
   /** Stamps one connect step, if this connection is still the person's current one. */
   private stamp(peer: Peer, step: TimingStep) {
     if (this.peers.get(peer.id) !== peer) return;
+    if (step === 'sound') {
+      // The first voice is in: no more reads for it.
+      clearTimeout(peer.voiceTimer);
+      peer.voiceTimer = undefined;
+    }
     this.timingsChanged(this.timings.step(peer.id, step, performance.now()));
   }
 
@@ -466,6 +479,42 @@ export class MeshTransport implements MediaTransport {
       this.textAt = null;
       this.onChange();
     }, Math.max(0, textAt - now));
+  }
+
+  /**
+   * Fallback for the first voice: some browsers never fire `unmute` on a remote voice track, so once the connection is up
+   * and the voice slot's track has arrived, its receiver's received bytes are read about once a second until the link has
+   * heard a voice (or been live). One self re-arming timer per connection, never two reads at once, no time limit.
+   */
+  private armVoicePoll(peer: Peer) {
+    if (peer.voiceTimer !== undefined || peer.voiceReading || !peer.voiceRx) return;
+    const ice = peer.pc.iceConnectionState;
+    if (ice !== 'connected' && ice !== 'completed') return;
+    if (!this.voicePollWanted(peer)) return;
+    peer.voiceTimer = window.setTimeout(() => void this.pollVoice(peer), VOICE_POLL_MS);
+  }
+
+  private voicePollWanted(peer: Peer): boolean {
+    return this.peers.get(peer.id) === peer && typeof peer.voiceRx?.getStats === 'function' && this.timings.awaitsVoice(peer.id);
+  }
+
+  private async pollVoice(peer: Peer) {
+    peer.voiceTimer = undefined;
+    const rx = peer.voiceRx;
+    if (!rx || !this.voicePollWanted(peer)) return;
+    peer.voiceReading = true;
+    try {
+      const bytes = voiceBytes((await rx.getStats()).values());
+      if (bytes > 0 && this.voicePollWanted(peer)) {
+        this.stamp(peer, 'sound');
+        this.onChange();
+      }
+    } catch {
+      // a read that fails is ignored: it is tried again at the next second
+    } finally {
+      peer.voiceReading = false;
+    }
+    this.armVoicePoll(peer);
   }
 
   /** Only with `?calldebug`: whether the selected path is direct or goes through a relay. One read per connection. */
@@ -729,6 +778,11 @@ export class MeshTransport implements MediaTransport {
         this.onChange();
       };
       if (step && !track.muted) this.stamp(peer, step);
+      if (slot === 0) {
+        // `unmute` is the fast signal; the received bytes are the fallback for a browser that never fires it.
+        peer.voiceRx = transceiver.receiver;
+        this.armVoicePoll(peer);
+      }
       this.onChange();
     };
     pc.oniceconnectionstatechange = () => {
@@ -762,12 +816,20 @@ export class MeshTransport implements MediaTransport {
       this.onChange();
     };
     // Call timings (listen-only, after the handlers above): the path is found at ICE connected, the connection is up once
-    // its DTLS is done. The route is read only with the debug flag.
+    // its DTLS is done. The route is read only with the debug flag. The original handler runs first, and the taps never
+    // let a failure reach the call.
     const iceHandler = pc.oniceconnectionstatechange;
     pc.oniceconnectionstatechange = (e) => {
-      const ice = pc.iceConnectionState;
-      if (ice === 'connected' || ice === 'completed') this.stamp(peer, 'path');
       iceHandler?.call(pc, e);
+      try {
+        const ice = pc.iceConnectionState;
+        if (ice === 'connected' || ice === 'completed') {
+          this.stamp(peer, 'path');
+          this.armVoicePoll(peer);
+        }
+      } catch (err) {
+        console.warn('call timing step failed', err);
+      }
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState !== 'connected') return;
@@ -925,6 +987,8 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(peer.offerTimer);
     clearTimeout(peer.retryTimer);
     clearTimeout(peer.offerWatch);
+    clearTimeout(peer.voiceTimer);
+    peer.voiceTimer = undefined;
     this.rebuilds.remove(id);
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = peer.pc.onconnectionstatechange = null;
     peer.pc.close();

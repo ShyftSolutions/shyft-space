@@ -6,6 +6,7 @@ import {
   formatAll,
   formatLink,
   routeKind,
+  voiceBytes,
   type LinkTiming,
   type TileCallInput,
 } from '../../src/call-timings';
@@ -301,6 +302,72 @@ describe('CallTimings recorder', () => {
     expect(t.list()).toEqual([]);
     expect(t.micReadyMs()).toBeNull();
     expect(t.step('a', 'path', 1)).toBeNull();
+  });
+});
+
+describe('voiceBytes', () => {
+  const rtp = (bytesReceived: unknown, type = 'inbound-rtp'): Record<string, unknown> => ({ id: 'x', type, bytesReceived });
+
+  it('is 0 for no reports', () => {
+    expect(voiceBytes([])).toBe(0);
+  });
+
+  it('is 0 when no inbound-rtp report is there', () => {
+    expect(voiceBytes([rtp(900, 'outbound-rtp'), rtp(900, 'transport'), { id: 'c', type: 'codec' }])).toBe(0);
+  });
+
+  it('is the received bytes of an inbound-rtp report', () => {
+    expect(voiceBytes([rtp(0)])).toBe(0);
+    expect(voiceBytes([rtp(1234)])).toBe(1234);
+  });
+
+  it('is the largest among several inbound-rtp reports', () => {
+    expect(voiceBytes([rtp(10), rtp(500), rtp(40), rtp(9999, 'outbound-rtp')])).toBe(500);
+  });
+
+  it('ignores a value that is not a finite number', () => {
+    expect(voiceBytes([rtp(undefined), rtp('12'), rtp(NaN), rtp(Infinity), rtp(-5), rtp(null)])).toBe(0);
+    expect(voiceBytes([rtp(NaN), rtp(70)])).toBe(70);
+  });
+
+  it('reads any iterable, such as a stats map\'s values', () => {
+    const m = new Map<string, Record<string, unknown>>([['a', rtp(33)]]);
+    expect(voiceBytes(m.values())).toBe(33);
+  });
+});
+
+describe('CallTimings.awaitsVoice and hasLive', () => {
+  const up = { connectedOnce: true, lost: false };
+
+  it('awaits voice for an active link with no voice step that has not been live', () => {
+    const t = new CallTimings();
+    expect(t.awaitsVoice('a')).toBe(false); // no record
+    t.link('a', 0);
+    expect(t.awaitsVoice('a')).toBe(true);
+    expect(t.hasLive('a')).toBe(false);
+  });
+
+  it('stops awaiting once the voice step is set', () => {
+    const t = new CallTimings();
+    t.link('a', 0);
+    t.step('a', 'sound', 10);
+    expect(t.awaitsVoice('a')).toBe(false);
+  });
+
+  it('stops awaiting once the tile has been live (their mic off), and hasLive says so', () => {
+    const t = new CallTimings();
+    t.link('a', 0);
+    t.tile('a', up, false, 100);
+    expect(t.awaitsVoice('a')).toBe(false);
+    expect(t.hasLive('a')).toBe(true);
+  });
+
+  it('stops awaiting when the link ends', () => {
+    const t = new CallTimings();
+    t.link('a', 0);
+    t.unlink('a', 5);
+    expect(t.awaitsVoice('a')).toBe(false);
+    expect(t.hasLive('a')).toBe(false);
   });
 });
 

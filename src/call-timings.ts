@@ -158,6 +158,17 @@ export class CallTimings {
     return r ? this.takeDueOf(r) : null;
   }
 
+  /** Whether this link still waits for its first voice: an active record with no voice step that has not been live yet. */
+  awaitsVoice(id: string): boolean {
+    const r = this.active.get(id);
+    return r !== undefined && r.sound === undefined && !r.wasLive;
+  }
+
+  /** Whether the active link's tile has been live (read-only). */
+  hasLive(id: string): boolean {
+    return this.active.get(id)?.live !== undefined;
+  }
+
   /** Microphone ready time: asked → getUserMedia resolved. */
   mic(askedAt: number, readyAt: number): void {
     this.micMs = readyAt - askedAt;
@@ -236,6 +247,20 @@ export function routeKind(stats: Iterable<Record<string, unknown>>): RouteKind {
   if (local === 'relay' || remote === 'relay') return 'relayed';
   const direct = (t: string | undefined): boolean => t === 'host' || t === 'srflx' || t === 'prflx';
   return direct(local) && direct(remote) ? 'direct' : 'unknown';
+}
+
+/**
+ * Bytes received on one receiver, from its `getStats()` reports (pass `report.values()`): the largest finite,
+ * non-negative `bytesReceived` among the `inbound-rtp` reports, or 0 when there is none.
+ */
+export function voiceBytes(stats: Iterable<Record<string, unknown>>): number {
+  let most = 0;
+  for (const r of stats) {
+    if (r.type !== 'inbound-rtp') continue;
+    const n = r.bytesReceived;
+    if (typeof n === 'number' && Number.isFinite(n) && n > most) most = n;
+  }
+  return most;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
