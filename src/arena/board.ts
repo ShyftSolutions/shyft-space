@@ -8,7 +8,14 @@ export class ArenaBoard {
   private lastPhase: string | null = null;
   private key = '';
 
-  constructor(private root: HTMLElement, private arena: ArenaClient, private nameOf: (id: string) => string) {}
+  constructor(private root: HTMLElement, private arena: ArenaClient, private nameOf: (id: string) => string) {
+    // The centre slot shows it, over the shop. Esc never closes it (held with K); closing drops the hold and the round-end timer.
+    hudPanels.registerCentre('board', root.id, () => {
+      this.heldK = false;
+      this.showUntil = 0;
+      hudPanels.setCentre('board', false);
+    });
+  }
 
   setHeld(on: boolean) {
     this.heldK = on;

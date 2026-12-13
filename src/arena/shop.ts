@@ -13,7 +13,9 @@ export class ArenaShop {
   private open = false;
   private key = '';
 
-  constructor(private root: HTMLElement, private arena: ArenaClient, private send: (m: ClientMsg) => void) {}
+  constructor(private root: HTMLElement, private arena: ArenaClient, private send: (m: ClientMsg) => void) {
+    hudPanels.registerCentre('shop', root.id, () => this.close()); // the centre slot shows it (hidden under the scoreboard)
+  }
 
   get isOpen() {
     return this.open;
