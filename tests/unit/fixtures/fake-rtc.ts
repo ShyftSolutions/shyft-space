@@ -164,6 +164,8 @@ export class FakeNet {
 
 export class FakePc {
   static net = new FakeNet();
+  /** Extra time `setRemoteDescription(answer)` takes to apply, as in a browser that is busy with several connections. */
+  static answerDelayMs = 0;
   static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   private static nextId = 1;
 
@@ -184,6 +186,7 @@ export class FakePc {
   oniceconnectionstatechange: (() => void) | null = null;
 
   private busy = 0;
+  private chain: Promise<unknown> = Promise.resolve();
   private needsNegotiation = false;
   private checkPending = false;
   private restartRequested = false;
@@ -208,7 +211,22 @@ export class FakePc {
     return this.transceivers;
   }
 
-  async setLocalDescription() {
+  /** Descriptions are applied one after the other, as the browser's operations chain does. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  setLocalDescription() {
+    return this.serial(() => this.applyLocal());
+  }
+
+  setRemoteDescription(d: Desc) {
+    return this.serial(() => this.applyRemote(d));
+  }
+
+  private async applyLocal() {
     this.busy++;
     try {
       await Promise.resolve();
@@ -238,10 +256,11 @@ export class FakePc {
     }
   }
 
-  async setRemoteDescription(d: Desc) {
+  private async applyRemote(d: Desc) {
     this.busy++;
     try {
       await Promise.resolve();
+      if (d.type === 'answer' && FakePc.answerDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.answerDelayMs));
       if (this.closed) throw invalidState('closed');
       const parsed = parseSdp(d.sdp);
       if (d.type === 'offer') {
@@ -339,12 +358,18 @@ export class FakePc {
 /** Puts the fakes where `MeshTransport` looks for browser objects. Call `uninstallFakeRtc()` after each test. */
 export function installFakeRtc(): { net: FakeNet; stats: RtcStats } {
   FakePc.net = new FakeNet();
+  FakePc.answerDelayMs = 0;
   FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('MediaStream', FakeMediaStream);
   vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => undefined });
   vi.stubGlobal('RTCPeerConnection', FakePc);
   return { net: FakePc.net, stats: FakePc.stats };
+}
+
+/** Make applying an answer take this long (0 = at once). Reset by `installFakeRtc()`. */
+export function setAnswerApplyDelay(ms: number) {
+  FakePc.answerDelayMs = ms;
 }
 
 export function uninstallFakeRtc() {

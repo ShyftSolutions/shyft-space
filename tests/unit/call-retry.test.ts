@@ -17,7 +17,7 @@ const offer = { type: 'offer' as const, sdp: 'x' };
 const answer = { type: 'answer' as const, sdp: 'x' };
 
 function accept(over: Partial<AcceptInput> & Pick<AcceptInput, 'msg'>) {
-  return acceptSignal({ myGen: 'mine', remoteGen: undefined, polite: true, hasRemote: false, stable: true, makingOffer: false, ...over });
+  return acceptSignal({ myGen: 'mine', remoteGen: undefined, polite: true, hasRemote: false, stable: true, makingOffer: false, answerPending: false, ...over });
 }
 
 describe('connection tags', () => {
@@ -71,6 +71,14 @@ describe('acceptSignal: what to do with an incoming call-setup message', () => {
     expect(accept({ msg: { gen: 'g', description: offer }, polite: false, stable: false })).toBe('ignore');
     expect(accept({ msg: { gen: 'g', description: offer }, polite: false, makingOffer: true })).toBe('ignore');
     expect(accept({ msg: { gen: 'g2', description: offer }, polite: false, stable: false, remoteGen: 'g', hasRemote: true })).toBe('ignore');
+  });
+
+  it('takes an offer that arrives while the answer to my own offer is still being applied (answer pending)', () => {
+    const base = { msg: { gen: 'g', description: offer }, polite: false, stable: false, remoteGen: 'g', hasRemote: true };
+    expect(accept({ ...base, answerPending: true })).toBe('accept');
+    expect(accept({ ...base, answerPending: false })).toBe('ignore');
+    expect(accept({ ...base, answerPending: true, makingOffer: true })).toBe('ignore'); // a real collision
+    expect(accept({ ...base, answerPending: true, msg: { gen: 'g2', description: offer } })).toBe('follow'); // new tag: follow as usual
   });
 
   it('follows, never rolls back, a first offer that meets a polite connection with an offer of its own pending (E1)', () => {

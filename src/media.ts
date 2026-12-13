@@ -68,6 +68,8 @@ interface Peer {
   legacy: boolean;
   /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
   answering: boolean;
+  /** The answer to my own offer is being applied (the signaling state is still `have-local-offer`). */
+  answerPending: boolean;
   /** Restarts and rebuilds tried for this link so far; carried over a rebuild, reset when the call connects. */
   attempt: number;
   /** The connection has been up at some point, so a path that comes back may resume with `restartIce`. */
@@ -207,6 +209,7 @@ export class MeshTransport implements MediaTransport {
       hasRemote: !!peer.pc.remoteDescription,
       stable: peer.pc.signalingState === 'stable',
       makingOffer: peer.makingOffer,
+      answerPending: peer.answerPending,
       msg: incoming,
     });
     if (typeof incoming.gen === 'string') {
@@ -234,7 +237,7 @@ export class MeshTransport implements MediaTransport {
     try {
       if (description) {
         if (verdict === 'legacy') {
-          const collision = description.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
+          const collision = description.type === 'offer' && (peer.makingOffer || !(pc.signalingState === 'stable' || peer.answerPending));
           peer.ignoreOffer = !peer.polite && collision;
           if (peer.ignoreOffer) return;
         } else {
@@ -245,7 +248,13 @@ export class MeshTransport implements MediaTransport {
         if (remoteGen) peer.remoteGen = remoteGen;
         clearTimeout(peer.offerTimer);
         peer.offerTimer = undefined;
-        await pc.setRemoteDescription(description);
+        const isAnswer = description.type === 'answer';
+        if (isAnswer) peer.answerPending = true;
+        try {
+          await pc.setRemoteDescription(description);
+        } finally {
+          if (isAnswer) peer.answerPending = false;
+        }
         if (description.type === 'offer') {
           await pc.setLocalDescription();
           this.send(peer, { description: pc.localDescription });
@@ -563,6 +572,7 @@ export class MeshTransport implements MediaTransport {
       tagged: opts.tagged ?? false,
       legacy: opts.legacy ?? false,
       answering: opts.answering ?? false,
+      answerPending: false,
       attempt: opts.attempt ?? 0,
       wasConnected: false,
       restarted: false,

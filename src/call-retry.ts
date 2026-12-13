@@ -51,6 +51,8 @@ export interface AcceptInput {
   hasRemote: boolean;
   stable: boolean;
   makingOffer: boolean;
+  /** The answer to my own offer is being applied right now: the state is `have-local-offer` for a few more milliseconds. */
+  answerPending: boolean;
   msg: IncomingSignal;
 }
 
@@ -67,13 +69,15 @@ function validTag(v: unknown): v is string {
  * `accept` apply it.
  */
 export function acceptSignal(input: AcceptInput): AcceptVerdict {
-  const { myGen, remoteGen, polite, hasRemote, stable, makingOffer, msg } = input;
+  const { myGen, remoteGen, polite, hasRemote, stable, makingOffer, answerPending, msg } = input;
   if (msg.gen === undefined) return 'legacy';
   if (!validTag(msg.gen)) return 'drop';
   if (msg.to !== undefined && (!validTag(msg.to) || msg.to !== myGen)) return 'drop';
   const type = msg.description?.type;
   if (type === 'offer') {
-    if (!polite && (makingOffer || !stable)) return 'ignore';
+    // Not ready for an offer: one of mine is on its way out, or waiting for an answer that is not yet being applied.
+    // An answer being applied counts as ready: the browser queues the offer behind it.
+    if (!polite && (makingOffer || !(stable || answerPending))) return 'ignore';
     // A first offer is never rolled back: Chrome then answers it with new slots and the screen slots break.
     if (polite && !hasRemote && (!stable || makingOffer)) return 'follow';
     return remoteGen === undefined || remoteGen === msg.gen ? 'accept' : 'follow';

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeNet, installFakeRtc, makePair, makeStar, uninstallFakeRtc, type RtcStats } from './fixtures/fake-rtc';
+import { FakeNet, installFakeRtc, makePair, makeStar, setAnswerApplyDelay, uninstallFakeRtc, type RtcStats } from './fixtures/fake-rtc';
 
 let net: FakeNet;
 let stats: RtcStats;
@@ -367,6 +367,17 @@ describe('a call whose setup was lost connects again by itself', () => {
     expect(h.sent('offer', B)).toBe(2); // the same offer once more
     expect(h.sent('answer', A)).toBe(2);
     expect(stats.created).toBe(created);
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it("(o) the polite side's offer arrives while the answer to the first offer is still being applied: taken, nothing re-sent", async () => {
+    setAnswerApplyDelay(40); // B's offer reaches A about 1 ms after its answer, inside those 40 ms
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull(); // far inside the 6 s the offer watch would need
+    expect(h.sent('offer', B)).toBe(1);
+    expect(h.sent('answer', A)).toBe(1); // A answered B's offer the first time it was delivered
+    expect(h.sent('offer', A)).toBe(1);
+    expect(stats.created).toBe(2);
     expect(stats.firstOfferRollbacks).toBe(0);
   });
 
