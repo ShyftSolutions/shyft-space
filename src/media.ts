@@ -1,5 +1,6 @@
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
+import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
 
 /**
@@ -143,7 +144,7 @@ export class MeshTransport implements MediaTransport {
   private videoTrack: MediaStreamTrack | null = null;
   private screenVideo: MediaStreamTrack | null = null;
   private screenAudio: MediaStreamTrack | null = null;
-  /** The kind of each peer's current link: the screen goes only to conversation peers. */
+  /** The kind of each peer's current link: the camera and the screen go only to conversation peers. */
   private kinds = new Map<string, LinkKind>();
   private ctx: AudioContext | null = null;
   private videoAllowed = true;
@@ -158,7 +159,8 @@ export class MeshTransport implements MediaTransport {
 
   setLinks(links: Link[], selfId: string) {
     const want = new Set(links.map((l) => l.peer));
-    // The kinds are updated before any track is applied, so a peer that stops being a conversation peer loses the screen at once.
+    // The kinds are updated before any track is applied, so a peer that stops being a conversation peer loses the camera
+    // and the screen at once.
     this.kinds = new Map(links.map((l) => [l.peer, l.kind]));
     for (const id of [...this.peers.keys()]) {
       if (!want.has(id)) this.drop(id);
@@ -339,21 +341,22 @@ export class MeshTransport implements MediaTransport {
     };
   }
 
-  private outgoingVideo() {
-    return this.videoAllowed ? this.videoTrack : null;
+  /** The camera for one peer: a pod neighbour who only overhears (ambient) gets an empty slot, as does a capped meeting. */
+  private outgoingVideo(p: Peer) {
+    return sendsCamera(this.kinds.get(p.id), this.videoAllowed) ? this.videoTrack : null;
   }
 
   private applyTracks() {
     for (const p of this.peers.values()) {
       void p.audioTx.sender.replaceTrack(this.audioTrack);
-      void p.videoTx.sender.replaceTrack(this.outgoingVideo());
+      void p.videoTx.sender.replaceTrack(this.outgoingVideo(p));
       this.applyScreen(p);
     }
   }
 
   /** Only people in your conversation get the screen; for anyone else the slots are empty. */
   private applyScreen(p: Peer) {
-    const to = this.kinds.get(p.id) === 'conversation';
+    const to = sendsScreen(this.kinds.get(p.id));
     void p.screenVideoTx.sender.replaceTrack(to ? this.screenVideo : null);
     void p.screenAudioTx.sender.replaceTrack(to ? this.screenAudio : null);
   }
@@ -485,7 +488,7 @@ export class MeshTransport implements MediaTransport {
     };
     this.peers.set(id, peer);
     void peer.audioTx.sender.replaceTrack(this.audioTrack);
-    void peer.videoTx.sender.replaceTrack(this.outgoingVideo());
+    void peer.videoTx.sender.replaceTrack(this.outgoingVideo(peer));
     this.applyScreen(peer);
     this.preferCodecs(peer.screenVideoTx);
     this.prioritizeVoice(peer);

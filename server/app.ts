@@ -487,6 +487,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     c.p.status = next;
     if (devicesOff(next)) {
       if (c.p.mic || c.p.cam) {
+        if (c.p.mic) links.noteSpeaking(c.p.id, false); // no talking with the mic off
         c.p.mic = false;
         c.p.cam = false;
         broadcast({ t: 'presence', id: c.p.id, mic: false, cam: false });
@@ -1120,13 +1121,19 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     } else if (msg.t === 'media') {
       // Do Not Disturb and the away statuses keep mic and camera off, even if a client asks otherwise.
       const off = devicesOff(me.status);
+      const was = { mic: me.mic, cam: me.cam };
       me.mic = !!msg.mic && !off;
       me.cam = !!msg.cam && !off;
-      if (msg.speaking !== undefined) {
-        links.noteSpeaking(me.id, !!msg.speaking);
+      // Talking only counts with the mic on; it decides who sends video in big meetings and is never passed on.
+      if (msg.speaking !== undefined || (was.mic && !me.mic)) {
+        links.noteSpeaking(me.id, me.mic && !!msg.speaking);
         links.markDirty();
       }
-      broadcast({ t: 'presence', id: me.id, mic: me.mic, cam: me.cam, ...(msg.speaking === undefined ? {} : { speaking: !!msg.speaking }) }, ws);
+      // Everyone hears about a mic or camera change, and about a device request the status refused. A message that
+      // only says who is talking sends nothing (Principle III).
+      const changed = was.mic !== me.mic || was.cam !== me.cam;
+      const refused = msg.speaking === undefined && ((!!msg.mic && !me.mic) || (!!msg.cam && !me.cam));
+      if (changed || refused) broadcast({ t: 'presence', id: me.id, mic: me.mic, cam: me.cam }, ws);
     } else if (msg.t === 'status') {
       const next = cleanStatus(msg, Date.now());
       if (!next) {

@@ -145,9 +145,11 @@ export class LinkEngine {
 
   /** Records who is talking, which decides who sends video in big area meetings. */
   noteSpeaking(id: string, on: boolean) {
-    if (on) this.speaking.add(id);
-    else this.speaking.delete(id);
-    this.spokeAt.set(id, Date.now());
+    // Stamp the time only on a real change, so muting or a silent claim never moves anyone up the order.
+    if (on) {
+      this.speaking.add(id);
+      this.spokeAt.set(id, Date.now());
+    } else if (this.speaking.delete(id)) this.spokeAt.set(id, Date.now());
   }
 
   /** Forget a departed player; the next update tells the people who were linked to them. */
