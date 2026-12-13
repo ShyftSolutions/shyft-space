@@ -868,3 +868,127 @@ export function addImported(
   for (const row of clean) appendTask(n, row);
   return { s: n, added: clean.length };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Presence and the clock
+
+/** Someone inside the room right now, as the server sees them. */
+export interface Presence {
+  /** Their office name now. */
+  name: string;
+  guest: boolean;
+  /** When they last walked in. */
+  since: number;
+}
+
+export interface PresenceResult {
+  s: PointingSession;
+  /** Plain-words lines for everyone inside (names and pids only). */
+  notes: string[];
+  /** Members who just joined the list: the server sends them a snapshot with their own pid. */
+  listed: string[];
+}
+
+/** Gives the turn to the first active person when nobody holds it in a running session. */
+function restoreTurn(s: PointingSession): PointingSession {
+  if (s.startedAt === undefined || s.endedAt !== undefined || s.turn !== null) return s;
+  const first = rotation(s)[0];
+  return first === undefined ? s : { ...s, turn: first };
+}
+
+/**
+ * Brings the list in line with who is inside the room (`present`, keyed by member id). Someone new is listed after
+ * `JOIN_DWELL_MS` inside; a listed person coming back is present again at once. Before Start, people who left drop off
+ * the list (the host and original host stay, marked away); after Start they keep their place, marked away. The
+ * original host gets host back after `JOIN_DWELL_MS` inside (ASSUMPTION). Returns the same object when nothing changed.
+ */
+export function presence(s: PointingSession, present: ReadonlyMap<string, Presence>, now: number): PresenceResult {
+  const notes: string[] = [];
+  const listed: string[] = [];
+  if (s.endedAt !== undefined) return { s, notes, listed };
+  const started = s.startedAt !== undefined;
+  let changed = false;
+  const participants: Participant[] = [];
+  for (const p of s.participants) {
+    const here = present.get(p.member);
+    if (here) {
+      let q = p;
+      if (q.awaySince !== undefined) {
+        q = { ...q };
+        delete q.awaySince;
+      }
+      if (here.name && here.name !== q.name) q = { ...q, name: here.name };
+      if (q !== p) changed = true;
+      participants.push(q);
+    } else if (!started && p.pid !== s.host && p.pid !== s.hostHome) {
+      changed = true;
+    } else if (p.awaySince === undefined) {
+      participants.push({ ...p, awaySince: now });
+      changed = true;
+    } else participants.push(p);
+  }
+  let next = s.next;
+  for (const [member, here] of present) {
+    if (s.participants.some((p) => p.member === member)) continue;
+    if (now - here.since < TIMINGS.JOIN_DWELL_MS) continue;
+    participants.push({ pid: `p${next++}`, member, name: here.name, guest: here.guest, joinedAt: now, skipped: false });
+    listed.push(member);
+    changed = true;
+  }
+  let n: PointingSession = changed ? { ...s, participants, next } : s;
+
+  const empty = present.size === 0;
+  if (empty && n.emptySince === undefined) n = { ...n, emptySince: now };
+  else if (!empty && n.emptySince !== undefined) {
+    n = { ...n };
+    delete n.emptySince;
+  }
+
+  if (n.host !== n.hostHome) {
+    const home = participantOf(n, n.hostHome);
+    const here = home && present.get(home.member);
+    if (here && now - here.since >= TIMINGS.JOIN_DWELL_MS) {
+      n = { ...n, host: n.hostHome };
+      notes.push(`${nameOf(n, n.hostHome)} is back and is host again`);
+    }
+  }
+  return { s: restoreTurn(n), notes, listed };
+}
+
+export interface TickResult {
+  s: PointingSession;
+  notes: string[];
+  /** The room stayed empty: the started session ended now (its report is kept). */
+  end?: true;
+  /** The room stayed empty: the never-started session should be deleted. */
+  drop?: true;
+}
+
+/** The 1 s clock: turn and host pass while their holders are out of the room; an empty room ends the session. */
+export function tick(s: PointingSession, now: number): TickResult {
+  const notes: string[] = [];
+  if (s.endedAt !== undefined) return { s, notes };
+  if (s.emptySince !== undefined && now - s.emptySince >= TIMINGS.IDLE_END_MS) {
+    return s.startedAt !== undefined ? { s: { ...s, endedAt: now }, notes, end: true } : { s, notes, drop: true };
+  }
+  let n = s;
+  const holder = participantOf(n, n.turn);
+  if (n.startedAt !== undefined && holder?.awaySince !== undefined && now - holder.awaySince >= TIMINGS.AWAY_TURN_MS) {
+    n = { ...n, turn: nextTurn(n, holder.pid) };
+  }
+  const host = participantOf(n, n.host);
+  if (host?.awaySince !== undefined && now - host.awaySince >= TIMINGS.HOST_AWAY_MS) {
+    const to = nextHost(n);
+    if (to !== null) {
+      notes.push(`${nameOf(n, host.pid)} left the room: ${nameOf(n, to)} is host until ${nameOf(n, n.hostHome)} is back`);
+      n = { ...n, host: to };
+    }
+  }
+  return { s: restoreTurn(n), notes };
+}
+
+/** After a server restart: everyone counts as away since `now`, and the empty-room clock starts again. */
+export function restored(s: PointingSession, now: number): PointingSession {
+  if (s.endedAt !== undefined) return s;
+  return { ...s, participants: s.participants.map((p) => ({ ...p, awaySince: now })), emptySince: now };
+}
