@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
+
+describe('zoneLeft (the area name against the actions pill)', () => {
+  // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
+  const cases = [
+    { page: 1000, pillLeft: 488, width: 114 },
+    { page: 1200, pillLeft: 568, width: 114 },
+    { page: 1400, pillLeft: 696, width: 114 },
+  ];
+  for (const c of cases) {
+    it(`keeps "Open Office" clear of the pill at ${c.page} px`, () => {
+      const left = zoneLeft(c.width, c.page, 212, c.pillLeft - 8);
+      expect(left + c.width).toBeLessThanOrEqual(c.pillLeft - 8);
+      expect(left).toBeGreaterThanOrEqual(212);
+    });
+  }
+  it('stays centered when the middle is free', () => {
+    expect(zoneLeft(114, 1400, 212, 768 - 8)).toBe((1400 - 114) / 2);
+  });
+  it('keeps the people list clear when there is no room at all', () => {
+    expect(zoneLeft(300, 1000, 212, 400)).toBe(212);
+  });
+});
+
+describe('placeMapLabel (the room label on the map)', () => {
+  const page = { w: 1400, h: 800 };
+  const label = { cx: 700, bottom: 90, w: 150, h: 25 };
+  it('is left alone when nothing is in the way', () => {
+    expect(placeMapLabel(label, page, [], 64)).toEqual({ cx: 700, bottom: 90 });
+  });
+  it('is not cut off at the top edge', () => {
+    const r = placeMapLabel({ ...label, bottom: 20 }, page, [], 64);
+    expect(r.bottom - label.h).toBeGreaterThanOrEqual(64);
+  });
+  it('stays inside the page sideways', () => {
+    expect(placeMapLabel({ ...label, cx: 10 }, page, [], 64).cx).toBe(8 + 75);
+    expect(placeMapLabel({ ...label, cx: 1395 }, page, [], 64).cx).toBe(1400 - 8 - 75);
+  });
+  it('moves below the call panel when there is no room above it', () => {
+    const panel = { x: 467, y: 64, w: 466, h: 154 };
+    const r = placeMapLabel(label, page, [panel], 64);
+    expect(r.bottom - label.h).toBeGreaterThanOrEqual(panel.y + panel.h);
+  });
+  it('moves above the call panel when there is room', () => {
+    const panel = { x: 467, y: 300, w: 466, h: 154 };
+    const r = placeMapLabel({ ...label, bottom: 330 }, page, [panel], 64);
+    expect(r.bottom).toBeLessThanOrEqual(panel.y);
+  });
+});
+
+describe('jamCardSide (the music card against desks)', () => {
+  it('stays put when its side hides no desks', () => {
+    expect(jamCardSide('left', 0, 3)).toBe('left');
+  });
+  it('moves to the other side when its own side hides desks and the other hides fewer', () => {
+    expect(jamCardSide('left', 3, 0)).toBe('right');
+    expect(jamCardSide('right', 1, 2)).toBe('left');
+  });
+  it('does not flip back and forth on a tie', () => {
+    expect(jamCardSide('right', 2, 2)).toBe('right');
+  });
+  it('keeps to the left while a right-hand panel is open, even when the left hides more desks', () => {
+    expect(jamCardSide('right', 0, 0, { rightBlocked: true })).toBe('left');
+    expect(jamCardSide('left', 5, 0, { rightBlocked: true })).toBe('left');
+  });
+  it('goes back to the right once the right-hand panels are closed', () => {
+    expect(jamCardSide('left', 5, 0, { rightBlocked: false })).toBe('right');
+  });
+  it('does not change sides while the card is in use', () => {
+    expect(jamCardSide('left', 5, 0, { held: true })).toBe('left');
+    expect(jamCardSide('right', 0, 5, { held: true })).toBe('right');
+    expect(jamCardSide('left', 5, 0, { held: false })).toBe('right');
+  });
+  it('leaves the right at once when a panel opens, even while the card is in use', () => {
+    expect(jamCardSide('right', 0, 0, { rightBlocked: true, held: true })).toBe('left');
+  });
+});

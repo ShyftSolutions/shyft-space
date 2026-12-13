@@ -279,6 +279,11 @@ body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #viewToggle button.on { background: var(--accent); color: var(--ink); }
 body:has(#viewToggle [data-mode='3d'].on) #topright { top: 140px; }
 @media (max-width: 1150px) { #topright { flex-direction: column; align-items: flex-end; gap: 8px; } }
+/* Where the top bar wraps to two rows, the admin panel starts under the second row instead of on it. */
+@media (max-width: 1150px) {
+  body:has(#viewToggle [data-mode='2d'].on) #adminPanel { top: 122px; }
+  body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 246px; }
+}
 
 /* Mic and camera as icon buttons: filled when on, muted red with a slash when off. */
 button.icon { display: grid; place-items: center; padding: 6px 9px; text-decoration: none; }
@@ -645,6 +650,13 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
 /* With the stage open the panel can outgrow a short window: let it scroll, and keep the top bar reachable above it. */
 #callPanel { max-height: calc(100vh - 80px); overflow-y: auto; }
+/* In first person the top bar sits below the minimap, so the call panel starts under it (and under its second row where it wraps). */
+@media (min-width: 701px) {
+  body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 196px; max-height: calc(100vh - 212px); }
+}
+@media (min-width: 701px) and (max-width: 1150px) {
+  body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 246px; max-height: calc(100vh - 262px); }
+}
 #topright { z-index: 2; }
 
 /* ---------------------------------------------------------------- Office Arena */
@@ -722,6 +734,11 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 /* ---------------------------------------------------------------- Jam Rooms */
 #jamCard { left: 16px; bottom: 150px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: 2; max-height: 60vh; overflow-y: auto; }
 #jamCard[hidden] { display: none; }
+/* Moved to the right when the left side would cover desks you can click (see placeJamCard). */
+/* On the right it sits above the Build button (bottom 112 + about 38 tall + 8 gap). */
+#jamCard.right { left: auto; right: 16px; bottom: 158px; }
+/* Toasts draw over the music card when both sit on the right. */
+#notices { z-index: 3; }
 #jamCard .jamHead { display: flex; align-items: center; gap: 8px; }
 #jamCard .jamTitle { font: 800 14px/1.2 var(--font); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #jamCard .jamListeners { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

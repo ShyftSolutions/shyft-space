@@ -43,6 +43,7 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
+import { HUD_GAP, jamCardSide, zoneLeft } from './hudLayout';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -1285,9 +1286,68 @@ function renderZone() {
   $('zone').textContent = z && !priv ? z.name : '';
   $('zone').hidden = !z || !!priv;
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
+  const panel = $('callPanel');
+  const pb = panel.hidden ? null : panel.getBoundingClientRect();
+  renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
   updateArea(priv, mode);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();
+  placeZone();
+  placeJamCard();
+}
+
+/** Keeps the area name clear of the actions pill: it stays in the middle when that is free and moves left of the pill when it is not. */
+function placeZone() {
+  const zone = $('zone');
+  if (zone.hidden) return;
+  const box = zone.getBoundingClientRect();
+  let maxRight = Infinity;
+  for (const id of ['modes', 'viewToggle']) {
+    const r = $(id).getBoundingClientRect();
+    if (r.width > 0 && r.top < box.bottom && r.bottom > box.top) maxRight = Math.min(maxRight, r.left - HUD_GAP);
+  }
+  const people = $('people').getBoundingClientRect();
+  const minLeft = people.width > 0 && people.top < box.bottom && people.bottom > box.top ? people.right + HUD_GAP : HUD_GAP;
+  const left = zoneLeft(zone.offsetWidth, window.innerWidth, minLeft, maxRight);
+  const centred = Math.abs(left - (window.innerWidth - zone.offsetWidth) / 2) < 0.5;
+  zone.style.left = centred ? '' : `${left}px`;
+  zone.style.transform = centred ? '' : 'none';
+}
+
+/** How many desks a box of the page (CSS pixels) hides on the top-down map. */
+function desksUnder(left: number, top: number, width: number, height: number): number {
+  const seen = new Set<string>();
+  for (let x = left; x <= left + width; x += 12) {
+    for (let y = top; y <= top + height; y += 12) {
+      const t = renderer2d.tileUnder(x, y);
+      if (deskAt(t.x + 0.5, t.y + 0.5)) seen.add(`${t.x},${t.y}`);
+    }
+  }
+  return seen.size;
+}
+
+/** The music card sits at the bottom left, and moves to the bottom right when that is the side that would hide desks you could click. */
+function placeJamCard() {
+  const card = $('jamCard');
+  if (card.hidden) return;
+  if (mode !== '2d') {
+    // First person has no desks to click on a map: the card is always on the left there.
+    card.classList.remove('right');
+    return;
+  }
+  const box = card.getBoundingClientRect();
+  if (box.width <= 0) return;
+  const current = card.classList.contains('right') ? 'right' : 'left';
+  const side = jamCardSide(
+    current,
+    desksUnder(HUD_GAP * 2, box.top, box.width, box.height),
+    desksUnder(window.innerWidth - HUD_GAP * 2 - box.width, box.top, box.width, box.height),
+    {
+      rightBlocked: ['statusPanel', 'adminPanel', 'deskLookPanel'].some((id) => !$(id).hidden),
+      held: card.matches(':hover, :focus-within'),
+    },
+  );
+  card.classList.toggle('right', side === 'right');
 }
 
 /** Paints the office again from the same world, for a change that is not in the world itself (the season). */

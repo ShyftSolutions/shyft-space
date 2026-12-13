@@ -18,6 +18,7 @@ import { statusColor, walkFrame, type Player } from './types';
 import { DIM_ALPHA, blocksConversations, dims, statusIcon, statusLabel } from '../shared/status';
 import { TALK_RANGE } from '../shared/proximity';
 import type { PlayerStatus } from '../shared/protocol';
+import { placeMapLabel, type Box } from './hudLayout';
 
 export const UI_FONT = '"Nunito", system-ui, sans-serif';
 
@@ -244,6 +245,16 @@ type StatusLike = Pick<PlayerStatus, 'kind' | 'preset' | 'emoji'>;
  * about three quarters of it but never below 14 CSS px, which reads as large as the old pixel font did.
  * `dotOrStatus` adds a small status circle before the name: a color, or a status (which also adds its icon).
  */
+/** The box of a name tag (and its text size), measured with the tag font. */
+export function nameTagBox(ctx: CanvasRenderingContext2D, text: string, size: number, withDot: boolean) {
+  const px = Math.max(14, Math.round(size * 0.78));
+  ctx.font = `700 ${px}px ${UI_FONT}`;
+  const d = Math.round(px * 0.55);
+  const h = px + 8;
+  const w = Math.ceil(ctx.measureText(text).width) + 18 + (withDot ? d + 5 : 0);
+  return { px, w, h, d };
+}
+
 export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: number, bottom: number, size = 18, dotOrStatus?: string | StatusLike) {
   // A status draws its color dot and, unless Available, its icon before the name.
   const dot = typeof dotOrStatus === 'string' ? dotOrStatus : dotOrStatus && statusColor(dotOrStatus);
@@ -251,12 +262,8 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
     const icon = statusIcon(dotOrStatus);
     if (icon) text = `${icon} ${text}`;
   }
-  const px = Math.max(14, Math.round(size * 0.78));
-  ctx.font = `700 ${px}px ${UI_FONT}`;
-  const d = Math.round(px * 0.55);
+  const { w, h, d } = nameTagBox(ctx, text, size, !!dot);
   const dotW = dot ? d + 5 : 0;
-  const h = px + 8;
-  const w = Math.ceil(ctx.measureText(text).width) + 18 + dotW;
   const x = Math.round(cx - w / 2), y = Math.round(bottom - h);
   ctx.fillStyle = 'rgba(20, 22, 40, 0.82)';
   roundedRect(ctx, x, y, w, h, h / 2);
@@ -364,6 +371,8 @@ export class Renderer2D {
   noSpotlight = false;
   /** Text for the room you are in ("Meeting Room A · 2 here"), drawn at its top edge. */
   areaLabel: string | null = null;
+  /** Page boxes (CSS pixels) the room label keeps clear of, such as the call panel. */
+  labelAvoid: readonly Box[] = [];
   /** Claimed desks to label and highlight. */
   deskTags: DeskTag[] = [];
   /** The desk space you are standing in, drawn with a strong fill and an edge; null when you are in none. */
@@ -598,7 +607,10 @@ export class Renderer2D {
     ctx.scale(dpr, dpr);
     if (zone?.private && this.areaLabel) {
       const [x0, y0, x1] = zone.rects[0];
-      drawNameTag(ctx, this.areaLabel, (ox + ((x0 + x1 + 1) / 2) * s) / dpr, (oy + y0 * s) / dpr + 30, 22);
+      // Kept on the page, under the top bar and out from under the call panel.
+      const { w: lw, h: lh } = nameTagBox(ctx, this.areaLabel, 22, false);
+      const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64);
+      drawNameTag(ctx, this.areaLabel, at.cx, at.bottom, 22);
     }
 
     for (const tag of this.deskTags) {
