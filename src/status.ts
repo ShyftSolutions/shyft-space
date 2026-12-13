@@ -15,6 +15,7 @@ import { markOn } from './a11y';
 import { notice } from './office-ui';
 import { statusBadge } from './status-badge';
 export { statusBadge };
+import { hudPanels } from './hudPanels';
 import { readLocal, writeLocal } from './storage';
 import { statusColor } from './types';
 
@@ -77,47 +78,25 @@ export function initStatus(d: StatusDeps) {
   deps = d;
   const btn = $<HTMLButtonElement>('statusBtn');
   const panel = $('statusPanel');
-  // Hovering the button opens the panel; moving away closes it after a moment. Clicking pins it open (and again to close), so it
-  // also works without a hover (a touch screen) and while typing a note.
-  let pinned = false;
-  let timer = 0;
-  const open = () => {
-    clearTimeout(timer);
-    if (!panel.hidden) return;
-    panel.hidden = false;
-    const cur = d.current();
-    draft = { id: statusId(cur), text: cur.text ?? '', emoji: cur.emoji ?? '', minutes: '0' };
-    customizeOpen = false;
-    renderPanel();
-  };
-  const close = () => {
-    clearTimeout(timer);
-    pinned = false;
-    panel.hidden = true;
-    btn.classList.remove('on');
-  };
-  const closeSoon = () => {
-    clearTimeout(timer);
-    if (pinned) return;
-    timer = window.setTimeout(() => {
-      const busy = btn.matches(':hover') || panel.matches(':hover') || panel.contains(document.activeElement);
-      if (!pinned && !busy) close();
-    }, 300);
-  };
-  btn.onmouseenter = open;
-  btn.onmouseleave = closeSoon;
-  panel.onmouseenter = () => clearTimeout(timer);
-  panel.onmouseleave = closeSoon;
+  // A click opens the panel and another closes it (it never opens on hover); it shares the top-right spot with the other
+  // panels, so opening one of them closes this one (src/hudPanels.ts).
+  hudPanels.registerSide('status', {
+    open: () => {
+      panel.hidden = false;
+      const cur = d.current();
+      draft = { id: statusId(cur), text: cur.text ?? '', emoji: cur.emoji ?? '', minutes: '0' };
+      customizeOpen = false;
+      renderPanel();
+    },
+    close: () => {
+      panel.hidden = true;
+    },
+  });
   btn.onclick = () => {
-    if (panel.hidden) {
-      open();
-      pinned = true;
-    } else if (pinned) close();
-    else pinned = true; // opened by hover: keep it
-    btn.classList.toggle('on', !panel.hidden);
+    hudPanels.toggle('status');
     btn.blur();
   };
-  hideStatusPanel = close;
+  hideStatusPanel = () => hudPanels.close('status');
   // Ctrl+U (⌘+U on a Mac) flips Do Not Disturb, as in Gather. Browsers use it for "view source", so we claim it.
   window.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyU' || e.repeat) return;

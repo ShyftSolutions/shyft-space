@@ -1,6 +1,7 @@
 // The Office Arena shop: opened with B in the buy phase, closed when the play phase starts.
 import { GEAR, isBlaster, type GearDef } from '../../shared/arena';
 import type { ClientMsg } from '../../shared/protocol';
+import { hudPanels } from '../hudPanels';
 import type { ArenaClient } from './client';
 
 const stats = (g: GearDef) =>
@@ -28,7 +29,7 @@ export class ArenaShop {
 
   close() {
     this.open = false;
-    this.root.hidden = true;
+    hudPanels.setCentre('shop', false);
   }
 
   /** Call every frame. */
@@ -36,7 +37,7 @@ export class ArenaShop {
     const a = this.arena;
     if (this.open && (!a.inMatch() || a.phase !== 'buy')) this.close();
     if (!this.open) return;
-    this.root.hidden = false;
+    hudPanels.setCentre('shop', true); // hidden (still open) while the scoreboard is up
     const money = a.you?.money ?? 0;
     const key = `${money}|${a.you?.gear}|${a.you?.armour}`;
     if (key === this.key) return;

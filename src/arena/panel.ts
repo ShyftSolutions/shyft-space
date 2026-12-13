@@ -1,10 +1,10 @@
 // The Arena button's panel (start, join, leave, and the host's controls) and the banner everyone else sees.
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../shared/arena';
 import type { ClientMsg } from '../../shared/protocol';
+import { hudPanels } from '../hudPanels';
 import { TEAM_COLOR, TEAM_NAME, type ArenaClient } from './client';
 
 export class ArenaPanel {
-  private open = false;
   private key = '';
 
   constructor(
@@ -12,19 +12,33 @@ export class ArenaPanel {
     private banner: HTMLElement,
     private arena: ArenaClient,
     private deps: { send: (m: ClientMsg) => void; nameOf: (id: string) => string; beforeJoin: () => void; confirm: (text: string) => boolean },
-  ) {}
+  ) {
+    // The panel shares the top-right spot (src/hudPanels.ts), which owns whether it is open: update() never re-shows it on its own.
+    hudPanels.registerSide('arena', {
+      open: () => {
+        this.key = '';
+        this.update();
+      },
+      close: () => {
+        this.panel.hidden = true;
+      },
+    });
+  }
+
+  private get open() {
+    return hudPanels.isOpen('arena');
+  }
 
   toggle() {
-    this.open = !this.open;
-    this.key = '';
+    hudPanels.toggle('arena');
   }
 
   close() {
-    this.open = false;
-    this.panel.hidden = true;
+    hudPanels.close('arena');
   }
 
   private op(op: Extract<ClientMsg, { t: 'arena' }>['op']) {
+    if ((op === 'start' || op === 'join') && !hudPanels.canEnterMatch()) return; // Customize desk would lose its changes
     if (op === 'start' || op === 'join') this.deps.beforeJoin();
     this.deps.send({ t: 'arena', op });
   }

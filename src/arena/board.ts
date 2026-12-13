@@ -1,4 +1,5 @@
 // The Office Arena scoreboard: held with K, shown for a few seconds at round end, and kept up at match end.
+import { hudPanels } from '../hudPanels';
 import { TEAM_COLOR, TEAM_NAME, type ArenaClient } from './client';
 
 export class ArenaBoard {
@@ -18,7 +19,7 @@ export class ArenaBoard {
     const a = this.arena;
     const m = a.match;
     if (!a.inMatch() || !m) {
-      this.root.hidden = true;
+      hudPanels.setCentre('board', false);
       this.lastPhase = null;
       return;
     }
@@ -27,7 +28,7 @@ export class ArenaBoard {
       this.lastPhase = m.phase;
     }
     const visible = this.heldK || now < this.showUntil || m.phase === 'matchEnd';
-    this.root.hidden = !visible;
+    hudPanels.setCentre('board', visible); // the centre slot decides what shows: the board over the shop while it is up
     if (!visible) return;
 
     const rows = a.board;

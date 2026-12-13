@@ -43,6 +43,7 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
+import { hudPanels } from './hudPanels';
 import { HUD_GAP, jamCardSide, zoneLeft } from './hudLayout';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -343,6 +344,8 @@ window.addEventListener('keydown', (e) => {
     closeDeskCard();
     return;
   }
+  // Then the open panel at the top right (never build mode or Customize desk); focus goes back to its button.
+  if (e.key === 'Escape' && hudPanels.escape()) return;
   if (e.code === 'Tab' || e.code === 'KeyV') {
     e.preventDefault();
     setMode(mode === '2d' ? '3d' : '2d');
@@ -533,6 +536,7 @@ function toggleBuild() {
     notice('Not during a match', { key: 'arena-build', ttlMs: 2000 });
     return;
   }
+  if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
   keys.clear();
   pitch = 0;
   if (!builder.active && mode === '3d') setMode('2d');
@@ -938,10 +942,12 @@ function updateHints() {
   updateLockHint();
 }
 
-/** "Click to look around" shows in first person until the mouse is captured, but never over the desk card. */
+/** "Click to look around" shows in first person until the mouse is captured, but never under a centre dialog. */
 function updateLockHint() {
-  $('lockHint').hidden = !(mode === '3d' && document.pointerLockElement !== canvas && !deskCardOpen());
+  $('lockHint').hidden = !(mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre());
 }
+hudPanels.notify = (text) => notice(text, { key: 'hud-hold', ttlMs: 3000 });
+hudPanels.onCentreChange = () => updateLockHint();
 
 // ---------------------------------------------------------------- network
 

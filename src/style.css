@@ -164,7 +164,6 @@ select {
 #deskLookPanel .dlThumb { align-self: stretch; }
 #deskLookPanel .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 #deskLookPanel .dlPreview { align-self: center; border-radius: 6px; max-width: 100%; }
-body.building #deskLookPanel { display: none; }
 
 #deskHint {
   left: 50%;
@@ -504,7 +503,7 @@ button.off { color: var(--muted); text-decoration: line-through; }
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-body.building #statusPanel, body.building #adminPanel, body.building #help, body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
+body.building #help, body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
 #builderPanel .bhead { display: flex; align-items: center; gap: 6px; }
 #builderPanel .bhead b { flex: 1; font-weight: 800; }
 #builderPanel .bnote { color: var(--muted); font-size: 13px; }

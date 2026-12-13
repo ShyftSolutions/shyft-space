@@ -1,6 +1,7 @@
 import { AREAS, DESK_PODS, areaAt, areaById, deskAt, deskById, tileAt, type Area } from '../shared/map';
 import type { ClientMsg, OfficeSnapshot, ServerMsg, ViewMode } from '../shared/protocol';
 import { deskViewOn, setDeskViewOn } from './desk-presence';
+import { hudPanels } from './hudPanels';
 import { session } from './session';
 import { helperStatus, onHelperStatus } from './studio/helper-ui';
 import { OFFLINE_COLOR, statusColor } from './types';
@@ -40,11 +41,18 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 export function initOfficeUi(d: OfficeUiDeps) {
   deps = d;
   const btn = $<HTMLButtonElement>('adminBtn');
+  hudPanels.registerSide('admin', {
+    open: () => {
+      $('adminPanel').hidden = false;
+      renderAdmin();
+    },
+    close: () => {
+      $('adminPanel').hidden = true;
+    },
+  });
+  hudPanels.registerCentre('deskCard', 'deskCard', () => closeDeskCard());
   btn.onclick = () => {
-    const panel = $('adminPanel');
-    panel.hidden = !panel.hidden;
-    btn.classList.toggle('on', !panel.hidden);
-    renderAdmin();
+    hudPanels.toggle('admin');
     btn.blur();
   };
   $<HTMLButtonElement>('deskBtn').onclick = (e) => {
@@ -386,7 +394,7 @@ window.setInterval(() => {
 function renderDeskCard() {
   const card = $('deskCard');
   const desk = cardDesk ? deskById(cardDesk) : undefined;
-  card.hidden = !desk;
+  hudPanels.setCentre('deskCard', !!desk);
   if (!desk) return;
   const state = office?.desks.find((d) => d.id === desk.id);
   const me = deps.me();

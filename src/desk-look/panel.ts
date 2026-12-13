@@ -9,6 +9,7 @@ import { rotFootprint, turnPoint, unturnPoint, type Rot } from '../../shared/lay
 import { compileWorld } from '../../shared/world';
 import type { ClientMsg } from '../../shared/protocol';
 import { TILE } from '../art';
+import { hudPanels } from '../hudPanels';
 import { itemPicture } from '../item2d';
 import { buildMapCanvas } from '../render2d';
 import { Raycaster } from '../render3d';
@@ -39,7 +40,10 @@ const sameSize = (kind: 'floor', group: string, fp: readonly [number, number]) =
 
 export class DeskLookPanel {
   private draft: DeskLook = { items: [] };
-  private open = false;
+  /** Open is owned by the top-right spot's manager (src/hudPanels.ts), so nothing else can show the panel behind its back. */
+  private get open() {
+    return hudPanels.isOpen('deskLook');
+  }
   private error = '';
   private preview = el('canvas', 'dlPreview');
   private thumb = el('canvas', 'dlThumb');
@@ -52,6 +56,7 @@ export class DeskLookPanel {
   private grab: { dx: number; dy: number } | null = null;
 
   constructor(private root: HTMLElement, private deps: DeskLookDeps) {
+    hudPanels.registerSide('deskLook', { open: () => {}, close: () => this.hideNow() });
     // Typing or choosing here must not walk the character.
     root.addEventListener('keydown', (e) => e.stopPropagation());
     root.addEventListener('keyup', (e) => e.stopPropagation());
@@ -69,16 +74,20 @@ export class DeskLookPanel {
   show() {
     const id = this.deps.deskId();
     if (!id) return;
+    if (!hudPanels.open('deskLook')) return; // build mode holds the spot
     this.draft = structuredClone(deskLooks[id] ?? { items: [] });
     this.error = '';
     this.selected = null;
     this.saving = false;
-    this.open = true;
     this.render();
   }
 
   hide() {
-    this.open = false;
+    if (this.open) hudPanels.close('deskLook');
+    else this.hideNow();
+  }
+
+  private hideNow() {
     this.saving = false;
     this.root.hidden = true;
     this.deps.draft?.(null);

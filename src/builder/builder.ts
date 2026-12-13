@@ -20,6 +20,7 @@ import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
 import * as tools from './tools';
+import { hudPanels } from '../hudPanels';
 
 export interface BuilderHost {
   canvas: HTMLCanvasElement;
@@ -122,6 +123,8 @@ export class Builder {
   private readonly listeners: [EventTarget, string, (e: never) => void, AddEventListenerOptions?][] = [];
 
   constructor(private host: BuilderHost) {
+    // Build mode owns the top-right spot while it runs (src/hudPanels.ts): entering closes the open panel.
+    hudPanels.registerSide('builder', { open: () => {}, close: () => this.exit() });
     this.panel = new BuilderPanel(host.panel, {
       setTab: (t) => {
         this.tab = t;
@@ -235,6 +238,7 @@ export class Builder {
 
   async enter() {
     if (this._active || this.busy) return;
+    if (!hudPanels.canOpen('builder')) return; // Customize desk holds the spot
     this.busy = true;
     const r = await api('/api/draft');
     this.busy = false;
@@ -248,6 +252,7 @@ export class Builder {
       this.baseRev = r.body.baseRev;
       this.host.notice('Picked up your saved draft.', 3000);
     }
+    if (!hudPanels.open('builder')) return;
     this._active = true;
     document.body.classList.add('building');
     this.host.panel.hidden = false;
@@ -273,6 +278,7 @@ export class Builder {
     if (!this._active) return;
     if (this.saveTimer) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
     this._active = false;
+    hudPanels.close('builder');
     this.detach();
     document.body.classList.remove('building');
     this.host.panel.hidden = true;

@@ -1,0 +1,169 @@
+// Applies the rules of src/hudSlots.ts to the page: one side panel at a time (Status, Admin, Arena, Pets, Customize desk,
+// build mode) and one centre dialog showing (desk card, arena shop, scoreboard). Each module opens and closes its panel
+// through here; the manager owns the open flag, lights the opener button and hides the older centre dialog.
+import {
+  DEFAULT_POLICY,
+  EMPTY_SLOTS,
+  closeCentre,
+  closeSide,
+  escTarget,
+  focusTarget,
+  matchEntry,
+  openCentre,
+  openSide,
+  visibleCentre,
+  type CentreId,
+  type SideId,
+  type SlotPolicy,
+  type SlotState,
+} from './hudSlots';
+
+interface SideHooks {
+  /** Show the panel (the manager has already made it the owner). */
+  open(): void;
+  /** Hide the panel (the manager has already taken the spot back). */
+  close(): void;
+}
+
+interface CentreEntry {
+  el: string;
+  /** Close the dialog for good (Esc). */
+  close(): void;
+}
+
+/** Opener buttons that light up while their panel owns the spot. */
+const LIT: SideId[] = ['status', 'admin', 'arena', 'pets'];
+
+export class HudPanels {
+  state: SlotState = EMPTY_SLOTS;
+  policy: SlotPolicy = DEFAULT_POLICY;
+  /** Shows the short "close the other one first" note. */
+  notify: (text: string) => void = () => {};
+  /** Called when the visible centre dialog changes (the look hint hides under one). */
+  onCentreChange: () => void = () => {};
+  private side = new Map<SideId, SideHooks>();
+  private centre = new Map<CentreId, CentreEntry>();
+  private lastTop: CentreId | null = null;
+
+  constructor(private byId: (id: string) => HTMLElement | null = (id) => document.getElementById(id)) {}
+
+  registerSide(id: SideId, hooks: SideHooks) {
+    this.side.set(id, hooks);
+  }
+
+  registerCentre(id: CentreId, el: string, close: () => void) {
+    this.centre.set(id, { el, close });
+  }
+
+  isOpen(id: SideId) {
+    return this.state.side === id;
+  }
+
+  /** Would opening `id` be allowed now? Says why not when it is refused. */
+  canOpen(id: SideId) {
+    const r = openSide(this.state, id, this.policy);
+    if (!r.ok) this.notify(r.reason);
+    return r.ok;
+  }
+
+  /** Make `id` the owner of the side spot, closing the one it replaces. False (with a note) when a held panel refuses. */
+  open(id: SideId) {
+    const r = openSide(this.state, id, this.policy);
+    if (!r.ok) {
+      this.notify(r.reason);
+      return false;
+    }
+    if (r.state === this.state) return true; // already the owner
+    this.state = r.state;
+    for (const c of r.close) this.side.get(c)?.close();
+    this.side.get(id)?.open();
+    this.paintButtons();
+    return true;
+  }
+
+  close(id: SideId) {
+    if (this.state.side !== id) return;
+    this.state = closeSide(this.state, id);
+    this.side.get(id)?.close();
+    this.paintButtons();
+  }
+
+  toggle(id: SideId) {
+    if (this.isOpen(id)) this.close(id);
+    else this.open(id);
+  }
+
+  /** Start match / Join: refused while Customize desk holds the spot (its unsaved changes would be lost). */
+  canEnterMatch() {
+    const r = matchEntry(this.state, this.policy);
+    if (!r.ok) this.notify(r.reason);
+    return r.ok;
+  }
+
+  /** A centre dialog wants to show (true) or is gone (false). Newest on top; the older one waits hidden. */
+  setCentre(id: CentreId, open: boolean) {
+    const has = this.state.centre.includes(id);
+    if (open !== has) this.state = open ? openCentre(this.state, id) : closeCentre(this.state, id);
+    this.paintCentre();
+  }
+
+  /** True when `id` is the centre dialog that shows. */
+  centreShows(id: CentreId) {
+    return visibleCentre(this.state) === id;
+  }
+
+  anyCentre() {
+    return visibleCentre(this.state) !== null;
+  }
+
+  /**
+   * Esc after the page's own steps (typing, pen, large share, pet menu): closes the top centre dialog, else the side panel
+   * (never build mode or Customize desk), and puts focus back on the side panel's button. True when it closed something.
+   */
+  escape() {
+    const t = escTarget(this.state, { typing: false, penDown: false, largeShare: false, petMenu: false });
+    if (!t) return false;
+    if (t.kind === 'centre') {
+      this.centre.get(t.id)?.close();
+      return true;
+    }
+    if (t.kind !== 'side') return false;
+    this.close(t.id);
+    const btnId = focusTarget(t.id);
+    const btn = btnId ? this.byId(btnId) : null;
+    if (btn && !btn.hidden) {
+      btn.focus({ preventScroll: true });
+      // Space jumps and Enter opens the chat as before: the button must not take them as a press.
+      const drop = (e: KeyboardEvent) => {
+        if (e.key === ' ' || e.key === 'Enter') btn.blur();
+      };
+      btn.addEventListener('keydown', drop);
+      btn.addEventListener('blur', () => btn.removeEventListener('keydown', drop), { once: true });
+    }
+    return true;
+  }
+
+  private paintButtons() {
+    for (const id of LIT) {
+      const btnId = focusTarget(id);
+      const btn = btnId ? this.byId(btnId) : null;
+      if (!btn) continue;
+      const on = this.state.side === id;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  private paintCentre() {
+    const top = visibleCentre(this.state);
+    for (const [id, c] of this.centre) {
+      const el = this.byId(c.el);
+      if (el && el.hidden !== (top !== id)) el.hidden = top !== id;
+    }
+    if (top === this.lastTop) return;
+    this.lastTop = top;
+    this.onCentreChange();
+  }
+}
+
+export const hudPanels = new HudPanels();
