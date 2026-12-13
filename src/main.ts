@@ -1380,6 +1380,7 @@ onWorldChange((w) => {
   hoverDesk = null;
   refreshDeskCard();
   lastPeopleKey = '';
+  scheduleHudLayout(); // the office may have a new size: the minimap's room follows it
 });
 
 // ------------------------------------------------------------- game loop

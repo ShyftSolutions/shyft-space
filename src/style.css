@@ -295,6 +295,9 @@ select {
 
 /* The top bar: two separate pills at the top right (actions, then the 2D/3D switch), kept short so the area name in the middle stays visible. */
 #topright { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: var(--hud-bar-max-w, 100%); }
+/* The bar's second row is empty beside the 2D/3D switch: only the two pills (the More menu is inside #modes) take clicks, so the call panel below stays reachable. */
+#topright { pointer-events: none; }
+#topright > * { pointer-events: auto; }
 #modes { position: relative; }
 #modes > .moved { display: none; }
 /* The "More" menu of the narrow bar: a small popover under the More button. It lifts the bar above the side panel while open. */

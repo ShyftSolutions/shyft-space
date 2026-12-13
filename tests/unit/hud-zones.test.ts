@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { barMaxWidth, barOverflow, hudReserves, type BarOverflowInput, type HudReservesInput } from '../../src/hudLayout';
-import { menuStep } from '../../src/hudMore';
+import { closesOnFocusOut, itemChecked, menuStep } from '../../src/hudMore';
 import { changedEntries } from '../../src/hudZones';
 
 describe('changedEntries (a pass writes only what changed)', () => {
@@ -53,5 +53,19 @@ describe('menuStep (arrow keys in the More menu)', () => {
   it('ignores other keys and an empty menu', () => {
     expect(menuStep(0, 3, 'a')).toBeNull();
     expect(menuStep(0, 0, 'ArrowDown')).toBeNull();
+  });
+});
+
+describe('the More menu closes when focus leaves it (N2)', () => {
+  it('closes only when focus goes to something outside the button and the menu', () => {
+    expect(closesOnFocusOut(false)).toBe(true);
+    expect(closesOnFocusOut(true)).toBe(false); // from the button into the menu, or between items
+    expect(closesOnFocusOut(null)).toBe(false); // a click on the page is the pointer handler's job
+  });
+  it('shows a moved button as checked when its panel is open (pressed or lit)', () => {
+    expect(itemChecked('true', false)).toBe(true);
+    expect(itemChecked(null, true)).toBe(true);
+    expect(itemChecked('false', false)).toBe(false);
+    expect(itemChecked(null, false)).toBe(false);
   });
 });

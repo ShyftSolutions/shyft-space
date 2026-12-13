@@ -163,6 +163,18 @@ describe('the overlay markup (index.html)', () => {
 });
 
 
+describe('the top bar takes clicks only on its pills (N4)', () => {
+  it('#topright lets clicks through; its two pills (and the More menu inside #modes) take them', () => {
+    const r = rules(css);
+    expect(r.some((x) => x.selector === '#topright' && /pointer-events\s*:\s*none/.test(x.body))).toBe(true);
+    expect(r.some((x) => x.selector === '#topright > *' && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
+  });
+  it('the More menu sits inside #modes, so it inherits the pill\'s clicks', () => {
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    expect(html).toMatch(/<div id="topright">\s*<div id="modes"[\s\S]*id="moreMenu"[\s\S]*<\/div>\s*<div id="viewToggle"/);
+  });
+});
+
 describe('the --hud-* values src/hudZones.ts writes', () => {
   const zonesSrc = fs.readFileSync(path.join(root, 'src/hudZones.ts'), 'utf8');
   const written = [...new Set([...zonesSrc.matchAll(/'(--hud-[a-z0-9-]+)'\s*:/g)].map((m) => m[1]))];

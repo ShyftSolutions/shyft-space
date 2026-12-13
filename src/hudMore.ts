@@ -20,6 +20,20 @@ export function menuStep(index: number, count: number, key: string): number | nu
   return null;
 }
 
+/**
+ * Whether the menu closes when focus leaves one of its two parts (the button, the menu): only when focus goes to something outside
+ * both. `nextInside` is whether the element that takes focus is inside the button or the menu, or null when focus goes nowhere (a click
+ * on the page, the window losing focus): the pointer handler deals with clicks, so the menu stays open then.
+ */
+export function closesOnFocusOut(nextInside: boolean | null): boolean {
+  return nextInside === false;
+}
+
+/** The state a menu item shows (aria-checked): the moved button's panel is open when it is pressed or lit (`on`). */
+export function itemChecked(ariaPressed: string | null, lit: boolean): boolean {
+  return ariaPressed === 'true' || lit;
+}
+
 export type BarMeasure = Omit<BarOverflowInput, 'viewW' | 'barMaxW'>;
 
 export class MoreMenu {
@@ -46,7 +60,8 @@ export class MoreMenu {
       if (!orig) continue;
       const item = doc.createElement('button');
       item.type = 'button';
-      item.setAttribute('role', 'menuitem');
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.setAttribute('aria-checked', 'false');
       item.hidden = true;
       item.addEventListener('click', () => {
         this.close();
@@ -70,6 +85,15 @@ export class MoreMenu {
       e.preventDefault();
       list[next].focus();
     });
+    // Tab (or any other way) taking focus out of the button and the menu closes it.
+    const onFocusOut = (e: FocusEvent) => {
+      if (!this.isOpen()) return;
+      const next = e.relatedTarget;
+      const nextInside = next instanceof Node ? menu.contains(next) || btn.contains(next) : null;
+      if (closesOnFocusOut(nextInside)) this.close();
+    };
+    btn.addEventListener('focusout', onFocusOut);
+    menu.addEventListener('focusout', onFocusOut);
     // Esc closes the menu first (and is not passed on to the page's own Esc steps); a press outside closes it too.
     doc.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !this.isOpen()) return;
@@ -136,8 +160,11 @@ export class MoreMenu {
     if (!this.ready) return;
     let lit = false;
     for (const [id, item] of this.items) {
-      const on = !item.hidden && !!this.original(id)?.classList.contains('on');
+      const orig = this.original(id);
+      const on = !item.hidden && !!orig?.classList.contains('on');
       if (item.classList.contains('on') !== on) item.classList.toggle('on', on);
+      const checked = String(!item.hidden && itemChecked(orig?.getAttribute('aria-pressed') ?? null, !!orig?.classList.contains('on')));
+      if (item.getAttribute('aria-checked') !== checked) item.setAttribute('aria-checked', checked);
       lit ||= on;
     }
     if (this.btn.classList.contains('on') !== lit) this.btn.classList.toggle('on', lit);
