@@ -73,9 +73,11 @@ export class MatchEngine {
   /** The public summary, with no money, health or gear. */
   summary(): Extract<ServerMsg, { t: 'arena' }> {
     const m = this.match;
-    if (!m) return { t: 'arena', match: null };
+    const enabled = this.deps.enabled();
+    if (!m) return { t: 'arena', match: null, enabled };
     return {
       t: 'arena',
+      enabled,
       match: {
         phase: m.phase,
         round: m.round,

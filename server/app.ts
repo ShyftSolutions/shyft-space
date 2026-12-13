@@ -1085,6 +1085,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           office.save();
         }
         if (!msg.enabled) arena.shutdown();
+        broadcast(arena.summary()); // everyone's Arena panel shows the switch, with or without a match
         for (const o of conns.values()) sendAdminState(o);
       } else if (msg.op === 'areaAllowed' && areaById(String(msg.areaId)) && Array.isArray(msg.memberIds)) {
         const ids = msg.memberIds.filter(isUuid).slice(0, 200);
