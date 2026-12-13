@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import os from 'node:os';
 import { currentCatalog, setCustomObjects, setStudioItems } from '../shared/catalog';
 import {
@@ -130,6 +130,9 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
+const frameBytes = (raw: RawData) =>
+  Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw instanceof ArrayBuffer ? raw.byteLength : raw.length;
 /** Per connection, per second. */
 const PER_SECOND = {
   /** Call setup: someone joining a 50-person meeting sends an answer and a dozen candidates to each, about 650 in the first second. The size limit is the real guard. */
@@ -714,7 +717,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // Valid JSON is not necessarily an object: `null`, `7` or `"hi"` must be ignored, not crash the server.
       if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
       try {
-        handle(ws, msg, String(raw).length);
+        handle(ws, msg, frameBytes(raw));
       } catch (err) {
         console.warn(`message ${String((msg as { t?: unknown }).t)} failed:`, (err as Error).message);
       }

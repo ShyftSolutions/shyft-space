@@ -60,6 +60,32 @@ describe('proximity links', () => {
     expect(await b.quiet('rtc', 300)).toHaveLength(0);
   });
 
+  it('counts the call-setup size limit in bytes, not characters', async () => {
+    const a = await join('A3b');
+    const b = await join('B3b', 17.5);
+    await a.untilLinks((l) => l.some((x) => x.peer === b.id));
+    // 20,000 characters, but about 60 KB on the wire: over the 48 KB a call-setup message may be.
+    a.send({ t: 'rtc', to: b.id, data: { sdp: '€'.repeat(20_000) } });
+    expect(await b.quiet('rtc', 300)).toHaveLength(0);
+    // A normal 16 KB offer still goes through.
+    a.send({ t: 'rtc', to: b.id, data: { sdp: 'v'.repeat(16 * 1024) } });
+    expect((await b.next('rtc')).from).toBe(a.id);
+  });
+
+  it('counts the megabyte a second of call setup in bytes, not characters', async () => {
+    const a = await join('A3w', 19.5);
+    const others: TestClient[] = [];
+    for (const x of [16.5, 17.5, 18.5, 20.5, 21.5, 22.5]) others.push(await join(`W${x}`, x));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    // 30 frames of 13,000 characters each: about 390 K characters, but about 1.17 MB on the wire. Five to each person.
+    const sdp = '€'.repeat(13_000);
+    for (let i = 0; i < 30; i++) a.send({ t: 'rtc', to: others[i % others.length].id, data: { sdp: `${i}${sdp}` } });
+    await others[0].quiet('rtc', 500);
+    const got = others.reduce((n, o) => n + o.all('rtc').filter((m) => m.from === a.id).length, 0);
+    expect(got).toBeLessThan(30);
+    expect(got).toBeGreaterThanOrEqual(20);
+  });
+
   it('relays at most 1000 call-setup messages per second from one connection', async () => {
     const a = await join('A3r');
     const b = await join('B3r', 17.5);
