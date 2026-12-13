@@ -1,6 +1,6 @@
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
-import { FollowLimit, RebuildQueue, acceptSignal, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
+import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
 
@@ -76,6 +76,10 @@ interface Peer {
   restarted: boolean;
   /** Checks that the connection came up (offering side only). */
   retryTimer?: number;
+  /** Looks again at an offer that nobody answered, once the call is up (either side). */
+  offerWatch?: number;
+  /** Times that offer was sent again; reset once it is answered. */
+  offerRepeats: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
   audioTx: RTCRtpTransceiver;
@@ -562,6 +566,7 @@ export class MeshTransport implements MediaTransport {
       attempt: opts.attempt ?? 0,
       wasConnected: false,
       restarted: false,
+      offerRepeats: 0,
       makingOffer: false,
       ignoreOffer: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
@@ -587,6 +592,7 @@ export class MeshTransport implements MediaTransport {
         peer.makingOffer = true;
         await pc.setLocalDescription();
         this.send(peer, { description: pc.localDescription });
+        this.armOfferWatch(peer);
       } catch (err) {
         if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
       } finally {
@@ -687,6 +693,30 @@ export class MeshTransport implements MediaTransport {
     }
   }
 
+  /**
+   * An offer on a call that is already up (its own tracks, an ICE restart) can be lost like any message, and nothing else
+   * looks at it: the connection stays up, so the connect watchdog is quiet. If it is still unanswered after the usual wait,
+   * send the very same offer again: no new tag and no rollback, so the other side answers it as it answers any offer.
+   * Before the call is up, or before there is a remote description, the connect watchdog and the follow rules own the recovery.
+   */
+  private armOfferWatch(peer: Peer) {
+    if (peer.offerWatch !== undefined) return;
+    peer.offerWatch = window.setTimeout(() => {
+      peer.offerWatch = undefined;
+      if (this.peers.get(peer.id) !== peer) return;
+      const pc = peer.pc;
+      if (pc.signalingState !== 'have-local-offer') {
+        peer.offerRepeats = 0;
+        return;
+      }
+      const up = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+      if (!up || !pc.remoteDescription || peer.offerRepeats >= MAX_REBUILDS) return;
+      peer.offerRepeats++;
+      this.send(peer, { description: pc.localDescription });
+      this.armOfferWatch(peer);
+    }, retryDelay(peer.offerRepeats, Math.random()));
+  }
+
   private drainRebuilds() {
     if (this.drainTimer !== undefined) return;
     const run = () => {
@@ -774,6 +804,7 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(peer.lostTimer);
     clearTimeout(peer.offerTimer);
     clearTimeout(peer.retryTimer);
+    clearTimeout(peer.offerWatch);
     this.rebuilds.remove(id);
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = null;
     peer.pc.close();

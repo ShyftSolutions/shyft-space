@@ -12,7 +12,8 @@
  *   rollback, and after answering a remote offer while our own slots were never negotiated (as in the polite side today).
  * - Two candidates follow each description (a few ms later), tagged with the creds. A candidate for other creds, or
  *   without a remote description, is rejected.
- * - ICE: a pair is `connected` when both are stable, each holds the other's current creds, at least one candidate of the
+ * - ICE: a pair is `connected` when both are negotiated (stable, or waiting for an answer to an offer with the same
+ *   credentials, as Chrome connects while a renegotiation offer is pending), each holds the other's current creds, at least one candidate of the
  *   current creds arrived in either direction and `net.up`. `net.cut()` moves connected pcs to `disconnected`, then
  *   `failed` after 10 s; `net.restore()` lets pairs whose creds still match reconnect with no signalling.
  * - An answer from a connection that no longer exists is applied like any other, and counted (`stats.staleAnswers`): the
@@ -145,11 +146,16 @@ export class FakeNet {
     }
   }
 
+  /** Media can flow once a description was answered; an offer of the same credentials still waiting does not stop it. */
+  private negotiated(pc: FakePc): boolean {
+    return !!pc.remoteDescription && !!pc.localDescription && (pc.signalingState === 'stable' || pc.signalingState === 'have-local-offer');
+  }
+
   private pairIsUp(pc: FakePc): boolean {
-    if (!pc.remoteDescription || pc.signalingState !== 'stable') return false;
+    if (!this.negotiated(pc)) return false;
     const remote = parseSdp(pc.remoteDescription.sdp);
     const other = this.byId(remote.pc);
-    if (!other || other.closed || other.signalingState !== 'stable' || !other.remoteDescription) return false;
+    if (!other || other.closed || !this.negotiated(other)) return false;
     const back = parseSdp(other.remoteDescription.sdp);
     if (remote.creds !== other.creds || back.pc !== pc.id || back.creds !== pc.creds) return false;
     return pc.received.has(`${other.id}:${other.creds}`) || other.received.has(`${pc.id}:${pc.creds}`);

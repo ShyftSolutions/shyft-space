@@ -334,6 +334,57 @@ describe('a call whose setup was lost connects again by itself', () => {
     });
   });
 
+  it("(n) the polite side's offer after it answered is lost: it is sent again and the call carries both sides' media", async () => {
+    const { h, A, B } = makePair();
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'offer' || from !== B || dropped) return false;
+      dropped = true; // B's first offer is the one it makes after answering
+      return true;
+    };
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    expect(h.pc(B, A)?.signalingState).toBe('have-local-offer'); // stuck without the fix
+    const created = stats.created;
+    expect(await h.until(() => h.pc(B, A)?.signalingState === 'stable', FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(h.pc(A, B)?.signalingState).toBe('stable');
+    expect(h.sent('offer', B)).toBe(2); // the same offer once more, nothing else
+    expect(stats.created).toBe(created); // no rebuild, no rollback
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it("(n) the offering side's own renegotiation offer is lost on a connected call: sent again", async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    await h.advance(1000);
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'offer' || from !== A || dropped) return false;
+      dropped = true;
+      return true;
+    };
+    const created = stats.created;
+    h.pc(A, B)?.restartIce(); // a renegotiation the offerer starts
+    expect(await h.until(() => h.pc(A, B)?.signalingState === 'have-local-offer', 500)).not.toBeNull();
+    expect(await h.until(() => h.pc(A, B)?.signalingState === 'stable', FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(h.connected(A, B)).toBe(true);
+    expect(stats.created).toBe(created);
+  });
+
+  it('(n) a renegotiation offer that is lost every time is sent again at most 4 times, then left alone', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    await h.advance(1000);
+    h.dropRule = (m) => m.kind === 'offer';
+    const before = h.log.length;
+    h.pc(B, A)?.restartIce();
+    await h.advance(120000);
+    const after = h.log.length;
+    expect(h.log.slice(before).filter((m) => m.kind === 'offer')).toHaveLength(5); // the offer and 4 repeats
+    expect(stats.created).toBe(2);
+    await h.advance(120000);
+    expect(h.log.length).toBe(after);
+  });
+
   it('(l) a short drop heals by restartIce: one offer, no rebuild', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0); // the first look comes after 6 s, inside the 7 s cut
     const { h, A, B } = makePair();
