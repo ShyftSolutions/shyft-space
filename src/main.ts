@@ -9,6 +9,7 @@ import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftTe
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
+import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
 import { MeshTransport, shareScreen } from './media';
@@ -1635,6 +1636,7 @@ async function start() {
     renderPeople();
   };
   const admin = new URLSearchParams(location.search).get('admin') ?? undefined;
+  if (callDebugOn(location.search)) startCallDebug(media, (id) => others.get(id)?.name ?? id);
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {
