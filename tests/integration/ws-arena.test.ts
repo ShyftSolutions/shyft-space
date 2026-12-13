@@ -321,6 +321,36 @@ describe('controls', () => {
     expect(last(A.all('teleport'))).toMatchObject({ x: 17.5, y: 19.5, reason: 'arena' });
   });
 
+  it('lets people walk in the waiting phase wherever they stand in the office', async () => {
+    const server = await boot();
+    const [A, B, W] = await join(server, ['A', 'B', 'W']);
+    // Both stand more than 10 tiles from where they came into the office (19.5, 24.5).
+    A.at(38.5, 10.5);
+    B.at(2.5, 10.5);
+    await sleep(100);
+    A.send({ t: 'arena', op: 'start' });
+    await until(() => phase(A) === 'lobby', 'the lobby');
+    B.send({ t: 'arena', op: 'join' });
+    await until(() => Object.keys(summary(W)?.teams ?? {}).length === 2, 'B to join');
+
+    for (const x of [38.2, 37.9, 37.6]) {
+      A.send({ t: 'state', x, y: 10.5, a: 0, mode: '3d', moving: true });
+      await sleep(70);
+    }
+    for (const x of [2.8, 3.1, 3.4]) {
+      B.send({ t: 'state', x, y: 10.5, a: 0, mode: '3d', moving: true });
+      await sleep(70);
+    }
+    expect(A.all('correct')).toEqual([]);
+    expect(B.all('correct')).toEqual([]);
+    await W.next('state', (m) => m.id === A.id && Math.abs(m.x - 37.6) < 1e-6);
+    await W.next('state', (m) => m.id === B.id && Math.abs(m.x - 3.4) < 1e-6);
+
+    // The speed rule still holds in the waiting phase.
+    A.send({ t: 'state', x: 22.5, y: 10.5, a: 0, mode: '3d', moving: true });
+    expect(await A.next('correct')).toMatchObject({ reason: 'arena' });
+  });
+
   it('resets to round one with the scoreboard at zero', async () => {
     const server = await boot();
     const cs = await join(server, ['A', 'B']);

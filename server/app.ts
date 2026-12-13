@@ -1232,7 +1232,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
           links.update();
         }
-        fail(msg.op === 'start' ? arena.start(me.id) : arena.join(me.id));
+        const wasPlayer = arena.isPlayer(me.id);
+        const error = msg.op === 'start' ? arena.start(me.id) : arena.join(me.id);
+        // The match speed check measures from where they stand as they come into the match, not from where they entered the office.
+        if (!error && !wasPlayer) conn.moveFrom = { x: me.x, y: me.y, at: Date.now() };
+        fail(error);
       } else if (msg.op === 'leave') fail(arena.leave(me.id));
       else if (msg.op === 'begin') fail(arena.begin(me.id));
       else if (msg.op === 'stop') fail(arena.stop(me.id, conn.isAdmin));
