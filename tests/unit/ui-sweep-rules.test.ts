@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addCanvasPieces, afterPhaseEnd, failsRun, findingKey, hudPieces, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
+  addCanvasPieces, afterPhaseEnd, failsRun, findingKey, hudPieces, gapBetween, groupFindings, inRects, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown, walkableTilesNear,
   type MeasuredState,
 } from '../../tools/e2e/ui-rules.mjs';
 
@@ -183,6 +183,35 @@ describe('hud pieces (zones are not pieces)', () => {
       el('arenaHud', [el('ahCross')]),
     ];
     expect(ids(kids)).toEqual(['#people', '#modes', '#statusPanel', 'notice#1', '#buildBtn', '#arenaHud>#ahCross']);
+  });
+});
+
+describe('hud pieces without an id inside a zone', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[] };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
+  it('names it by its first class, not its tag', () => {
+    const zone = el('', [el('', [], { className: 'ahBottom wide' }), el('people')], { dataset: { hudZone: 'bottom' } });
+    expect(hudPieces([zone, el('', [], { tagName: 'SECTION' })], () => false).map(([, id]) => id)).toEqual(['.ahBottom', '#people', 'section']);
+  });
+});
+
+describe('room targets', () => {
+  // a 6x4 world; the room is x 1..5, y 1..3; a table blocks the middle tiles (3,1) and (3,2)
+  const world = { w: 6, h: 4, block: new Uint8Array(24) };
+  world.block[1 * 6 + 3] = 1; world.block[2 * 6 + 3] = 1;
+  it('skips blocked tiles and returns the nearest free one first', () => {
+    const t = walkableTilesNear(world, [[1, 1, 5, 3]], { x: 3.5, y: 1.5 });
+    expect(t[0]).toEqual({ x: 2.5, y: 1.5 });
+    expect(t.some((p) => p.x === 3.5 && (p.y === 1.5 || p.y === 2.5))).toBe(false);
+    expect(t).toHaveLength(6);
+  });
+  it('stays inside the room and the world, and is empty when nothing is free', () => {
+    expect(walkableTilesNear(world, [[0, 0, 1, 1]], { x: 0, y: 0 })).toEqual([{ x: 0.5, y: 0.5 }]);
+    expect(walkableTilesNear({ w: 2, h: 2, block: new Uint8Array([1, 1, 1, 1]) }, [[0, 0, 2, 2]], { x: 1, y: 1 })).toEqual([]);
+  });
+  it('says whether a point is inside any rect', () => {
+    expect(inRects([[1, 1, 3, 3], [5, 5, 6, 6]], { x: 5.5, y: 5.5 })).toBe(true);
+    expect(inRects([[1, 1, 3, 3]], { x: 3, y: 2 })).toBe(false);
   });
 });
 

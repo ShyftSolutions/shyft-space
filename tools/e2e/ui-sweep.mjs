@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
-import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
+import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, inRects, isKnown, judge, knownEntries, parseKnown, splitKnown, walkableTilesNear } from './ui-rules.mjs';
 import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, WHERES, inSameTalk, refusedOpens, reset, selectWheres, sizesFor, spotsNear, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -326,11 +326,26 @@ async function main() {
         await sleep(350);
         await g.away(a);
       },
+      /**
+       * Where to stand in a room: the walkable tile (the world's own `block` grid, from `compileWorld`) nearest to the middle of the
+       * room's first rect that a path leads to from the spawn point. The middle itself can be furniture (a meeting table).
+       */
       roomCentre(id) {
         const r = world.areas.find((x) => x.id === id);
         if (!r) return null;
         const [x0, y0, x1, y1] = r.rects[0];
-        return { x: Math.floor((x0 + x1) / 2) + 0.5, y: Math.floor((y0 + y1) / 2) + 0.5 };
+        const mid = { x: Math.floor((x0 + x1) / 2) + 0.5, y: Math.floor((y0 + y1) / 2) + 0.5 };
+        const from = tile(world.spawn);
+        const tiles = walkableTilesNear(world, r.rects, mid);
+        return tiles.find((t) => bfs(world, from, tile(t))) ?? tiles[0] ?? mid;
+      },
+      /** If A stands in a private room, walks A out to the open floor, so the next place does not start with that room's call panel. */
+      async leaveRoom() {
+        const at = g.posA();
+        if (!at || !world.areas.some((r) => r.private && inRects(r.rects, at))) return;
+        const t = g.openFloor();
+        await g.parkB(t);
+        await g.goA(t.x, t.y);
       },
       /** A place on the open floor where desks are on the screen: the corridor between the first two desk pods. */
       openFloor() {

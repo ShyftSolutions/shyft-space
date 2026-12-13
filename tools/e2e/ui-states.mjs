@@ -270,6 +270,7 @@ export async function reset(g) {
   }
   if (await g.shown(g.A, '#shareStage')) await g.click(g.A, '#callPanel .shareBanner .sharebtn', 'Open');
   if ((await g.modeOf()) === '3d') await g.setMode('2d');
+  await g.leaveRoom?.(); // a private room's call panel must not stay open for the next place
   await g.away(g.A);
 }
 

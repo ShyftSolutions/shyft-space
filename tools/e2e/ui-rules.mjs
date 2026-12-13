@@ -228,9 +228,9 @@ export function afterPhaseEnd(strikes, added, max = MAX_REENTRIES) {
  */
 export function hudPieces(children, isFlash) {
   const out = [];
-  const walk = (kids) => {
+  const walk = (kids, inZone) => {
     for (const c of kids) {
-      if (c.dataset && c.dataset.hudZone !== undefined) { walk(c.children); continue; }
+      if (c.dataset && c.dataset.hudZone !== undefined) { walk(c.children, true); continue; }
       if (c.id === 'topright') for (const k of c.children) out.push([k, '#' + k.id]);
       else if (c.id === 'notices') { let i = 0; for (const k of c.children) out.push([k, 'notice#' + (++i)]); }
       else if (c.id === 'arenaHud') {
@@ -238,11 +238,36 @@ export function hudPieces(children, isFlash) {
           if (isFlash && isFlash(k)) continue;
           out.push([k, '#arenaHud>' + (k.id ? '#' + k.id : '.' + String(k.className).split(' ')[0])]);
         }
-      } else out.push([c, c.id ? '#' + c.id : c.tagName.toLowerCase()]);
+      } else if (c.id) out.push([c, '#' + c.id]);
+      else if (inZone) out.push([c, '.' + String(c.className).split(' ')[0]]);
+      else out.push([c, c.tagName.toLowerCase()]);
     }
   };
-  walk(children);
+  walk(children, false);
   return out;
+}
+
+/** Whether the point is inside any of the `[x0, y0, x1, y1]` rects (end edges excluded). */
+export function inRects(rects, p) {
+  return rects.some(([x0, y0, x1, y1]) => p.x >= x0 && p.x < x1 && p.y >= y0 && p.y < y1);
+}
+
+/**
+ * The tiles of `rects` that can be walked (`world.block`, the world's own rule: 0 = free), as tile centres, nearest to `target`
+ * first (ties: smaller y, then x). Self-contained data in, data out; the sweep picks the first one it can reach.
+ */
+export function walkableTilesNear(world, rects, target) {
+  const out = [];
+  for (const [x0, y0, x1, y1] of rects) {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        if (x < 0 || y < 0 || x >= world.w || y >= world.h || world.block[y * world.w + x]) continue;
+        out.push({ x: x + 0.5, y: y + 0.5 });
+      }
+    }
+  }
+  const d = (t) => Math.hypot(t.x - target.x, t.y - target.y);
+  return out.sort((p, q) => d(p) - d(q) || p.y - q.y || p.x - q.x);
 }
 
 /**
