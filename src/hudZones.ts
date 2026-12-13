@@ -105,6 +105,8 @@ function pass() {
   for (const e of pillsZone ? Array.from(pillsZone.children) : []) {
     if (e instanceof HTMLElement && !e.hidden) pillsNatural = Math.max(pillsNatural, pillNatural(e));
   }
+  const cue = byId('deskCue');
+  const cueShows = !!cue && !cue.hidden;
   const map = deps.mapSize();
   const measured = {
     chatH: size(byId('chat')).height,
@@ -134,7 +136,7 @@ function pass() {
   const band = topBand({
     ...sides, viewH, view: deps.view(), mapW: map.w, mapH: map.h,
     modesW: modes.width, meW: me.width, placesW: places.width, viewToggleW: toggle.width, barRowH, barW,
-    pillsW: pillsNatural, pillsH: size(pillsZone).height, callW: size(byId('callPanel')).width,
+    pillsW: pillsNatural, pillsH: size(pillsZone).height, cueH: cueShows ? size(cue).height : 0, callW: size(byId('callPanel')).width,
     chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH, hintShows,
   });
   const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, chatH: measured.chatH, bottomCentreH: measured.bottomCentreH, bottomRightH: measured.bottomRightH, callH });

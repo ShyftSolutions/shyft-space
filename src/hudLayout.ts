@@ -395,6 +395,8 @@ export interface TopBandInput extends HudSides {
   /** The pills zone: the widest pill on one line (its natural width) and the zone's height (single-line pills). */
   pillsW: number;
   pillsH: number;
+  /** The desk cue's measured height while it shows (it is one of the pills, so it is in `pillsH`); 0 or absent while it is hidden. */
+  cueH?: number;
   /** The call panel's own width (it follows callMaxW). */
   callW: number;
   /** The bottom cells (see HudReservesInput); the bottom-centre column is measured without the lock hint. */
@@ -423,12 +425,23 @@ export interface TopBand {
   bottomReserve: number;
 }
 
+/**
+ * The height of the desk cue pill (#deskCue in src/style.css: 14 px text at line-height 1.2 = 16.8, 6 px padding above and below, a 1 px border
+ * each side = 30.8, rounded up). In top-down row 2 always leaves room for this line under the other pills, whether the cue shows or not, so the
+ * call panel never moves when the cue comes and goes (ui-quality 2b review N2). First person does not count it.
+ */
+export const DESK_CUE_LINE_H = 31;
+
 /** Row 2 of the top band and everything that hangs from it: the pills, the call panel's room, the shared bottom reserve. Pure; no measurement here. */
 export function topBand(i: TopBandInput): TopBand {
   const pos = (n: number) => Math.max(0, n);
   const band = barBand(i);
   const pillsBottom = HUD_INSET + pos(i.pillsH);
-  const row2Top = Math.max(band.slotTop, i.pillsH > 0 ? pillsBottom + HUD_GAP : 0);
+  // Top-down: the cue's line is always counted (the pills without the cue, a gap and the cue line), so row 2 is the same with and without it.
+  const cueH = pos(i.cueH ?? 0);
+  const pillsWithoutCue = pos(i.pillsH - (cueH > 0 ? cueH + HUD_GAP : 0));
+  const row2PillsBottom = i.view === '2d' ? HUD_INSET + pillsWithoutCue + HUD_GAP + Math.max(cueH, DESK_CUE_LINE_H) : pillsBottom;
+  const row2Top = Math.max(band.slotTop, i.view === '2d' || i.pillsH > 0 ? row2PillsBottom + HUD_GAP : 0);
 
   // The pills sit at the top inset, between the people list and the right column (the minimap in first person, the bar, which is beside them in
   // top-down and, in first person, only when they are tall enough to reach it).

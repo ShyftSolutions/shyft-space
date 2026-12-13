@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -531,32 +531,52 @@ function bandScenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d
 
 describe('topBand: where row 2 starts (under the whole bar)', () => {
   const near = (v: number, want: number) => expect(v).toBeCloseTo(want, 1);
+  // Pills of no height: only the bar decides (in 2D the cue line still counts, 16 + 8 + 31 + 8 = 63, under every bar here).
+  const bar = { over: { pillsH: 0 } };
   it('2D, one bar row (1280): 16 + 44.9 + 8 = 68.9, about 69 (it was 64: the call now clears the bar)', () => {
-    near(bandScenario(1280, 720, 'plain', '2d').out.row2Top, 68.9);
-    near(bandScenario(1440, 900, 'admin', '2d').out.row2Top, 68.9);
+    near(bandScenario(1280, 720, 'plain', '2d', bar).out.row2Top, 68.9);
+    near(bandScenario(1440, 900, 'admin', '2d', bar).out.row2Top, 68.9);
   });
   it('2D, the split bar at 1024: two rows, about 122', () => {
-    near(bandScenario(1024, 768, 'admin', '2d').out.row2Top, 16 + 2 * BAR_ROW_H + 8 + 8);
-    near(bandScenario(1024, 768, 'plain', '2d').out.row2Top, 121.8);
+    near(bandScenario(1024, 768, 'admin', '2d', bar).out.row2Top, 16 + 2 * BAR_ROW_H + 8 + 8);
+    near(bandScenario(1024, 768, 'plain', '2d', bar).out.row2Top, 121.8);
   });
   it('3D under the minimap room: about 200 at 1280 and 253 at 1024 (the 160x120 map; the old 196/246 were for another row height)', () => {
     near(bandScenario(1280, 720, 'plain', '3d').out.row2Top, 16 + 123 + 8 + BAR_ROW_H + 8);
     near(bandScenario(1024, 768, 'admin', '3d').out.row2Top, 252.8);
   });
   it('1200 wide with a 240 px people list: the 2D/3D switch wraps to a second row, so row 2 starts lower', () => {
-    const one = bandScenario(1200, 800, 'admin', '2d', { people: 120 }).out.row2Top;
-    const two = bandScenario(1200, 800, 'admin', '2d', { people: 240 }).out.row2Top;
+    const one = bandScenario(1200, 800, 'admin', '2d', { people: 120, ...bar }).out.row2Top;
+    const two = bandScenario(1200, 800, 'admin', '2d', { people: 240, ...bar }).out.row2Top;
     near(one, 68.9);
     near(two, 16 + 2 * BAR_ROW_H + 8 + 8);
   });
   it('is the same rule hudReserves uses for where the side slot starts', () => {
     for (const [w, h] of SIZES) for (const view of VIEWS) {
-      expect(bandScenario(w, h, 'admin', view).out.row2Top).toBeCloseTo(scenario(w, h, 'admin', view, null, 0).out.slotTop, 6);
+      expect(bandScenario(w, h, 'admin', view, bar).out.row2Top).toBeCloseTo(scenario(w, h, 'admin', view, null, 0).out.slotTop, 6);
     }
   });
-  it('goes below the pills when they are taller than the bar', () => {
-    const r = bandScenario(1280, 720, 'plain', '2d', { over: { pillsH: 120 } }).out;
-    expect(r.row2Top).toBe(16 + 120 + 8);
+  it('goes below the pills when they are taller than the bar (top-down: and below the cue line, counted whether it shows or not)', () => {
+    expect(bandScenario(1280, 720, 'plain', '2d', { over: { pillsH: 120 } }).out.row2Top).toBe(16 + 120 + 8 + DESK_CUE_LINE_H + 8);
+    expect(bandScenario(1280, 720, 'plain', '3d', { over: { pillsH: 300 } }).out.row2Top).toBe(16 + 300 + 8);
+  });
+  it('N2: top-down, row 2 is the same with and without the desk cue (the call panel does not move when it appears)', () => {
+    const cue = { h: 31, gap: 8 };
+    for (const [w, h] of [[1024, 768], [1280, 720]] as const) for (const role of ['plain', 'admin'] as const) {
+      const without = bandScenario(w, h, role, '2d').out;
+      const withCue = bandScenario(w, h, role, '2d', { over: { pillsH: PILLS.h + cue.gap + cue.h, cueH: cue.h } }).out;
+      expect(withCue.row2Top, `${w}x${h} ${role}`).toBe(without.row2Top);
+      expect(withCue.callMaxH).toBe(without.callMaxH);
+      expect(withCue.callLeft).toBe(without.callLeft);
+    }
+    // the cue line is counted: row 2 is never nearer the top than the pills, a gap and the cue line
+    expect(bandScenario(1280, 720, 'plain', '2d').out.row2Top).toBeGreaterThanOrEqual(16 + PILLS.h + 8 + DESK_CUE_LINE_H + 8);
+  });
+  it('N2: first person is unchanged (the cue is not counted; a cue that shows is part of the pills as measured)', () => {
+    for (const [w, h] of [[1024, 768], [1280, 720]] as const) {
+      const without = bandScenario(w, h, 'plain', '3d').out;
+      expect(without.row2Top).toBeCloseTo(bandScenario(w, h, 'plain', '3d', { over: { pillsH: 0 } }).out.row2Top, 6);
+    }
   });
 });
 
