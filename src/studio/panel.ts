@@ -130,6 +130,8 @@ export class StudioPanel {
     const shapes = el('div', { className: 'sshapes' });
     for (const shape of m.SHAPES) shapes.append(button(`+ ${SHAPE_NAMES[shape]}`, () => a.addPart(shape), { disabled: d.parts.length >= MAX_PARTS }));
     left.append(shapes);
+    const limit = m.partsLimitNote(d);
+    if (limit) left.append(el('div', { className: 'bnote', textContent: limit }));
     const list = el('ol', { className: 'slist' });
     d.parts.forEach((p, i) => {
       const li = el('li');

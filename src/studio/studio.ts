@@ -109,6 +109,22 @@ export class Studio {
     this.render();
   }
 
+  /** What part `i` asked for: its height and lift moved by `by` (or set to `by` when `exact`). */
+  private asked(i: number, by: { z?: number; h?: number }, exact = false): { z: number; h: number } {
+    const p = this.design.parts[i];
+    if (!p) return { z: 0, h: 0 };
+    return { z: exact ? by.z ?? p.z : p.z + (by.z ?? 0), h: exact ? by.h ?? p.h : p.h + (by.h ?? 0) };
+  }
+
+  /** Like `change`, then tells the member in plain words when the asked height had to be cut back. */
+  private changeSaying(next: m.Design, asked: { z: number; h: number }) {
+    this.change(next);
+    const note = m.heightClampNote(this.design, asked);
+    if (!note) return;
+    this.notes = [note];
+    this.render();
+  }
+
   private undo() {
     const prev = this.undoStack.pop();
     if (!prev) return;
@@ -145,9 +161,9 @@ export class Studio {
         this.render();
       }),
       select: (i: number | null) => { this.selected = i; this.render(); },
-      nudge: (dx: number, dy: number, dz = 0) => this.part((i) => this.change(m.movePart(this.design, i, dx, dy, dz))),
-      resize: (dw: number, dd: number, dh = 0) => this.part((i) => this.change(m.resizePart(this.design, i, dw, dd, dh))),
-      setPart: (patch: Partial<Part>) => this.part((i) => this.change(m.setPart(this.design, i, patch))),
+      nudge: (dx: number, dy: number, dz = 0) => this.part((i) => this.changeSaying(m.movePart(this.design, i, dx, dy, dz), this.asked(i, { z: dz }))),
+      resize: (dw: number, dd: number, dh = 0) => this.part((i) => this.changeSaying(m.resizePart(this.design, i, dw, dd, dh), this.asked(i, { h: dh }))),
+      setPart: (patch: Partial<Part>) => this.part((i) => this.changeSaying(m.setPart(this.design, i, patch), this.asked(i, patch, true))),
       setName: (n: string) => this.change(m.setName(this.design, n)),
       setGroup: (g: Parameters<typeof m.setGroup>[1]) => this.change(m.setGroup(this.design, g)),
       setSeason: (s: Parameters<typeof m.setSeason>[1]) => this.change(m.setSeason(this.design, s)),

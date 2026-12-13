@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateItem } from '../../shared/items';
 import {
-  SHAPES, addPart, copyName, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
+  SHAPES, addPart, copyName, heightClampNote, partsLimitNote, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
   setFootprint, setGroup, setHang, setKind, setPart, setSeason,
 } from '../../src/studio/model';
 
@@ -180,5 +180,24 @@ describe('naming a copy', () => {
     const n = copyName('A very long item name that goes on and on');
     expect(n.length).toBeLessThanOrEqual(32);
     expect(n.endsWith(' (copy)')).toBe(true);
+  });
+});
+
+describe('saying why a limit was hit', () => {
+  it('names the 24-part limit only when it is reached', () => {
+    let d = newDesign('floor');
+    expect(partsLimitNote(d)).toBe('');
+    while (d.parts.length < 24) d = addPart(d, 'box').design;
+    expect(partsLimitNote(d)).toBe('Limit reached: 24 parts');
+  });
+  it('says the height was kept when a part asked for more than the kind allows', () => {
+    const d = newDesign('floor');
+    expect(heightClampNote(d, { z: 0, h: 1.5 })).toBe('Height kept at 1');
+    expect(heightClampNote(d, { z: 0.8, h: 0.5 })).toBe('Height kept at 1');
+    expect(heightClampNote(d, { z: 0, h: 1 })).toBe('');
+  });
+  it('uses the lower limit of a desk item and says nothing for flat floor art', () => {
+    expect(heightClampNote(newDesign('deskitem'), { z: 0, h: 0.8 })).toBe('Height kept at 0.6');
+    expect(heightClampNote(newDesign('floorart'), { z: 0, h: 0.5 })).toBe('');
   });
 });

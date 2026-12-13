@@ -2,7 +2,7 @@
 // pure functions that change it. Every function returns a new design; the old one is never touched, so undo can keep it.
 import type { CatalogItem } from '../../shared/catalog';
 import {
-  GROUP_IDS, KINDS, NAME_MAX, STEP, clampItem, heightLimit, validateItem,
+  GROUP_IDS, KINDS, MAX_PARTS, NAME_MAX, STEP, clampItem, heightLimit, validateItem,
   type Group, type ItemDefinition, type Kind, type Part, type Pattern, type Season,
 } from '../../shared/items';
 
@@ -175,6 +175,16 @@ export function setFootprint(d: Design, footprint: [number, number]): Design {
   const next = fixed({ ...d, footprint });
   next.parts = next.parts.map((p) => fitPart(next, p));
   return next;
+}
+
+/** The line shown beside the disabled add buttons once the design has all the parts it may have. */
+export const partsLimitNote = (d: Design): string => (d.parts.length >= MAX_PARTS ? `Limit reached: ${MAX_PARTS} parts` : '');
+
+/** The line shown when a part asked for a height (or a top) above what the kind allows and was cut back. Floor art is always flat, so it never asks. */
+export function heightClampNote(d: Design, asked: { z: number; h: number }): string {
+  if (d.kind === 'floorart') return '';
+  const limit = heightLimit(d.kind);
+  return asked.h > limit + 1e-6 || asked.z + asked.h > limit + 1e-6 ? `Height kept at ${limit}` : '';
 }
 
 /** The name a saved copy gets, so the catalog never shows two cards with the same name. */
