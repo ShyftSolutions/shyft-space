@@ -71,6 +71,8 @@ let draft: { id: StatusId; text: string; emoji: string; minutes: string } = { id
 let customizeOpen = false;
 /** Closes the status panel (set up in `initStatus`). */
 let hideStatusPanel: () => void = () => {};
+/** The status button's tooltip when the label is just "Status" (the same words as index.html). */
+const STATUS_BTN_TITLE = 'Your status: click to change it (Ctrl+U toggles Do Not Disturb)';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 
@@ -161,6 +163,8 @@ export function refreshStatusUi() {
   let label = statusId(s) === 'available' ? 'Status' : `${statusIcon(s)} ${statusLabel(s)}`.trim();
   if (s.until !== undefined && s.preset !== 'out') label += ` · ${Math.max(1, Math.ceil((s.until - Date.now()) / 60_000))}m`;
   btn.append(dot, document.createTextNode(label));
+  // The button may cut a long label with an ellipsis (src/style.css): the tooltip keeps the whole text.
+  btn.title = statusId(s) === 'available' ? STATUS_BTN_TITLE : `${label}. ${STATUS_BTN_TITLE}`;
   renderPanel();
 }
 
