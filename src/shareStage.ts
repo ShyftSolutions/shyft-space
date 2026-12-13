@@ -12,6 +12,11 @@ export function shareFullControl(sharing: number): { unavailable: string; label:
   return { label: 'Sharing full', unavailable: `${MAX_SHARES} people are already sharing here. Try again when one stops.` };
 }
 
+/** The visible reason line under the Share button: only for a state that carries its own label (today "Sharing full"); other unavailable states keep just the tooltip. */
+export function shareNoteText(state: 'idle' | 'picking' | 'sharing' | { unavailable: string; label?: string }): string {
+  return typeof state === 'object' && state.label ? state.unavailable : '';
+}
+
 export interface StageInput {
   shares: ShareInfo[];
   selfId: string;

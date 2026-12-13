@@ -2,6 +2,7 @@ import type { PlayerStatus } from '../shared/protocol';
 import { statusId } from '../shared/status';
 import { markDevice } from './a11y';
 import { icon } from './icons';
+import { shareNoteText } from './shareStage';
 import { statusBadge } from './status-badge';
 /** One person in the conversation panel. */
 export interface TileInfo {
@@ -130,8 +131,9 @@ export class CallPanel {
     const label =
       state === 'sharing' ? 'Stop sharing' : state === 'picking' ? 'Sharing…' : typeof state === 'object' ? state.label ?? 'Unavailable' : 'Share screen';
     b.append(Object.assign(document.createElement('span'), { className: 'sharebtnIcon', innerHTML: icon(state === 'sharing' ? 'screenOff' : 'screen') }), label);
-    this.shareNote.hidden = typeof state !== 'object';
-    this.shareNote.textContent = typeof state === 'object' ? state.unavailable : '';
+    const note = shareNoteText(state);
+    this.shareNote.hidden = !note;
+    this.shareNote.textContent = note;
     b.title = typeof state === 'object' ? state.unavailable : state === 'sharing' ? 'Stop sharing your screen' : 'Share your screen with the people here';
   }
 
