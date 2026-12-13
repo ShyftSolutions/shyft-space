@@ -6,7 +6,27 @@ import path from 'node:path';
 import WebSocket from 'ws';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+/** CHROME if set; else Google Chrome on a Mac; else the newest Chromium Playwright downloaded to ~/.cache/ms-playwright (Linux). */
+export function chromePath() {
+  if (process.env.CHROME) return process.env.CHROME;
+  if (fs.existsSync(MAC_CHROME)) return MAC_CHROME;
+  const root = path.join(os.homedir(), '.cache', 'ms-playwright');
+  try {
+    for (const d of fs.readdirSync(root).filter((n) => /^chromium-\d+$/.test(n)).sort().reverse()) {
+      for (const sub of ['chrome-linux-arm64', 'chrome-linux']) {
+        const f = path.join(root, d, sub, 'chrome');
+        if (fs.existsSync(f)) return f;
+      }
+    }
+  } catch {}
+  return MAC_CHROME;
+}
+const CHROME = chromePath();
+
+/** Chrome flags for a fake camera, microphone and screen (nothing asks, nothing needs a device). */
+export const FAKE_MEDIA_ARGS = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'];
 
 export async function launch({ port = 9341, dpr = 1, width = 1280, height = 800, args = [] } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-chrome-'));
@@ -47,11 +67,24 @@ export async function launch({ port = 9341, dpr = 1, width = 1280, height = 800,
         const down = { type: 'keyDown', code, key, modifiers: mods, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0 };
         await send('Input.dispatchKeyEvent', down); await send('Input.dispatchKeyEvent', { ...down, type: 'keyUp' });
       },
+      /** Presses a key and keeps it held (walking) until `keyUp`. */
+      async keyDown(code, key) { await send('Input.dispatchKeyEvent', { type: 'keyDown', code, key, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0 }); },
+      async keyUp(code, key) { await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode: key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0 }); },
+      /** Types text into the focused field. */
+      async type(text) { await send('Input.insertText', { text }); },
       async mouse(type, x, y) { await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }); },
       async drag(a, b, steps = 6) {
         await p.mouse('mouseMoved', a[0], a[1]); await p.mouse('mousePressed', a[0], a[1]);
         for (let i = 1; i <= steps; i++) { await p.mouse('mouseMoved', a[0] + ((b[0] - a[0]) * i) / steps, a[1] + ((b[1] - a[1]) * i) / steps); await sleep(15); }
         await p.mouse('mouseReleased', b[0], b[1]); await sleep(80);
+      },
+      /** Moves the pointer without pressing (for hover states). */
+      async hover(x, y) { await p.mouse('mouseMoved', x, y); await sleep(60); },
+      /** Changes the window size of this page; the page sees a resize. */
+      async resize(w, h) {
+        p.width = w; p.height = h;
+        await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: false });
+        await sleep(120);
       },
       async click(x, y) { await p.mouse('mouseMoved', x, y); await p.mouse('mousePressed', x, y); await p.mouse('mouseReleased', x, y); await sleep(80); },
       /** The last welcome's session token, read from the WebSocket frames. */
@@ -63,7 +96,7 @@ export async function launch({ port = 9341, dpr = 1, width = 1280, height = 800,
       },
       /** Where a map tile is on screen, for a map at zoom k and a camera following (cx, cy) tiles. */
       tileXY(tx, ty, cx, cy, mapW, mapH, k = 2) {
-        const s = 32 * k * 1, W = width * dpr, H = height * dpr;
+        const s = 32 * k * 1, W = p.width * dpr, H = p.height * dpr;
         const camX = mapW * s <= W ? (mapW * s - W) / 2 : Math.min(Math.max(cx * s - W / 2, 0), mapW * s - W);
         const camY = mapH * s <= H ? (mapH * s - H) / 2 : Math.min(Math.max(cy * s - H / 2, 0), mapH * s - H);
         return [(Math.round(-camX) + (tx + 0.5) * s) / dpr, (Math.round(-camY) + (ty + 0.5) * s) / dpr];
