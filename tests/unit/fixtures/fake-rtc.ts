@@ -152,10 +152,10 @@ export class FakeNet {
   }
 
   private pairIsUp(pc: FakePc): boolean {
-    if (!this.negotiated(pc)) return false;
+    if (!pc.remoteDescription || !this.negotiated(pc)) return false;
     const remote = parseSdp(pc.remoteDescription.sdp);
     const other = this.byId(remote.pc);
-    if (!other || other.closed || !this.negotiated(other)) return false;
+    if (!other || other.closed || !other.remoteDescription || !this.negotiated(other)) return false;
     const back = parseSdp(other.remoteDescription.sdp);
     if (remote.creds !== other.creds || back.pc !== pc.id || back.creds !== pc.creds) return false;
     return pc.received.has(`${other.id}:${other.creds}`) || other.received.has(`${pc.id}:${pc.creds}`);
