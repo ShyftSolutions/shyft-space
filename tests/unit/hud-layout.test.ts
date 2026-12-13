@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand, zoneLeft,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
-describe('centreWithin (a piece against its neighbours; the old zoneLeft rule)', () => {
+describe('centreWithin (a piece against its neighbours)', () => {
   // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
   const cases = [
     { page: 1000, pillLeft: 488, width: 114 },
@@ -25,12 +25,6 @@ describe('centreWithin (a piece against its neighbours; the old zoneLeft rule)',
   });
   it('keeps the people list clear when there is no room at all', () => {
     expect(centreWithin(300, 1000, 212, 400)).toBe(212);
-  });
-});
-
-describe('zoneLeft (the deprecated name src/main.ts still imports)', () => {
-  it('is centreWithin', () => {
-    expect(zoneLeft).toBe(centreWithin);
   });
 });
 

@@ -16,9 +16,6 @@ export function centreWithin(width: number, pageWidth: number, minLeft: number, 
   return Math.max(fitted, minLeft);
 }
 
-/** @deprecated The old name of centreWithin, still imported by src/main.ts (placeZone); step 2b.3 removes both. */
-export const zoneLeft = centreWithin;
-
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**

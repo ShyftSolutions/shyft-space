@@ -44,7 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { HUD_GAP, canvasBoxes, jamCardSide, minimapBox, zoneLeft } from './hudLayout';
+import { HUD_GAP, canvasBoxes, jamCardSide, minimapBox } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -1313,27 +1313,7 @@ function renderZone() {
   updateArea(priv, mode);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();
-  placeZone();
   placeJamCard();
-}
-
-/** Keeps the area name clear of the actions pill: it stays in the middle when that is free and moves left of the pill when it is not. */
-function placeZone() {
-  const zone = $('zone');
-  if (zone.hidden) return;
-  const box = zone.getBoundingClientRect();
-  let maxRight = Infinity;
-  // Below the split width #modes is not a box (its two groups are), so the groups are measured as well.
-  for (const id of ['modes', 'meGroup', 'placesGroup', 'viewToggle']) {
-    const r = $(id).getBoundingClientRect();
-    if (r.width > 0 && r.top < box.bottom && r.bottom > box.top) maxRight = Math.min(maxRight, r.left - HUD_GAP);
-  }
-  const people = $('people').getBoundingClientRect();
-  const minLeft = people.width > 0 && people.top < box.bottom && people.bottom > box.top ? people.right + HUD_GAP : HUD_GAP;
-  const left = zoneLeft(zone.offsetWidth, window.innerWidth, minLeft, maxRight);
-  const centred = Math.abs(left - (window.innerWidth - zone.offsetWidth) / 2) < 0.5;
-  zone.style.left = centred ? '' : `${left}px`;
-  zone.style.transform = centred ? '' : 'none';
 }
 
 /** How many desks a box of the page (CSS pixels) hides on the top-down map. */

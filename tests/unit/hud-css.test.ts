@@ -66,6 +66,16 @@ describe('the z-index scale', () => {
     for (const id of ['#deskCard', '#arenaShop', '#arenaBoard']) expect(z(id), id).toBe('--z-centre');
   });
 
+  it('the centre dialogs sit above the call panel', () => {
+    const z = (sel: string) => {
+      const r = rules(css).filter((x) => x.selector === sel && /z-index/.test(x.body));
+      return /z-index\s*:\s*var\((--z-[a-z]+)\)/.exec(r[r.length - 1]?.body ?? '')?.[1];
+    };
+    const value = (token: string | undefined) => Number(new RegExp(`${token}\\s*:\\s*(\\d+)`).exec(css)?.[1]);
+    expect(z('#callPanel')).toBeDefined();
+    expect(value('--z-centre')).toBeGreaterThan(value(z('#callPanel')));
+  });
+
   it('no zone rule creates a stacking context', () => {
     const bad = rules(css).filter(
       (r) =>
@@ -100,7 +110,7 @@ function mediaBlocks(text: string): string[] {
 }
 
 describe('the zones place the pieces; no special case does', () => {
-  const placed = ['#topright', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#buildBtn', '#help'];
+  const placed = ['#zone', '#areaBanner', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#topright', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#buildBtn', '#help'];
   const placing = /(^|[;\s{])(top|right|bottom|left|inset|max-height)\s*:/;
   const mentions = (selector: string) =>
     selector.split(',').some((part) => placed.some((id) => new RegExp(`${id}(?![\\w-])`).test(part)));
@@ -115,6 +125,11 @@ describe('the zones place the pieces; no special case does', () => {
       .flatMap((block) => rules(block))
       .filter((r) => mentions(r.selector) && placing.test(r.body));
     expect(bad.map((r) => r.selector)).toEqual([]);
+  });
+
+  it('placeZone and zoneLeft are gone from src/', () => {
+    const hits = tsFiles(path.join(root, 'src')).filter((f) => /\b(placeZone|zoneLeft)\b/.test(fs.readFileSync(f, 'utf8')));
+    expect(hits.map((f) => path.relative(root, f))).toEqual([]);
   });
 
   it('the music card has no left, right or bottom rule (the grid and its class place it)', () => {
@@ -260,8 +275,8 @@ describe('the --hud-* values src/hudZones.ts writes', () => {
   it('finds the values it writes', () => {
     expect(written.length).toBeGreaterThan(5);
   });
-  // Written and not read yet: the bottom band's whole reserve, kept for the centre zone (step 2b). Remove it here when a rule reads it.
-  const NOT_READ_YET = new Set(['--hud-bottom-reserve']);
+  // Every value that is written is read by a rule: nothing waits for a later step.
+  const NOT_READ_YET = new Set<string>();
   it('are each read by a rule in src/style.css', () => {
     const unread = written.filter((name) => !NOT_READ_YET.has(name) && !new RegExp(`var\\(\\s*${name}\\b`).test(css));
     expect(unread).toEqual([]);
