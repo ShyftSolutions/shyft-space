@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import os from 'node:os';
 import { currentCatalog, setCustomObjects, setStudioItems } from '../shared/catalog';
 import {
@@ -130,10 +130,18 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
+const frameBytes = (raw: RawData) =>
+  Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw instanceof ArrayBuffer ? raw.byteLength : raw.length;
 /** Per connection, per second. */
 const PER_SECOND = {
   /** Call setup: someone joining a 50-person meeting sends an answer and a dozen candidates to each, about 650 in the first second. The size limit is the real guard. */
   rtc: { count: 1000, weight: 1024 * 1024 },
+  /**
+   * Call setup from one sender to one receiver, so a linked person cannot flood one neighbour with offers. Joining a room is
+   * one answer and about 12 candidates per person, far below this. Keyed `rtcPair:<from>><to>`; expired keys are swept.
+   */
+  rtcPair: { count: 100, weight: 256 * 1024 },
   /** Character changes: each is a broadcast and a save. */
   avatar: { count: 4 },
   /** Starting, stopping or resizing a screen share. */
@@ -375,6 +383,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const inviteCooldown = new Cooldown(opts.inviteCooldownMs ?? 5_000);
   /** A connection that goes over a limit is logged at most once a minute per kind. */
   const floodLog = new Cooldown(60_000);
+  /** A message kind whose handling throws is logged at most once a minute per connection, so one sender cannot flood the log. */
+  const failLog = new Cooldown(60_000);
+  /** Numbers each socket, for keys that must hold before a connection has joined. */
+  let socketCount = 0;
 
   function broadcast(msg: ServerMsg, except?: WebSocket) {
     const data = JSON.stringify(msg);
@@ -698,6 +710,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 
   wss.on('connection', (ws) => {
+    const socketNo = ++socketCount;
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     // ws closes the socket itself after an error (an oversized or malformed frame); without a listener
@@ -714,9 +727,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // Valid JSON is not necessarily an object: `null`, `7` or `"hi"` must be ignored, not crash the server.
       if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
       try {
-        handle(ws, msg, String(raw).length);
+        handle(ws, msg, frameBytes(raw));
       } catch (err) {
-        console.warn(`message ${String((msg as { t?: unknown }).t)} failed:`, (err as Error).message);
+        const t = String((msg as { t?: unknown }).t).slice(0, 40);
+        if (failLog.ready(`${socketNo}:${t}`)) console.warn(`message ${t} failed:`, (err as Error).message);
       }
     });
 
@@ -1308,8 +1322,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       });
     } else if (msg.t === 'rtc') {
       // Call setup only travels between people who are currently linked.
-      if (rawLength > MAX_RTC_BYTES || !within('rtc', me.id, rawLength)) return;
+      if (rawLength > MAX_RTC_BYTES) return;
+      const rtcFlood = () => {
+        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "rtc" messages; extra ones are dropped`);
+      };
+      if (!within('rtc', me.id, rawLength)) return rtcFlood();
       if (typeof msg.to !== 'string' || !links.hasLink(me.id, msg.to)) return;
+      if (!perSecond.take(`rtcPair:${me.id}>${msg.to}`, PER_SECOND.rtcPair, rawLength)) return rtcFlood();
       sendTo(msg.to, { t: 'rtc', from: me.id, data: msg.data });
     }
   }
