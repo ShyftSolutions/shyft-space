@@ -243,7 +243,9 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
 - `shared/finishes.ts`, `shared/themes.ts`, `shared/room-kits.ts`, `shared/desk-look.ts`, `shared/season.ts`: the look of the office as pure data and rules (finish list and paint keys, themes and light, room kits, desk looks, seasons). `src/finish.ts` paints a finish into pixels with no canvas; `src/surfaces.ts` picks what each tile draws in both views; `src/seasonal.ts`, `src/light.ts`, `src/desk-look/` and `src/builder/{themes,kits}.ts` are seasonal touches, light tint, the Customize desk panel and the two builder tabs.
 - `shared/arena.ts`: every rule of Office Arena (teams, phases, damage, money, shots, spawns) as pure functions; `server/arena.ts`
   runs the one match and `src/arena/` draws its HUD, shop, scoreboard and panel.
-- `shared/proximity.ts`: who is linked to whom (distance, walls, private areas, desks, status). Pure functions.
+- `shared/proximity.ts`: who is linked to whom (distance, walls, private areas, desks, status). Pure functions. An
+  open-floor call starts once two people have kept about the same place next to each other for about half a second
+  (standing or walking together), so walking past someone opens nothing; leaving a call, rooms and desks are instant.
 - `shared/protocol.ts`: WebSocket message types. `shared/sprites.ts`, `shared/status.ts`: the sprite-sheet format and
   status rules, shared by the server, the browser and the command-line tools.
 - `server/app.ts`: the server. It decides who can see, hear and message whom; browsers only play the calls.
