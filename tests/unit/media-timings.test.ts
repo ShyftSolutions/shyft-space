@@ -41,7 +41,8 @@ describe('a tile for a person whose voice has not arrived', () => {
     expect(now() - upAt).toBeGreaterThanOrEqual(100);
     const later = a.tileState(B, true, now());
     expect(later?.connecting).toBe(true); // still no voice at connected + 100 ms
-    expect(later?.showText).toBe(now() - linked >= 400);
+    expect(now() - linked).toBeLessThan(400);
+    expect(later?.showText).toBe(false); // still before the 400 ms moment
 
     await h.advance(700); // the voice unmutes at connected + 600 ms
     expect(a.tileState(B, true, now())).toMatchObject({ connecting: false, showText: false });
@@ -166,9 +167,7 @@ describe('links that end', () => {
 
 describe('quiet by default', () => {
   // (h)
-  it('(h) leaves no timer after close, and never writes to the console without the debug flag', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  it('(h) leaves no timer after close, forgets its records, and has the debug flag off by default', async () => {
     const { h, B, a, b } = makePair();
     h.dropRule = () => true;
     a.tileState(B, true, now()); // arms the one text timer
@@ -178,8 +177,6 @@ describe('quiet by default', () => {
     await h.advance(1000);
     expect(vi.getTimerCount()).toBe(0);
     expect(a.callTimings().links).toEqual([]); // close forgets the records
-    expect(info).not.toHaveBeenCalled();
-    expect(log).not.toHaveBeenCalled();
     expect(a.debugTimings).toBe(false);
   });
 

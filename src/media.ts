@@ -316,11 +316,13 @@ export class MeshTransport implements MediaTransport {
       const asked = performance.now();
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-        this.timings.mic(asked, performance.now());
-        this.timingsChanged(null);
+        const ready = performance.now();
         this.audioTrack = s.getAudioTracks()[0] ?? null;
         this.watch(this.audioTrack, 'mic');
         void this.audioContext().resume();
+        // After the device is kept: a failing debug render must not leave an opened microphone untracked.
+        this.timings.mic(asked, ready);
+        this.timingsChanged(null);
       } catch (err) {
         error = (err as Error).name || 'Error';
       }
@@ -438,6 +440,7 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(this.textTimer);
     this.textTimer = undefined;
     this.textAt = null;
+    // Records still active end here without their console line; only links that end through `setLinks` get one.
     this.timings.clear();
   }
 
@@ -480,7 +483,7 @@ export class MeshTransport implements MediaTransport {
       this.textTimer = undefined;
       this.textAt = null;
       this.onChange();
-    }, Math.max(0, textAt - now));
+    }, Math.max(0, Math.ceil(textAt - now) + 1));
   }
 
   /**
@@ -519,7 +522,7 @@ export class MeshTransport implements MediaTransport {
     this.armVoicePoll(peer);
   }
 
-  /** Only with `?calldebug`: whether the selected path is direct or goes through a relay. One read per connection. */
+  /** Only with `?calldebug`: whether the selected path is direct or goes through a relay. Read on every move to connected; the last read wins. */
   private async readRoute(peer: Peer) {
     let kind: RouteKind = 'unknown';
     try {
