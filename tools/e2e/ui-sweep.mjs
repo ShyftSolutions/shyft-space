@@ -7,7 +7,7 @@
 // Two real browsers join the office: A is measured (an admin, so Admin and Build exist), B only helps (stands next to A for a call,
 // rings, chats, joins the match). Everything is reached with real clicks and keys. Always point it at a try port that runs a copy
 // of the app with throwaway data: the sweep claims a desk, queues songs and starts a match. It refuses the dev ports.
-// Needs Chrome or Chromium (see cdp.mjs). Exit code 1 when a BLOCKER or MAJOR that is not in the known list turns up, 2 on bad use.
+// Needs Chrome or Chromium (see cdp.mjs). Exit code 1 when a BLOCKER or MAJOR that is not in the known list turns up (or got worse than the level recorded there), or when a place could not be entered or nothing was measured (the reason is the last line); 2 on bad use.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -580,7 +580,12 @@ async function main() {
     fs.writeFileSync(path.join(opts.out, 'known-keys.json'), JSON.stringify(knownEntries(groups), null, 1));
 
     console.log(`done in ${fmt(elapsed)}: new ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? `; known ${split.known.length}` : ''}; unreachable ${unreachable.length}; findings in ${path.join(opts.out, 'FINDINGS.md')}`);
-    process.exitCode = failsRun(split.fresh) ? 1 : 0;
+    // A run that could not look must not pass: a place that could not be entered, or nothing measured at all, is a failure (exit 1).
+    // A state skipped because a timed phase ended stays a line in the report only.
+    const notEntered = unreachable.filter((u) => u.state === 'enter').map((u) => u.where);
+    const problem = notEntered.length ? `could not enter ${notEntered.join(', ')}: those places were not checked` : stateRecords.length === 0 ? 'nothing was measured' : null;
+    process.exitCode = problem || failsRun(split.fresh) ? 1 : 0;
+    if (problem) console.log(`FAILED: ${problem}`);
   } finally {
     closeAll();
   }
