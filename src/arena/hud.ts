@@ -1,11 +1,8 @@
 // The player's heads-up display for Office Arena (a DOM overlay, hidden outside a match).
 import { GEAR, isGearId } from '../../shared/arena';
+import { phaseParts } from './scoreLine';
 import { TEAM_COLOR, TEAM_NAME, type ArenaClient } from './client';
 
-const clock = (ms: number) => {
-  const s = Math.ceil(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 
 export class ArenaHud {
   private el: Record<string, HTMLElement> = {};
@@ -31,7 +28,7 @@ export class ArenaHud {
     this.top = document.createElement('div');
     this.top.className = 'ahTop';
     this.top.hidden = true;
-    this.top.innerHTML = '<span id="ahBlue"></span><span id="ahPhase"></span><span id="ahOrange"></span>';
+    this.top.innerHTML = '<span id="ahBlue"></span><span id="ahPhase"></span><span id="ahClock"></span><span id="ahOrange"></span>';
     topHost.append(this.top);
     this.bottom = document.createElement('div');
     this.bottom.className = 'ahBottom';
@@ -62,13 +59,13 @@ export class ArenaHud {
     set('ahOrange', `${m.wins.orange} ${TEAM_NAME.orange}`);
     this.el.ahBlue.style.color = TEAM_COLOR.blue;
     this.el.ahOrange.style.color = TEAM_COLOR.orange;
-    const left = clock(a.endsIn(now));
-    const phase = {
-      lobby: 'Waiting for the host to begin', buy: `Round ${m.round} · Buy ${left}`, play: `Round ${m.round} · ${left}`,
-      roundEnd: `Round ${m.round} over`, matchEnd: 'Match over',
-    }[m.phase];
-    set('ahPhase', phase);
-    if (this.el.ahPhase.title !== phase) this.el.ahPhase.title = phase; // the full text when the pill is too narrow for it
+    // The words (round, phase) and the countdown are two parts: the words give way first, the clock never does.
+    const parts = phaseParts(m.phase, m.round, a.endsIn(now));
+    set('ahPhase', parts.words);
+    set('ahClock', parts.clock);
+    this.el.ahClock.hidden = parts.clock === '';
+    const full = parts.clock ? `${parts.words} ${parts.clock}` : parts.words;
+    if (this.el.ahPhase.title !== full) this.el.ahPhase.title = full; // the full text when the words are too narrow for it
 
     const y = a.you;
     const health = y?.health ?? 100, armour = y?.armour ?? 0;

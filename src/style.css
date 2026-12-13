@@ -762,9 +762,10 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-pill);
   font-weight: 800; white-space: nowrap;
 }
-/* The score line never cuts a team's name or number: the gaps and the padding are small and the phase text has no minimum width; when the
-   room is still too short only the phase text gives way (it ends in an ellipsis, the full text is its title). */
-#ahBlue, #ahOrange { flex: none; }
+/* The score line never cuts a team's name or number or the countdown: the gaps and the padding are small and the phase words have no minimum
+   width; when the room is still too short only the words give way (they end in an ellipsis, the full text is their title). */
+#ahBlue, #ahOrange, #ahClock { flex: none; }
+#ahClock { color: var(--text); font-variant-numeric: tabular-nums; }
 #ahPhase { color: var(--text); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; font-variant-numeric: tabular-nums; }
 #ahCross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); }
 #ahCross i::before, #ahCross i::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }

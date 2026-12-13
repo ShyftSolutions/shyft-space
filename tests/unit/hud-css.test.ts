@@ -345,8 +345,8 @@ describe('the arena banner and the score line give way without losing a part (re
     expect(decl('#arenaBanner .abText')).toMatch(/text-overflow\s*:\s*ellipsis/);
     expect(decl('#arenaBanner .abDot, #arenaBanner button')).toMatch(/flex\s*:\s*none/);
   });
-  it('the score line: team scores never shrink; the phase text has no minimum width and is the only part that gives way', () => {
-    expect(decl('#ahBlue, #ahOrange')).toMatch(/flex\s*:\s*none/);
+  it('the score line: team scores and the countdown never shrink; the phase text has no minimum width and is the only part that gives way', () => {
+    expect(decl('#ahBlue, #ahOrange, #ahClock')).toMatch(/flex\s*:\s*none/);
     const phase = decl('#ahPhase');
     expect(phase).toMatch(/min-width\s*:\s*0/);
     expect(phase).not.toMatch(/min-width\s*:\s*[1-9]/);
