@@ -64,6 +64,16 @@ export function setOffice(snapshot: OfficeSnapshot) {
   office = snapshot;
   renderAdmin();
   renderDeskCard();
+  for (const cb of officeListeners) cb();
+}
+
+/** The last office state the server sent (read-only: pods, desks and areas as they are now), null before the first. */
+export const officeSnapshot = (): OfficeSnapshot | null => office;
+
+const officeListeners: (() => void)[] = [];
+/** Calls `cb` every time a new office state arrives (a desk locked, a pod mode changed, a room's list changed). */
+export function onOfficeChange(cb: () => void) {
+  officeListeners.push(cb);
 }
 
 /** The server reloaded the sprite sheets; admins also learn which files were rejected. */

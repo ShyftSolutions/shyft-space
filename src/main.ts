@@ -17,7 +17,9 @@ import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
   areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
+  officeSnapshot, onOfficeChange,
 } from './office-ui';
+import { WalkTo, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { session } from './session';
 import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
@@ -343,6 +345,10 @@ window.addEventListener('keydown', (e) => {
     closeDeskCard();
     return;
   }
+  if (e.key === 'Escape' && walker.active) {
+    stopWalk('esc');
+    return;
+  }
   if (e.code === 'Tab' || e.code === 'KeyV') {
     e.preventDefault();
     setMode(mode === '2d' ? '3d' : '2d');
@@ -354,6 +360,7 @@ window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   // While the pen is on the keys do not walk you around the office.
   if (shareStage.penOn && /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(e.code)) return;
+  if (walker.active && isMoveKey(e.code)) stopWalk('key'); // Go to: any movement key hands the walking back
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => {
@@ -535,6 +542,7 @@ function toggleBuild() {
   }
   keys.clear();
   pitch = 0;
+  stopWalk('build');
   if (!builder.active && mode === '3d') setMode('2d');
   builder.toggle();
   buildBtn.classList.toggle('on', builder.active);
@@ -1002,6 +1010,10 @@ function onMessage(msg: ServerMsg) {
       const p = others.get(msg.id);
       others.delete(msg.id);
       if (p) systemLine(`${p.name} left`);
+      if (walker.targetId === msg.id) {
+        stopWalk('stop');
+        onWalkEnded('left', false);
+      }
       refreshCallPanel();
       renderPeople();
       break;
@@ -1130,6 +1142,7 @@ function onMessage(msg: ServerMsg) {
       if (!msg.canBuild) builder.buildingOff();
       break;
     case 'correct':
+      stopWalk('correct');
       me.x = msg.x;
       me.y = msg.y;
       blocked(msg.reason, msg.areaId, msg.deskId);
@@ -1137,6 +1150,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'teleport':
       // The server asked us to move (to our desk, or to an invitation); the move itself is ours to make.
+      stopWalk('teleport');
       me.x = msg.x;
       me.y = msg.y;
       if (msg.reason === 'arena') {
@@ -1363,7 +1377,43 @@ onWorldChange((w) => {
   hoverDesk = null;
   refreshDeskCard();
   lastPeopleKey = '';
+  walker.replan();
 });
+onOfficeChange(() => walker.replan());
+
+// ------------------------------------------------------------- Go to (walk to a person)
+
+const walker = new WalkTo();
+
+/** The keys that hand the walking back to the person: movement, and in first person the turn keys too. */
+const isMoveKey = (code: string) => /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(code) || (mode === '3d' && (code === 'KeyQ' || code === 'KeyE'));
+
+function stopWalk(reason: WalkCancel) {
+  if (!walker.active) return;
+  walker.cancel(reason);
+  lastPeopleKey = '';
+  renderPeople();
+}
+
+/** What the walker says to do this frame (a direction and the most to move), or null when there is none. */
+function walkFrame(): { dir: { x: number; y: number }; maxDist: number } | null {
+  const id = walker.targetId;
+  if (!id) return null;
+  const p = others.get(id);
+  const r = walker.step({ me, target: p ? { x: p.tx, y: p.ty } : undefined, now: performance.now(), office: officeSnapshot() });
+  if (!r) return null;
+  if ('end' in r) {
+    onWalkEnded(r.end, r.moved);
+    return null;
+  }
+  return r;
+}
+
+/** A walk is over by itself (not cancelled): redraw the list; the notices come with the people list. */
+function onWalkEnded(_reason: WalkEndReason, _moved: boolean) {
+  lastPeopleKey = '';
+  renderPeople();
+}
 
 // ------------------------------------------------------------- game loop
 
@@ -1387,16 +1437,38 @@ function update(dt: number) {
     vx = c * fwd - s * strafe;
     vy = s * fwd + c * strafe;
   }
+  // Go to: with no movement key held, the walker gives the direction. A key always wins.
+  let walkMax = Infinity;
+  let walkingTo = false;
+  if (walker.active) {
+    if (held('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight') || (mode === '3d' && held('KeyQ', 'KeyE')) || arena.inMatch()) {
+      stopWalk('key');
+    } else {
+      const w = walkFrame();
+      if (w) {
+        vx = w.dir.x;
+        vy = w.dir.y;
+        walkMax = w.maxDist;
+        walkingTo = true;
+        if (mode === '2d') me.a = Math.atan2(vy, vx);
+      }
+    }
+  }
   const len = Math.hypot(vx, vy);
   // A match holds you still in the buy phase, while tagged out, and in the top-down overview (the server holds you too).
   const walking = len > 0 && !arena.frozen(mode);
   me.moving = walking;
   if (walking) {
-    const step = (WALK_SPEED * run * dt) / len;
+    const step = Math.min(WALK_SPEED * run * dt, walkMax) / len;
     const next = moveWithCollision(me.x, me.y, vx * step, vy * step);
+    // Go to: the step guard. A step onto a room or desk I may not enter is not taken; the walker plans again.
+    const guarded = walkingTo && !walker.allows(me, next, officeSnapshot());
     // Do not walk into a room we expect to be turned away from; the server still decides.
-    const refused = predictEntry(me.x, me.y, next.x, next.y);
-    if (refused) {
+    const refused = guarded ? null : predictEntry(me.x, me.y, next.x, next.y);
+    if (guarded) {
+      me.moving = false;
+    } else if (refused) {
+      if (walkingTo) stopWalk('refused');
       if (refused === 'locked') blocked(refused, undefined, deskAt(next.x, next.y)?.id);
       else blocked(refused, areaAt(next.x, next.y)?.id);
       me.moving = false;
