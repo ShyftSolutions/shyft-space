@@ -170,8 +170,7 @@ body.building #deskLookPanel { display: none; }
 #notices {
   position: fixed;
   right: 16px;
-  /* Above the Build button (bottom 112 + about 38 tall + 8 gap), so no notice covers it. */
-  bottom: 158px;
+  bottom: 112px;
   width: min(320px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
