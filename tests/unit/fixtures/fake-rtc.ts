@@ -21,6 +21,12 @@
  *   the count is what pins "an old connection's answer must not reach a new one".
  * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
  *
+ * - Media mode (`installFakeRtc({ media: true })`, off by default): remote tracks start muted, as in a browser, the voice slot
+ *   arrives too, and once a pc is `connected` (plus `FakePc.mediaDelayMs`) each still-muted remote voice or camera track unmutes
+ *   when the other side's sender at that slot holds a track (a sender with no track sends no packets). Web Audio, `Audio` and
+ *   `getUserMedia` (delay `FakePc.deviceDelayMs`) are stubbed so a microphone can be turned on. `connectionState` follows the
+ *   ICE state in every mode.
+ *
  * What it cannot show: Chrome's slot matching (`slotOf`), real ICE, SDP. Quickstart scenarios 2 to 5 (a share that the other
  * side sees) cover those in a real browser.
  */
@@ -58,7 +64,10 @@ class FakeTrack {
   onmute: (() => void) | null = null;
   onunmute: (() => void) | null = null;
   onended: (() => void) | null = null;
-  constructor(readonly kind: 'audio' | 'video') {}
+  constructor(
+    readonly kind: 'audio' | 'video',
+    public muted = false,
+  ) {}
   stop() {
     this.readyState = 'ended';
   }
@@ -66,8 +75,11 @@ class FakeTrack {
 
 class FakeSender {
   track: FakeTrack | null = null;
+  /** Told when a track is put on this sender (media mode: a pair that is already up starts to carry it). */
+  constructor(private readonly onTrack?: () => void) {}
   replaceTrack(t: FakeTrack | null) {
     this.track = t;
+    if (t) this.onTrack?.();
     return Promise.resolve();
   }
   getParameters() {
@@ -79,8 +91,13 @@ class FakeSender {
 }
 
 class FakeTransceiver {
-  readonly sender = new FakeSender();
-  constructor(readonly kind: 'audio' | 'video') {}
+  readonly sender: FakeSender;
+  constructor(
+    readonly kind: 'audio' | 'video',
+    onTrack?: () => void,
+  ) {
+    this.sender = new FakeSender(onTrack);
+  }
   setCodecPreferences() {}
 }
 
@@ -164,6 +181,12 @@ export class FakeNet {
 
 export class FakePc {
   static net = new FakeNet();
+  /** Media mode (see `installFakeRtc`). */
+  static media = false;
+  /** Media mode: how long after a connection is `connected` its muted remote tracks unmute. */
+  static mediaDelayMs = 0;
+  /** Media mode: how long `getUserMedia` takes. */
+  static deviceDelayMs = 0;
   /** Extra time `setRemoteDescription(answer)` takes to apply, as in a browser that is busy with several connections. */
   static answerDelayMs = 0;
   static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
@@ -172,6 +195,7 @@ export class FakePc {
   readonly id = FakePc.nextId++;
   signalingState: 'stable' | 'have-local-offer' | 'have-remote-offer' | 'closed' = 'stable';
   iceConnectionState: RTCIceConnectionState = 'new';
+  connectionState: RTCPeerConnectionState = 'new';
   localDescription: Desc | null = null;
   remoteDescription: Desc | null = null;
   closed = false;
@@ -179,12 +203,16 @@ export class FakePc {
   /** Candidates that arrived, as `<pcId>:<creds>` of the sender. */
   received = new Set<string>();
   readonly transceivers: FakeTransceiver[] = [];
+  /** Media mode: the other side's tracks by slot (0 voice, 1 camera, 2 screen video), as `ontrack` handed them out. */
+  readonly remoteTracks: FakeTrack[] = [];
 
   onnegotiationneeded: (() => void) | null = null;
   onicecandidate: ((e: { candidate: RTCIceCandidateInit }) => void) | null = null;
   ontrack: ((e: { track: FakeTrack; transceiver: FakeTransceiver }) => void) | null = null;
   oniceconnectionstatechange: (() => void) | null = null;
+  onconnectionstatechange: (() => void) | null = null;
 
+  private unmutePending = false;
   private busy = 0;
   private chain: Promise<unknown> = Promise.resolve();
   private needsNegotiation = false;
@@ -200,7 +228,7 @@ export class FakePc {
   }
 
   addTransceiver(kind: 'audio' | 'video') {
-    const tx = new FakeTransceiver(kind);
+    const tx = new FakeTransceiver(kind, () => this.otherSidesCheck());
     this.transceivers.push(tx);
     this.needsNegotiation = true;
     this.scheduleCheck();
@@ -283,8 +311,14 @@ export class FakePc {
       }
       if (!this.gotTracks) {
         this.gotTracks = true;
-        // The camera and the screen video of the other side, as Chrome reports them to `ontrack`.
-        for (const i of [1, 2]) this.ontrack?.({ track: new FakeTrack('video'), transceiver: this.transceivers[i] });
+        // The camera and the screen video of the other side, as Chrome reports them to `ontrack`. In media mode the voice
+        // comes too, and every remote track starts muted until its first packets.
+        const slots = FakePc.media ? [0, 1, 2] : [1, 2];
+        for (const i of slots) {
+          const track = new FakeTrack(i === 0 ? 'audio' : 'video', FakePc.media);
+          this.remoteTracks[i] = track;
+          this.ontrack?.({ track, transceiver: this.transceivers[i] });
+        }
       }
       this.settled();
     } finally {
@@ -324,6 +358,38 @@ export class FakePc {
     if (this.iceConnectionState === state) return;
     this.iceConnectionState = state;
     this.oniceconnectionstatechange?.();
+    const conn: RTCPeerConnectionState =
+      state === 'checking' ? 'connecting' : state === 'connected' || state === 'completed' ? 'connected' : state === 'disconnected' ? 'disconnected' : state === 'failed' ? 'failed' : 'new';
+    if (conn !== this.connectionState) {
+      this.connectionState = conn;
+      this.onconnectionstatechange?.();
+    }
+    if (conn === 'connected') this.scheduleUnmute();
+  }
+
+  /** A track was put on one of my senders: the connections that receive from me may start to carry it. */
+  private otherSidesCheck() {
+    if (!FakePc.media) return;
+    for (const pc of FakePc.net.pcs) pc.scheduleUnmute();
+  }
+
+  /** Media mode: a later task (plus `mediaDelayMs`) after a connection is up, muted remote voice and camera tracks unmute if the other side sends them. */
+  private scheduleUnmute() {
+    if (!FakePc.media || this.unmutePending || this.closed || this.connectionState !== 'connected') return;
+    this.unmutePending = true;
+    setTimeout(() => {
+      this.unmutePending = false;
+      if (this.closed || this.connectionState !== 'connected' || !this.remoteDescription) return;
+      const other = FakePc.net.byId(parseSdp(this.remoteDescription.sdp).pc);
+      if (!other) return;
+      for (const i of [0, 1]) {
+        const track = this.remoteTracks[i];
+        if (track?.muted && other.transceivers[i]?.sender.track) {
+          track.muted = false;
+          track.onunmute?.();
+        }
+      }
+    }, FakePc.mediaDelayMs);
   }
 
   private sdp() {
@@ -355,15 +421,72 @@ export class FakePc {
   }
 }
 
-/** Puts the fakes where `MeshTransport` looks for browser objects. Call `uninstallFakeRtc()` after each test. */
-export function installFakeRtc(): { net: FakeNet; stats: RtcStats } {
+class FakeAudioNode {
+  gain = { value: 1, setTargetAtTime() {} };
+  fftSize = 2048;
+  connect<T>(to: T): T {
+    return to;
+  }
+  disconnect() {}
+  getByteTimeDomainData(a: Uint8Array) {
+    a.fill(128);
+  }
+}
+
+class FakeAudioContext {
+  currentTime = 0;
+  destination = new FakeAudioNode();
+  createMediaStreamSource() {
+    return new FakeAudioNode();
+  }
+  createGain() {
+    return new FakeAudioNode();
+  }
+  createAnalyser() {
+    return new FakeAudioNode();
+  }
+  resume() {
+    return Promise.resolve();
+  }
+}
+
+class FakeAudio {
+  muted = false;
+  srcObject: unknown = null;
+  play() {
+    return Promise.resolve();
+  }
+}
+
+const fakeDevices = {
+  async getUserMedia(c: { audio?: unknown; video?: unknown }) {
+    if (FakePc.deviceDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.deviceDelayMs));
+    // Local tracks are not muted: they carry what the device picks up.
+    return new FakeMediaStream([new FakeTrack(c.audio ? 'audio' : 'video')]);
+  },
+};
+
+/**
+ * Puts the fakes where `MeshTransport` looks for browser objects. Call `uninstallFakeRtc()` after each test.
+ * `media: true` adds the opt-in media mode (muted remote tracks that unmute after connect, Web Audio, `Audio`, devices).
+ */
+export function installFakeRtc(opts: { media?: boolean } = {}): { net: FakeNet; stats: RtcStats } {
   FakePc.net = new FakeNet();
   FakePc.answerDelayMs = 0;
+  FakePc.media = opts.media === true;
+  FakePc.mediaDelayMs = 0;
+  FakePc.deviceDelayMs = 0;
   FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('MediaStream', FakeMediaStream);
   vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => undefined });
   vi.stubGlobal('RTCPeerConnection', FakePc);
+  if (opts.media) {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('addEventListener', () => {});
+    vi.stubGlobal('navigator', { mediaDevices: fakeDevices });
+  }
   return { net: FakePc.net, stats: FakePc.stats };
 }
 
@@ -474,6 +597,11 @@ export class Harness {
   /** How many messages of this kind were sent (dropped ones included), optionally from one side. */
   sent(kind: SignalKind, from?: string) {
     return this.log.filter((m) => m.kind === kind && (from === undefined || m.from === from)).length;
+  }
+
+  /** Turn one transport's microphone and camera on or off through the stubbed devices (media mode). */
+  devices(id: string, state: { mic: boolean; cam: boolean }) {
+    return this.t(id).setLocal(state);
   }
 
   /** The connection a transport holds for one peer. */
