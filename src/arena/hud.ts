@@ -63,10 +63,12 @@ export class ArenaHud {
     this.el.ahBlue.style.color = TEAM_COLOR.blue;
     this.el.ahOrange.style.color = TEAM_COLOR.orange;
     const left = clock(a.endsIn(now));
-    set('ahPhase', {
+    const phase = {
       lobby: 'Waiting for the host to begin', buy: `Round ${m.round} · Buy ${left}`, play: `Round ${m.round} · ${left}`,
       roundEnd: `Round ${m.round} over`, matchEnd: 'Match over',
-    }[m.phase]);
+    }[m.phase];
+    set('ahPhase', phase);
+    if (this.el.ahPhase.title !== phase) this.el.ahPhase.title = phase; // the full text when the pill is too narrow for it
 
     const y = a.you;
     const health = y?.health ?? 100, armour = y?.armour ?? 0;
