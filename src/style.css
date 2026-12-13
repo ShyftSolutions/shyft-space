@@ -10,6 +10,15 @@
   --radius-sm: 8px;
   --radius-pill: 999px;
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  /* the one z-index scale (src/hudSlots.ts Z_SCALE); every z-index below uses one of these */
+  --z-world: 0;
+  --z-overlay: 10;
+  --z-side: 20;
+  --z-centre: 30;
+  --z-join: 35; /* character screen: over the panels, under notices (a ring still shows there) */
+  --z-notice: 40;
+  --z-full: 50;
+  --z-tip: 60;
 }
 
 * { box-sizing: border-box; }
@@ -99,6 +108,7 @@ select {
 
 #deskCard {
   left: 50%;
+  z-index: var(--z-centre);
   top: max(200px, 38%);
   transform: translateX(-50%);
   width: min(300px, calc(100vw - 32px));
@@ -137,7 +147,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 1;
+  z-index: var(--z-side);
 }
 #deskLookPanel .head { display: flex; justify-content: space-between; align-items: center; font: 800 14px/1.4 var(--font); }
 #deskLookPanel .sys, #deskLookPanel .bwarn { font-size: 13px; color: var(--muted); }
@@ -176,7 +186,7 @@ body.building #deskLookPanel { display: none; }
   flex-direction: column;
   gap: 6px;
   pointer-events: none;
-  z-index: 1;
+  z-index: var(--z-notice);
 }
 .notice {
   pointer-events: auto;
@@ -194,6 +204,7 @@ body.building #deskLookPanel { display: none; }
 
 #statusPanel {
   right: 16px;
+  z-index: var(--z-side);
   top: 64px;
   width: min(280px, calc(100vw - 32px));
   display: flex;
@@ -223,7 +234,7 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
   border: 2px solid var(--status, #5cb85c); font-size: 10px; font-style: normal; line-height: 1; vertical-align: middle; flex: none;
 }
 .status-badge.plain { width: 10px; height: 10px; border: 0; background: var(--status, #5cb85c); margin: 0 8px 0 4px; }
-#playerCard { position: fixed; z-index: 30; pointer-events: none; max-width: 210px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+#playerCard { position: fixed; z-index: var(--z-tip); pointer-events: none; max-width: 210px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 
 .person .st { width: 8px; height: 8px; margin-left: -2px; }
 .person .what { color: var(--muted); font-size: 13px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -232,6 +243,7 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
 
 #adminPanel {
   right: 16px;
+  z-index: var(--z-side);
   top: 64px;
   width: min(300px, calc(100vw - 32px));
   max-height: 60vh;
@@ -361,6 +373,7 @@ body.building #buildBtn { display: none; }
 #join {
   position: fixed;
   inset: 0;
+  z-index: var(--z-join);
   display: grid;
   place-items: center;
   background: rgba(10, 10, 24, 0.55);
@@ -462,6 +475,7 @@ button.off { color: var(--muted); text-decoration: line-through; }
 /* ------------------------------------------------------------ build mode */
 #builderPanel {
   right: 16px;
+  z-index: var(--z-side);
   top: 72px;
   width: min(340px, calc(100vw - 32px));
   max-height: calc(100vh - 96px);
@@ -559,7 +573,7 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 #builderPanel .filters select, #builderPanel .filters input { flex: 1; min-width: 0; padding: 4px 6px; }
 
 /* The furniture studio */
-#studio { position: fixed; inset: 3vh 3vw; z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(6px); color: var(--text); }
+#studio { position: fixed; inset: 3vh 3vw; z-index: var(--z-full); display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(6px); color: var(--text); }
 #studio[hidden] { display: none; }
 #studio .sbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 260px; gap: 12px; }
 #studio .sparts, #studio .sprops, #studio .smiddle { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
@@ -657,10 +671,10 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 @media (min-width: 701px) and (max-width: 1150px) {
   body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 246px; max-height: calc(100vh - 262px); }
 }
-#topright { z-index: 2; }
+#topright { z-index: var(--z-overlay); }
 
 /* ---------------------------------------------------------------- Office Arena */
-#arenaPanel { top: 64px; right: 16px; width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: 3; }
+#arenaPanel { top: 64px; right: 16px; width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: var(--z-side); }
 #arenaPanel .head { font: 800 14px/1.2 var(--font); }
 #arenaPanel .sys { font-size: 12px; color: var(--muted); }
 #arenaPanel .arenaTeam { font-size: 12px; font-weight: 700; }
@@ -680,7 +694,7 @@ body:has(#arenaHud:not([hidden])) #areaBanner { top: 56px; }
 /* The top-down top bar sits at the top, so the score bar goes under it. */
 body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 
-#arenaHud { position: fixed; inset: 0; pointer-events: none; z-index: 1; font-family: var(--font); }
+#arenaHud { position: fixed; inset: 0; pointer-events: none; z-index: var(--z-overlay); font-family: var(--font); }
 #arenaHud .ahTop {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
   display: flex; gap: 16px; align-items: center; padding: 6px 18px;
@@ -711,7 +725,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 .ahInfo #ahMoney { color: var(--accent); font-weight: 800; }
 .ahKeys { color: var(--muted); font-size: 11px; }
 
-#arenaBoard { top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: 420px; z-index: 3; }
+#arenaBoard { top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: 420px; z-index: var(--z-centre); }
 #arenaBoard .abTitle { font: 800 15px/1.2 var(--font); text-align: center; margin-bottom: 8px; }
 #arenaBoard table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 #arenaBoard caption { text-align: left; font-weight: 800; padding-bottom: 2px; }
@@ -721,7 +735,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #arenaBoard tr.out td { opacity: 0.5; text-decoration: line-through; }
 #arenaBoard .abNote { font-size: 12px; color: var(--muted); text-align: center; }
 
-#arenaShop { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 460px; display: flex; flex-direction: column; gap: 6px; z-index: 3; }
+#arenaShop { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 460px; display: flex; flex-direction: column; gap: 6px; z-index: var(--z-centre); }
 #arenaShop .asHead { font: 800 16px/1.2 var(--font); margin-bottom: 4px; }
 #arenaShop .asItem { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); }
 #arenaShop .asItem.dim { opacity: 0.55; }
@@ -732,13 +746,12 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #arenaShop .asNote { font-size: 11px; color: var(--muted); text-align: right; }
 
 /* ---------------------------------------------------------------- Jam Rooms */
-#jamCard { left: 16px; bottom: 150px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: 2; max-height: 60vh; overflow-y: auto; }
+#jamCard { left: 16px; bottom: 150px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: var(--z-overlay); max-height: 60vh; overflow-y: auto; }
 #jamCard[hidden] { display: none; }
 /* Moved to the right when the left side would cover desks you can click (see placeJamCard). */
 /* On the right it sits above the Build button (bottom 112 + about 38 tall + 8 gap). */
 #jamCard.right { left: auto; right: 16px; bottom: 158px; }
 /* Toasts draw over the music card when both sit on the right. */
-#notices { z-index: 3; }
 #jamCard .jamHead { display: flex; align-items: center; gap: 8px; }
 #jamCard .jamTitle { font: 800 14px/1.2 var(--font); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #jamCard .jamListeners { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -779,7 +792,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 20;
+  z-index: var(--z-side);
 }
 #petsPanel .head { display: flex; justify-content: space-between; align-items: center; font: 800 14px/1.4 var(--font); }
 #petsPanel .head button { padding: 2px 8px; }
@@ -801,7 +814,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 .petDanger { align-self: flex-start; background: transparent; border: 1px solid var(--line); }
 .petForm { display: flex; flex-direction: column; gap: 6px; }
 .petAway { display: flex; flex-direction: column; gap: 2px; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: rgba(241, 196, 83, 0.12); }
-#careMenu { z-index: 31; width: 220px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+#careMenu { z-index: var(--z-tip); width: 220px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 #careMenu .careHead .sys { font-size: 12px; color: var(--muted); }
 #careMenu .careActs { display: flex; gap: 4px; }
 #careMenu .careActs button { flex: 1; padding: 4px 6px; font-size: 12px; }
