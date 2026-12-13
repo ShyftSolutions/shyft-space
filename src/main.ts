@@ -1,11 +1,12 @@
 import './style.css';
-import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { walkRules } from '../shared/path';
 import { gainFor } from '../shared/proximity';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
   AvatarChoice, ChatScope, ClientMsg, ConversationInfo, ItemInfo, Link, PlayerState, PlayerStatus, ServerMsg, ViewMode,
 } from '../shared/protocol';
-import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
+import { awayText, devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
@@ -1250,7 +1251,7 @@ function renderPeople() {
   const near = new Set(
     list.filter((p) => p !== me && Math.hypot(p.x - me.x, p.y - me.y) < NEARBY_RADIUS).map((p) => p.id),
   );
-  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}`).join('|') + online;
+  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}${arena.teamOf(p.id) ? 'm' : ''}`).join('|') + online + (walker.targetId ?? '') + arena.inMatch() + builder.active;
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
 
@@ -1278,6 +1279,7 @@ function renderPeople() {
         const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title });
         b.onclick = onClick;
         acts.append(b);
+        return b;
       };
       act('Wave', `Wave at ${p.name}`, () => {
         net.send({ t: 'wave', to: p.id });
@@ -1287,6 +1289,19 @@ function renderPeople() {
         net.send({ t: 'ring', to: p.id });
         notice(`Ringing ${p.name}…`, { key: `ringing:${p.id}`, ttlMs: 2500 });
       });
+      // Not in a match (nobody can walk then), and not while building.
+      if (!arena.inMatch() && !arena.teamOf(p.id) && !builder.active) {
+        const stopping = walker.targetId === p.id;
+        const text = stopping ? 'Stop' : 'Go to';
+        const title = stopping ? `Stop walking to ${p.name}` : `Walk to ${p.name}`;
+        const b = act(text, title, () => {
+          if (stopping) {
+            stopWalk('stop');
+            notice(`Stopped walking to ${p.name}`, { key: 'walk', ttlMs: 2000 });
+          } else startWalk(p);
+        });
+        b.setAttribute('aria-label', title);
+      }
       row.append(acts);
     }
     el.append(row);
@@ -1395,6 +1410,33 @@ function stopWalk(reason: WalkCancel) {
   renderPeople();
 }
 
+/** Id and name of the person being walked to (kept for the notice when they are gone). */
+let walkId = '';
+let walkName = '';
+
+/**
+ * Starts walking to someone, or re-aims a walk already going. `goIn` lets the walk enter their room or desk; the server
+ * still decides (Knock, locked). Anything that would end the walk at once is told right away instead.
+ */
+function startWalk(p: Player, goIn = false) {
+  if (arena.inMatch() || arena.teamOf(p.id) || builder.active) return;
+  walkId = p.id;
+  walkName = p.name;
+  const target = { x: p.tx, y: p.ty };
+  const rules = walkRules({ me, target, meMemberId: me.memberId, office: officeSnapshot(), goIn });
+  if (rules.isGoal(me.x, me.y)) {
+    stopWalk('stop');
+    onWalkEnded(rules.endReason, false);
+    return;
+  }
+  walker.start(p.id, performance.now(), { goIn, memberId: me.memberId });
+  lastPeopleKey = '';
+  renderPeople();
+  notice(`${goIn ? 'Going in to' : 'Walking to'} ${p.name} · any move key stops`, { key: 'walk', ttlMs: 3000 });
+  const away = awayText(p.name, p.status, Date.now());
+  if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+}
+
 /** What the walker says to do this frame (a direction and the most to move), or null when there is none. */
 function walkFrame(): { dir: { x: number; y: number }; maxDist: number } | null {
   const id = walker.targetId;
@@ -1409,10 +1451,50 @@ function walkFrame(): { dir: { x: number; y: number }; maxDist: number } | null 
   return r;
 }
 
-/** A walk is over by itself (not cancelled): redraw the list; the notices come with the people list. */
-function onWalkEnded(_reason: WalkEndReason, _moved: boolean) {
+/** A walk is over by itself (not cancelled): redraw the list and say how it ended. */
+function onWalkEnded(reason: WalkEndReason, moved: boolean) {
   lastPeopleKey = '';
   renderPeople();
+  const name = walkName;
+  const p = others.get(walkId);
+  switch (reason) {
+    case 'arrived': {
+      if (!moved) notice(`You're next to ${name}`, { key: 'walk', ttlMs: 2500 });
+      // Their status again, so a call that does not open is not taken for a failure.
+      const away = p ? awayText(p.name, p.status, Date.now()) : null;
+      if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+      break;
+    }
+    case 'door': {
+      const rules = p ? walkRules({ me, target: { x: p.tx, y: p.ty }, meMemberId: me.memberId, office: officeSnapshot() }) : null;
+      const ctx = rules?.targetContext ?? '';
+      let where = 'in a private space';
+      if (ctx.startsWith('area:')) where = `in ${areaById(ctx.slice(5))?.name ?? 'a private room'}`;
+      else if (ctx.startsWith('desk:')) {
+        const owner = officeSnapshot()?.desks.find((d) => d.id === ctx.slice(5))?.owner;
+        where = owner && owner.memberId === p?.memberId ? 'at their desk' : 'at a private desk';
+      }
+      const id = walkId;
+      notice(`${name} is ${where} — Go in`, {
+        key: 'walk',
+        ttlMs: 8000,
+        buttons: [{ label: 'Go in', onClick: () => { const q = others.get(id); if (q) startWalk(q, true); } }],
+      });
+      break;
+    }
+    case 'noPath':
+      notice(`Can't find a way to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'left':
+      notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
+      break;
+    case 'stuck':
+      notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'timeout':
+      notice(`Stopped walking to ${name}`, { key: 'walk', ttlMs: 3000 });
+      break;
+  }
 }
 
 // ------------------------------------------------------------- game loop
