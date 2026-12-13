@@ -1,6 +1,6 @@
 // "Reach me in the background": the pure rules. For one `notify` message they decide, from a per-kind policy table, the person's
 // own status, whether the tab is in front, this device's settings and the notification permission, whether to show a desktop
-// notice, play a chime and mark the tab. No document, window or Notification here: src/reach.ts does the browser work.
+// notice, play a chime and mark the tab. Nothing here touches the browser: src/reach.ts does the browser work.
 import type { NotifyKind, ServerMsg, StatusId } from '../shared/protocol';
 import type { ReachPrefs } from './reach-prefs';
 
