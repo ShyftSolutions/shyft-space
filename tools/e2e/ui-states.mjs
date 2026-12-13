@@ -328,7 +328,7 @@ export const WHERES = [
     },
   },
   {
-    id: 'character', label: 'Character screen', opens: ['notice'],
+    id: 'character', label: 'Character screen', phone: true, opens: ['notice'],
     async enter(g) {
       await reset(g);
       await g.parkB();
@@ -439,6 +439,17 @@ export function statesFor(where, only = []) {
   });
   // A timed place (a match phase) ends on its own clock: singles first, so the important states land in its first seconds.
   return where.live ? states.map((st, i) => [st, i]).sort((x, y) => x[0].opens.length - y[0].opens.length || x[1] - y[1]).map((x) => x[0]) : states;
+}
+
+/** Window sizes: the quick run, the full run, and the phone size the full run adds for places marked `phone` (the join screen). */
+export const QUICK_SIZES = [[1280, 720], [1024, 768]];
+export const FULL_SIZES = [...QUICK_SIZES, [1440, 900], [1920, 1080]];
+export const PHONE_SIZE = [390, 844];
+
+/** The window sizes a place is measured at: the run's sizes, plus the phone size for a `phone` place in a full run. */
+export function sizesFor(where, full) {
+  const base = full ? FULL_SIZES : QUICK_SIZES;
+  return full && where.phone ? [...base, PHONE_SIZE] : base;
 }
 
 /** The wheres a `--only` list selects: by where id or group; with none of those named, the quick set (or all with `all`). */

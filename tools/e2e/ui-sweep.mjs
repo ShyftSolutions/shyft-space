@@ -15,12 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
 import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
-import { INTENDED, OPENS, OPEN_ORDER, WHERES, inSameTalk, refusedOpens, reset, selectWheres, spotsNear, statesFor } from './ui-states.mjs';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, WHERES, inSameTalk, refusedOpens, reset, selectWheres, sizesFor, spotsNear, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WALK_SPEED = 3.6;
-const QUICK_SIZES = [[1280, 720], [1024, 768]];
-const FULL_SIZES = [...QUICK_SIZES, [1440, 900], [1920, 1080]];
 const DEV_PORTS = new Set(['5173', '3001']);
 const DEBUG = !!process.env.SWEEP_DEBUG;
 
@@ -29,7 +27,7 @@ const DEBUG = !!process.env.SWEEP_DEBUG;
 function usage(msg) {
   if (msg) console.error(msg);
   console.error('usage: node tools/e2e/ui-sweep.mjs --url http://localhost:33NN --admin <token> [--quick|--full] [--only a,b] [--out DIR] [--known FILE]');
-  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, four window sizes (long: run it as an e2e job).');
+  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, four window sizes, plus 390x844 for the Character screen (long: run it as an e2e job).');
   console.error('  --only: place ids (office, desk, private, music, fp-office, fp-private, build, studio, character, match, share-large), or open ids (status, arena, call, ...).');
   console.error('  --known FILE: a JSON list of finding keys (or {key, level}) already on a card; only new or worse findings are reported.');
   process.exit(2);
@@ -508,7 +506,8 @@ async function main() {
 
     // ---------------------------------------------------------------------------- the walk
     const wheres = selectWheres(opts.only, opts.full);
-    console.log(`sweep: ${wheres.map((w) => w.id).join(', ')} · ${sizes.map((s) => s.join('x')).join(', ')} · ${opts.url}`);
+    const runSizes = opts.full && wheres.some((w) => w.phone) ? [...sizes, PHONE_SIZE] : sizes;
+    console.log(`sweep: ${wheres.map((w) => w.id).join(', ')} · ${runSizes.map((s) => s.join('x')).join(', ')} · ${opts.url}`);
     for (const where of wheres) {
       const t0 = Date.now();
       curSize = null;
@@ -535,7 +534,7 @@ async function main() {
           try {
             const missing = await goto(st.opens);
             if (missing.length) { exclusive.push({ where: where.id, state: st.id, missing }); todo = todo.filter((x) => x !== st); continue; }
-            for (const size of sizes) {
+            for (const size of sizesFor(where, opts.full)) {
               await sizeTo(size);
               await record(where.id, st.id, size, mode, st.opens.length <= 1);
             }
@@ -571,7 +570,7 @@ async function main() {
     const split = known ? splitKnown(groups, known) : { fresh: groups, known: [] };
     const count = (list) => Object.fromEntries(LEVELS.map((l) => [l, list.filter((x) => x.level === l).length]));
     const elapsed = Date.now() - started;
-    const header = `# UI sweep findings\n\nRun: ${new Date().toISOString()} · ${opts.url} · ${opts.full ? 'full' : 'quick'} · windows ${sizes.map((s) => s.join('x')).join(', ')} · ${stateRecords.length} measurements · took ${fmt(elapsed)}\n\n`
+    const header = `# UI sweep findings\n\nRun: ${new Date().toISOString()} · ${opts.url} · ${opts.full ? 'full' : 'quick'} · windows ${runSizes.map((s) => s.join('x')).join(', ')} · ${stateRecords.length} measurements · took ${fmt(elapsed)}\n\n`
       + `New: ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? ` · known (not shown): ${split.known.length}` : ''}\n\n`;
     const line = (x) => `- **${x.level}** ${x.window} · \`${x.states[0]}\` · ${x.text}${x.px === undefined ? '' : ` · ${x.px} px`}${x.states.length > 1 ? ` · in ${x.states.length} states` : ''}${x.pictures[0] ? ` · ${x.pictures[0]}` : ''}`;
     let md = header;
@@ -584,7 +583,7 @@ async function main() {
     if (exclusive.length) md += `## Cannot be open together (${exclusive.length})\n\n${exclusive.map((u) => { const held = refusedOpens(WHERES.find((w) => w.id === u.where) ?? {}, u.missing); return `- ${u.where} / ${u.state}: ${held.length ? `${held.join(', ')} refuses to open here (build mode holds the side slot)` : `${u.missing.join(', ')} closed when the other opened`}`; }).join('\n')}\n\n`;
     fs.writeFileSync(path.join(opts.out, 'FINDINGS.md'), md);
     fs.writeFileSync(path.join(opts.out, 'report.json'), JSON.stringify({
-      run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: sizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },
+      run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: runSizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },
       counts: { new: count(split.fresh), known: count(split.known) },
       keys: groups.map((x) => x.key),
       groups: groups.map(({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures }) => ({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures, known: known ? isKnown({ key, level }, known) : false })),

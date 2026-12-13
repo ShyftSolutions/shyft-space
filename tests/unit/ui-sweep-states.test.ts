@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { INTENDED, OPENS, OPEN_ORDER, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
 
 describe('the UI sweep state table', () => {
   it('lists every open in the walking order, once', () => {
@@ -73,6 +73,20 @@ describe('the UI sweep state table', () => {
     expect(selectWheres(['match'], false).map((w) => w.id)).toEqual(['match-lobby', 'match-buy', 'match-play']);
     expect(selectWheres(['fp-office', 'status'], false).map((w) => w.id)).toEqual(['fp-office']);
     expect(selectWheres(['arena'], false).every((w) => w.quick)).toBe(true);
+  });
+
+  it('measures the Character screen at a phone size too, with --full only, and no other place', () => {
+    expect(PHONE_SIZE).toEqual([390, 844]);
+    expect(QUICK_SIZES).toEqual([[1280, 720], [1024, 768]]);
+    expect(FULL_SIZES).toEqual([[1280, 720], [1024, 768], [1440, 900], [1920, 1080]]);
+    const character = WHERES.find((w) => w.id === 'character')!;
+    expect(sizesFor(character, true)).toEqual([...FULL_SIZES, PHONE_SIZE]);
+    expect(sizesFor(character, false)).toEqual(QUICK_SIZES);
+    for (const w of WHERES.filter((x) => x.id !== 'character')) {
+      expect(sizesFor(w, true), w.id).toEqual(FULL_SIZES);
+      expect(sizesFor(w, false), w.id).toEqual(QUICK_SIZES);
+    }
+    expect(selectWheres(['character'], true).map((w) => w.id)).toEqual(['character']);
   });
 
   it('covers the places the sweep is for: top-down, first person, a match, the studio and the Character screen', () => {
