@@ -81,6 +81,12 @@ describe('acceptSignal: what to do with an incoming call-setup message', () => {
     expect(accept({ ...base, answerPending: true, msg: { gen: 'g2', description: offer } })).toBe('follow'); // new tag: follow as usual
   });
 
+  it('does not rebuild a polite connection whose answer to its own first offer is being applied', () => {
+    const base = { msg: { gen: 'new', description: offer }, polite: true, hasRemote: false, stable: false };
+    expect(accept({ ...base, answerPending: true })).toBe('accept'); // the offer queues behind the answer
+    expect(accept({ ...base, answerPending: false })).toBe('follow');
+  });
+
   it('follows, never rolls back, a first offer that meets a polite connection with an offer of its own pending (E1)', () => {
     // never seen this tag before, no remote description yet, own fallback offer already sent
     expect(accept({ msg: { gen: 'new', description: offer }, polite: true, hasRemote: false, stable: false })).toBe('follow');

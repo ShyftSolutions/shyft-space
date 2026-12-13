@@ -78,8 +78,9 @@ export function acceptSignal(input: AcceptInput): AcceptVerdict {
     // Not ready for an offer: one of mine is on its way out, or waiting for an answer that is not yet being applied.
     // An answer being applied counts as ready: the browser queues the offer behind it.
     if (!polite && (makingOffer || !(stable || answerPending))) return 'ignore';
-    // A first offer is never rolled back: Chrome then answers it with new slots and the screen slots break.
-    if (polite && !hasRemote && (!stable || makingOffer)) return 'follow';
+    // A first offer is never rolled back: Chrome then answers it with new slots and the screen slots break. While the answer
+    // to my own first offer is being applied the call is nearly up and the offer queues behind it: no rebuild.
+    if (polite && !hasRemote && !answerPending && (!stable || makingOffer)) return 'follow';
     return remoteGen === undefined || remoteGen === msg.gen ? 'accept' : 'follow';
   }
   if (type === 'answer') return msg.to === myGen ? 'accept' : 'drop';
