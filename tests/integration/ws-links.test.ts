@@ -97,6 +97,35 @@ describe('proximity links', () => {
     expect(b.all('rtc').length).toBeLessThanOrEqual(1000);
   });
 
+  it('lets one sender pass at most 100 call-setup messages a second to one person, and still reach another', async () => {
+    const a = await join('A3p', 17.5);
+    const b = await join('B3p', 15.5);
+    const c = await join('C3p', 19.5);
+    await a.untilLinks((l) => [b, c].every((o) => l.some((x) => x.peer === o.id)));
+    for (let i = 0; i < 150; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
+    a.send({ t: 'rtc', to: c.id, data: { sdp: 'other' } });
+    expect((await c.next('rtc', (m) => m.from === a.id)).data).toEqual({ sdp: 'other' });
+    await b.quiet('rtc', 300);
+    const got = b.all('rtc').filter((m) => m.from === a.id).length;
+    expect(got).toBeGreaterThan(0);
+    expect(got).toBeLessThanOrEqual(100);
+  });
+
+  it('relays a whole join: one answer and 12 candidates to each of 5 people', async () => {
+    const a = await join('A3j', 19.5);
+    const others: TestClient[] = [];
+    for (const x of [17.5, 18.5, 20.5, 21.5, 22.5]) others.push(await join(`J${x}`, x));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    const sdp = 'v'.repeat(16 * 1024);
+    const candidate = 'candidate:1 1 udp 2122260223 192.168.1.20 54321 typ host generation 0'.padEnd(150, 'x');
+    for (const o of others) {
+      a.send({ t: 'rtc', to: o.id, data: { description: { type: 'answer', sdp } } });
+      for (let k = 0; k < 12; k++) a.send({ t: 'rtc', to: o.id, data: { candidate: { candidate, sdpMid: '0', sdpMLineIndex: 0 } } });
+    }
+    await others[0].quiet('rtc', 400);
+    for (const o of others) expect(o.all('rtc').filter((m) => m.from === a.id)).toHaveLength(13);
+  });
+
   it('logs a call-setup flood once, not once per dropped message', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {

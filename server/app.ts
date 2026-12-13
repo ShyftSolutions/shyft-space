@@ -137,6 +137,11 @@ const frameBytes = (raw: RawData) =>
 const PER_SECOND = {
   /** Call setup: someone joining a 50-person meeting sends an answer and a dozen candidates to each, about 650 in the first second. The size limit is the real guard. */
   rtc: { count: 1000, weight: 1024 * 1024 },
+  /**
+   * Call setup from one sender to one receiver, so a linked person cannot flood one neighbour with offers. Joining a room is
+   * one answer and about 12 candidates per person, far below this. Keyed `rtcPair:<from>><to>`; expired keys are swept.
+   */
+  rtcPair: { count: 100, weight: 256 * 1024 },
   /** Character changes: each is a broadcast and a save. */
   avatar: { count: 4 },
   /** Starting, stopping or resizing a screen share. */
@@ -1318,11 +1323,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     } else if (msg.t === 'rtc') {
       // Call setup only travels between people who are currently linked.
       if (rawLength > MAX_RTC_BYTES) return;
-      if (!within('rtc', me.id, rawLength)) {
+      const rtcFlood = () => {
         if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "rtc" messages; extra ones are dropped`);
-        return;
-      }
+      };
+      if (!within('rtc', me.id, rawLength)) return rtcFlood();
       if (typeof msg.to !== 'string' || !links.hasLink(me.id, msg.to)) return;
+      if (!perSecond.take(`rtcPair:${me.id}>${msg.to}`, PER_SECOND.rtcPair, rawLength)) return rtcFlood();
       sendTo(msg.to, { t: 'rtc', from: me.id, data: msg.data });
     }
   }
