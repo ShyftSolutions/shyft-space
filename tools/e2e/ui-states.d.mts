@@ -17,6 +17,8 @@ export interface WhereDef {
   refuses?: string[];
   enter(g: any): Promise<void>;
   live?(g: any): Promise<boolean>;
+  /** A `--full` run also measures this place at PHONE_SIZE. */
+  phone?: boolean;
 }
 export const OPEN_ORDER: string[];
 export const OPENS: Record<string, OpenDef>;
@@ -25,6 +27,10 @@ export const INTENDED: [string, string, string][];
 export function reset(g: any): Promise<void>;
 export function statesFor(where: Pick<WhereDef, 'opens'> & Partial<WhereDef>, only?: string[]): { id: string; opens: string[] }[];
 export function selectWheres(only: string[], all: boolean): WhereDef[];
+export const QUICK_SIZES: [number, number][];
+export const FULL_SIZES: [number, number][];
+export const PHONE_SIZE: [number, number];
+export function sizesFor(where: Pick<WhereDef, 'phone'>, full: boolean): [number, number][];
 export const SIDE_PANELS: string[];
 export function leaveBuild(g: any): Promise<void>;
 export function refusedOpens(where: { refuses?: string[] }, ids: string[]): string[];
