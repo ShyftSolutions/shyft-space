@@ -11,7 +11,7 @@ import type { ClientMsg } from '../../shared/protocol';
 import { TILE } from '../art';
 import { itemPicture } from '../item2d';
 import { buildMapCanvas } from '../render2d';
-import { ADD_KEY, afterRemoveKey, focusedKey, itemKey, restoreFocus } from './focus';
+import { ADD_KEY, afterRemoveKey, focusedKey, itemKey, keyboardFocusIn, restoreFocus } from './focus';
 import { Raycaster } from '../render3d';
 import type { Player } from '../types';
 import { deskLooks, published } from '../world-client';
@@ -314,7 +314,7 @@ export class DeskLookPanel {
       rm.onclick = () => this.edit((x) => {
         x.items.splice(i, 1);
         this.selected = null;
-        if (this.root.contains(document.activeElement)) this.focusWanted = afterRemoveKey(i, x.items.length);
+        if (keyboardFocusIn(this.root, document.activeElement as HTMLElement | null)) this.focusWanted = afterRemoveKey(i, x.items.length);
       });
       line.append(rm);
       list.append(line);

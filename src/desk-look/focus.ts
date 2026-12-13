@@ -7,9 +7,16 @@ export interface FocusRoot {
   querySelector(selector: string): { focus(): void } | null;
 }
 
-/** The key of the control that has focus inside `root`, or null when focus is elsewhere or on a control without a key. */
-export function focusedKey(root: FocusRoot, active: { dataset?: Record<string, string | undefined> } | null): string | null {
-  return active && root.contains(active) ? active.dataset?.key ?? null : null;
+type Active = { dataset?: Record<string, string | undefined>; matches?(selector: string): boolean } | null;
+
+/** True when a control inside `root` has focus that the browser shows (keyboard focus); focus from a mouse click does not count. */
+export function keyboardFocusIn(root: FocusRoot, active: Active): boolean {
+  return !!active && root.contains(active) && !!active.matches?.(':focus-visible');
+}
+
+/** The key of the control that has keyboard focus inside `root`, or null when focus is elsewhere, came from the mouse, or is on a control without a key. */
+export function focusedKey(root: FocusRoot, active: Active): string | null {
+  return keyboardFocusIn(root, active) ? active?.dataset?.key ?? null : null;
 }
 
 /** Puts focus back on the control with `key`; does nothing when there is no key or no such control (for example a disabled one). */
