@@ -206,3 +206,33 @@ export const setSeason = (d: Design, season: Season | undefined): Design => {
 };
 export const setBlocks = (d: Design, blocks: boolean): Design => (d.kind === 'floor' ? { ...d, blocks } : d);
 export const setHang = (d: Design, hang: number): Design => (d.kind === 'wall' ? { ...d, hang: r2(clamp(snap(hang), 0, 0.8)) } : d);
+
+export interface ButtonRule { shown: boolean; enabled: boolean; primary: boolean }
+export interface StudioButtons {
+  save: ButtonRule;
+  copy: ButtonRule;
+  delete: ButtonRule;
+  saveLabel: 'Save' | 'Save changes';
+  /** The line under the notes when the open item is someone else's; null when there is nothing to say. */
+  madeBy: string | null;
+}
+
+/**
+ * Which bottom-bar buttons show. A new design: Save (copy waits until there is something to copy). An item the person may
+ * change (their own, an admin, or just saved here): Save changes, Save as copy, Delete item. Anyone else's item: only
+ * Save as copy, as the main button, with a line saying who made it (no line while the maker is not known yet).
+ * The server still decides who may change an item; this only keeps buttons that would be refused out of sight.
+ */
+export function studioButtons(i: { editing: boolean; canChange: boolean; busy: boolean; codes: readonly string[]; maker?: string }): StudioButtons {
+  const ok = !i.busy && i.codes.length === 0;
+  if (!i.editing) {
+    return { save: { shown: true, enabled: ok, primary: true }, copy: { shown: true, enabled: false, primary: false }, delete: { shown: false, enabled: false, primary: false }, saveLabel: 'Save', madeBy: null };
+  }
+  if (i.canChange) {
+    return { save: { shown: true, enabled: ok, primary: true }, copy: { shown: true, enabled: ok, primary: false }, delete: { shown: true, enabled: true, primary: false }, saveLabel: 'Save changes', madeBy: null };
+  }
+  return {
+    save: { shown: false, enabled: false, primary: false }, copy: { shown: true, enabled: ok, primary: true }, delete: { shown: false, enabled: false, primary: false },
+    saveLabel: 'Save changes', madeBy: i.maker ? `Made by ${i.maker}. Save a copy to make your own version.` : null,
+  };
+}
