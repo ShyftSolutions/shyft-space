@@ -372,4 +372,10 @@ describe('the desk cue', () => {
     expect(/(?:^|[;\s])height\s*:\s*(\d+)px/.exec(bodies)?.[1]).toBe(String(DESK_CUE_LINE_H));
     expect(bodies).toMatch(/box-sizing\s*:\s*border-box/);
   });
+  it('spaces the label and the button with a gap, not a margin (the pills sum counts the gap)', () => {
+    const cue = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
+    expect(cue).toMatch(/(?:^|[;\s])gap\s*:\s*10px/);
+    const btn = rules(css).filter((r) => r.selector === '#deskCue .cueBtn').map((r) => r.body).join(';');
+    expect(btn).not.toMatch(/margin/);
+  });
 });

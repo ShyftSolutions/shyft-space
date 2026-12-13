@@ -180,7 +180,7 @@ select {
 
 #deskCue {
   /* A fixed height (DESK_CUE_LINE_H in src/hudLayout.ts): the call panel never moves when the cue shows. One line; the label gives way first. */
-  height: 34px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+  height: 34px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 10px; /* a gap, not a margin: the zones script sums the parts and the gap (pillNaturalWidth) */
   font: 800 14px/1.2 var(--font);
   padding: 6px 16px;
   border-radius: var(--radius-pill);
@@ -191,7 +191,7 @@ select {
 }
 
 #deskCue .cueText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#deskCue .cueBtn { flex: none; margin-left: 10px; pointer-events: auto; font: 800 12px/1 var(--font); padding: 4px 10px; border-radius: var(--radius-pill); border: 0; background: var(--ink); color: #fff; cursor: pointer; }
+#deskCue .cueBtn { flex: none; pointer-events: auto; font: 800 12px/1 var(--font); padding: 4px 10px; border-radius: var(--radius-pill); border: 0; background: var(--ink); color: #fff; cursor: pointer; }
 #deskLookPanel {
   width: min(320px, calc(100vw - 32px));
   display: flex;
