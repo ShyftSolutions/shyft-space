@@ -1241,6 +1241,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!within('arena', me.id)) return;
       const fail = (text: string | null) => text && send(ws, { t: 'notify', kind: 'error', text });
       if (msg.op === 'start' || msg.op === 'join') {
+        // A refused start or join changes nothing: asked before the share is touched.
+        const no = arena.refusal(msg.op, me.id);
+        if (no) return void fail(no);
         // Joining stops a screen share first: the share cannot go on inside a match.
         if (shares.stop(me.id)) {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
