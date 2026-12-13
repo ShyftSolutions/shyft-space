@@ -19,7 +19,7 @@ afterEach(() => {
 describe('a healthy pair', () => {
   it('connects within 2 s with one offer and one answer, plus the one renegotiation the fake produces', async () => {
     const { h, A, B } = makePair();
-    const at = await h.until(() => h.connected(A, B), 2000);
+    const at = await h.until(() => h.settled(A, B), 2000);
     expect(at).not.toBeNull();
     // A (impolite) offers once; B answers, then renegotiates once because its own four slots were never negotiated,
     // and A answers that. No rollback of a first offer.
@@ -34,7 +34,7 @@ describe('a healthy pair', () => {
 
   it('gives each side a stream for the other with video in it', async () => {
     const { h, A, B, a, b } = makePair();
-    await h.until(() => h.connected(A, B), 2000);
+    await h.until(() => h.settled(A, B), 2000);
     expect(a.streams().get(B)?.getVideoTracks().length).toBeGreaterThan(0);
     expect(b.streams().get(A)?.getVideoTracks().length).toBeGreaterThan(0);
   });
@@ -62,7 +62,7 @@ describe('stale messages and rebuilt connections', () => {
     for (const m of [oldOffer, oldAnswer, ...oldCandidates]) h.deliver(m, 5);
 
     const rolledBefore = stats.firstOfferRollbacks;
-    const at = await h.until(() => h.connected(A, B), 2000);
+    const at = await h.until(() => h.settled(A, B), 2000);
     expect(at).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(rolledBefore);
     expect(stats.staleAnswers).toBe(0); // the old connection's answer never reached the new one
@@ -110,7 +110,7 @@ describe('a peer that rebuilt makes us follow', () => {
 
   it('(i) a follower answers first, then renegotiates at most once: polite follower', async () => {
     const { h, A, B, since, createdBefore } = await rebuiltOnOneSide('A');
-    expect(await h.until(() => h.connected(A, B), 3000)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), 3000)).not.toBeNull();
     await h.advance(3000);
     expect(stats.created - createdBefore).toBe(2); // A's own new connection, and B's, rebuilt to follow it
     const wire = h.log.slice(since).filter((m) => m.kind === 'offer' || m.kind === 'answer');
@@ -124,7 +124,7 @@ describe('a peer that rebuilt makes us follow', () => {
 
   it('(i) a follower answers first, then renegotiates at most once: impolite follower', async () => {
     const { h, A, B, since, createdBefore } = await rebuiltOnOneSide('B');
-    expect(await h.until(() => h.connected(A, B), 4000)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), 4000)).not.toBeNull();
     await h.advance(3000);
     expect(stats.created - createdBefore).toBe(2);
     const wire = h.log.slice(since).filter((m) => m.kind === 'offer' || m.kind === 'answer');
@@ -159,7 +159,7 @@ describe('a peer that rebuilt makes us follow', () => {
     const changed = h.changes.get(B) ?? 0;
     h.setLinks(A, []);
     h.setLinks(A, [B]); // A rebuilds on its own: B has to follow
-    expect(await h.until(() => h.connected(A, B), 3000)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), 3000)).not.toBeNull();
     const now = b.screens().get(A);
     expect(now).toBeDefined();
     expect(now).not.toBe(oldScreen);
@@ -186,7 +186,7 @@ describe('a call whose setup was lost connects again by itself', () => {
       dropped = true;
       return true;
     };
-    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(0);
   });
 
@@ -198,14 +198,14 @@ describe('a call whose setup was lost connects again by itself', () => {
       dropped = true;
       return true;
     };
-    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(0);
   });
 
   it('(c) every candidate lost for the first 3 s', async () => {
     const { h, A, B } = makePair();
     h.dropRule = (m) => m.kind === 'candidate' && m.at < 3000;
-    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(0);
   });
 
@@ -219,7 +219,7 @@ describe('a call whose setup was lost connects again by itself', () => {
     await h.advance(12000); // long enough for the connection to reach `failed`
     net.restore();
     dropUntil = h.now() + 2000;
-    expect(await h.until(() => h.connected(A, B), 30000)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), 30000)).not.toBeNull();
     // one lost restart offer and one rebuild from A, not a storm
     expect(h.log.slice(since).filter((m) => m.kind === 'offer' && m.from === A).length).toBeLessThanOrEqual(3);
   });
@@ -271,7 +271,7 @@ describe('a call whose setup was lost connects again by itself', () => {
       first.add(to);
       return true;
     };
-    expect(await h.until(() => others.every((o) => h.connected(centre, o)), 60000, 100)).not.toBeNull();
+    expect(await h.until(() => others.every((o) => h.settled(centre, o)), 60000, 100)).not.toBeNull();
     const seen = new Set<string>();
     const rebuilds = h.log.filter((m) => {
       if (m.kind !== 'offer' || m.from !== centre) return false;
@@ -349,6 +349,24 @@ describe('a call whose setup was lost connects again by itself', () => {
     expect(h.pc(A, B)?.signalingState).toBe('stable');
     expect(h.sent('offer', B)).toBe(2); // the same offer once more, nothing else
     expect(stats.created).toBe(created); // no rebuild, no rollback
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it("(n) the answer to the polite side's post-answer offer is lost: the offer is sent again and answered again", async () => {
+    const { h, A, B } = makePair();
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'answer' || from !== A || dropped) return false;
+      dropped = true; // A's first answer is the one to B's offer after B answered
+      return true;
+    };
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    expect(h.pc(B, A)?.signalingState).toBe('have-local-offer'); // B never got its answer
+    const created = stats.created;
+    expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(h.sent('offer', B)).toBe(2); // the same offer once more
+    expect(h.sent('answer', A)).toBe(2);
+    expect(stats.created).toBe(created);
     expect(stats.firstOfferRollbacks).toBe(0);
   });
 
@@ -436,7 +454,7 @@ describe('a call whose setup was lost connects again by itself', () => {
       dropped = true;
       return true;
     };
-    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(1); // the old side's own rollback, as today
   });
 });

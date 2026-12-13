@@ -467,6 +467,11 @@ export class Harness {
     return this.up(a, b) && this.up(b, a);
   }
 
+  /** Connected, and nothing is waiting for an answer on either side: the call is fully negotiated. */
+  settled(a: string, b: string) {
+    return this.connected(a, b) && this.pc(a, b)?.signalingState === 'stable' && this.pc(b, a)?.signalingState === 'stable';
+  }
+
   async advance(ms: number) {
     await vi.advanceTimersByTimeAsync(ms);
   }
