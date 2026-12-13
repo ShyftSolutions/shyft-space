@@ -2,7 +2,7 @@ import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
-import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
+import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
 
 /**
  * Everything about live audio/video between linked people. The rest of the client only
@@ -42,8 +42,10 @@ export interface MediaTransport {
   localScreen(): MediaStream | null;
   /** 0-1 playback volume for one sharer's screen sound. It does not fade with distance. */
   setScreenGain(peer: string, gain: number): void;
-  /** Peers whose voice you can hear right now (after distance volume), for the talking outline. */
+  /** Peers whose voice you can hear right now (after distance volume), for jam ducking. */
   talking(): Set<string>;
+  /** Peers shown as talking on their call tile: voice measured before your distance volume, while you can hear them (volume >= AUDIBLE_MIN). */
+  outlined(): Set<string>;
   /** Whether your own microphone is picking up your voice right now. */
   selfTalking(): boolean;
   local(): { mic: boolean; cam: boolean };
@@ -100,10 +102,18 @@ interface Peer {
   /** The polite side holds back its first offer for a moment (see `open`). */
   offerTimer?: number;
   gain?: GainNode;
-  /** Measures what you actually hear from this peer, after their distance volume. */
+  /** Measures what you actually hear from this peer, after their distance volume (for jam ducking). */
   analyser?: AnalyserNode;
   samples?: Uint8Array<ArrayBuffer>;
   voice: VoiceDetector;
+  /** Measures their voice before your distance volume, for the call tile outline. */
+  heardAnalyser?: AnalyserNode;
+  heardSamples?: Uint8Array<ArrayBuffer>;
+  heard: VoiceDetector;
+  /** The volume last asked for with `setGain` (0 until then). */
+  gainTarget: number;
+  /** Whether the call tile outline shows now: `heard` talking and `gainTarget` audible. */
+  shown: boolean;
   source?: MediaStreamAudioSourceNode;
   audioEl?: HTMLAudioElement;
   /** The peer's screen sound: straight to the speakers, with no distance volume and no analyser. */
@@ -320,6 +330,7 @@ export class MeshTransport implements MediaTransport {
 
   setGain(peer: string, gain: number) {
     const p = this.peers.get(peer);
+    if (p) p.gainTarget = gain;
     if (p?.gain && this.ctx) p.gain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.05);
   }
 
@@ -359,6 +370,10 @@ export class MeshTransport implements MediaTransport {
 
   talking() {
     return new Set([...this.peers].filter(([, p]) => !p.lost && p.voice.talking).map(([id]) => id));
+  }
+
+  outlined() {
+    return new Set([...this.peers].filter(([, p]) => !p.lost && p.shown).map(([id]) => id));
   }
 
   selfTalking() {
@@ -588,6 +603,9 @@ export class MeshTransport implements MediaTransport {
       screen: new MediaStream(),
       lost: false,
       voice: new VoiceDetector(HIGHLIGHT),
+      heard: new VoiceDetector(HIGHLIGHT),
+      gainTarget: 0,
+      shown: false,
     };
     this.peers.set(id, peer);
     void peer.audioTx.sender.replaceTrack(this.audioTrack);
@@ -757,11 +775,17 @@ export class MeshTransport implements MediaTransport {
     peer.source = ctx.createMediaStreamSource(peer.stream);
     peer.gain = ctx.createGain();
     peer.gain.gain.value = 0; // silent until the first distance update
-    // The analyser sits after the volume, so the outline only lights for what you can actually hear.
+    // This analyser sits after the volume: it measures what you hear, and jam ducking reads it.
     peer.analyser = ctx.createAnalyser();
     peer.analyser.fftSize = 512;
     peer.samples = new Uint8Array(peer.analyser.fftSize);
     peer.source.connect(peer.gain).connect(peer.analyser).connect(ctx.destination);
+    // The call tile outline measures before the volume (so distance does not make a voice look quiet) and shows only
+    // while you can hear them. Not connected onward, like the self meter.
+    peer.heardAnalyser = ctx.createAnalyser();
+    peer.heardAnalyser.fftSize = 512;
+    peer.heardSamples = new Uint8Array(peer.heardAnalyser.fftSize);
+    peer.source.connect(peer.heardAnalyser);
     this.watchLevels();
   }
 
@@ -802,6 +826,16 @@ export class MeshTransport implements MediaTransport {
         if (!p.analyser || !p.samples) continue;
         p.analyser.getByteTimeDomainData(p.samples);
         if (p.voice.update(rmsLevel(p.samples), now)) changed = true;
+        if (p.heardAnalyser && p.heardSamples) {
+          p.heardAnalyser.getByteTimeDomainData(p.heardSamples);
+          p.heard.update(rmsLevel(p.heardSamples), now);
+        }
+        // Also catches the volume crossing the floor while they talk.
+        const shown = heardTalking(p.heard.talking, p.gainTarget);
+        if (shown !== p.shown) {
+          p.shown = shown;
+          changed = true;
+        }
       }
       if (changed) this.onChange();
     }, 100);
@@ -821,6 +855,7 @@ export class MeshTransport implements MediaTransport {
     peer.source?.disconnect();
     peer.gain?.disconnect();
     peer.analyser?.disconnect();
+    peer.heardAnalyser?.disconnect();
     peer.screenSource?.disconnect();
     peer.screenGain?.disconnect();
     if (peer.screenEl) peer.screenEl.srcObject = null;
