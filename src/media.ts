@@ -133,7 +133,7 @@ export async function shareScreen(): Promise<ShareResult> {
 
 /** Plain-words help for a camera or microphone that could not start (shown in the chat as a system line). */
 const SECURE_ADDRESS_HELP =
-  'Camera and microphone only work on a secure address: open the office with https, or on this computer at localhost. You can still chat and walk around.';
+  'Camera and microphone only work on a secure address (https). Ask whoever runs the office for an https link; on the computer that runs it, localhost works too. You can still chat and walk around.';
 
 /**
  * Browsers only offer cameras and microphones on a secure address (https, or localhost). On plain http at a LAN
@@ -150,6 +150,24 @@ export function deviceHelp(error?: string): string {
   }
   if (error === 'NotFoundError') return 'No camera or microphone was found. You can still chat and stay in the conversation.';
   return 'Could not start your camera or microphone.';
+}
+
+/** The device-help line last shown in the chat, so a second refusal (mic, then camera) does not repeat it. */
+export interface DeviceLineShown { text: string; at: number }
+
+/** How long the same device-help line stays unrepeated; a retry after that (say, after fixing site settings) shows it again. */
+export const DEVICE_LINE_QUIET_MS = 30_000;
+
+/**
+ * Whether to show a device-help line: not when the same line was shown within the quiet time, and the secure-address
+ * line only once per page load (nothing changes until the office is opened at another address).
+ */
+export function shouldShowDeviceLine(last: DeviceLineShown | undefined, error: string | undefined, now: number): boolean {
+  if (!last) return true;
+  const text = deviceHelp(error);
+  if (last.text !== text) return true;
+  if (text === SECURE_ADDRESS_HELP) return false;
+  return now - last.at >= DEVICE_LINE_QUIET_MS;
 }
 
 /** One RTCPeerConnection per linked peer, using the "perfect negotiation" pattern. */

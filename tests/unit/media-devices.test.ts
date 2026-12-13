@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { deviceHelp, deviceSupportError } from '../../src/media';
+import { DEVICE_LINE_QUIET_MS, deviceHelp, deviceSupportError, shouldShowDeviceLine } from '../../src/media';
 
 const MESSAGE =
-  'Camera and microphone only work on a secure address: open the office with https, or on this computer at localhost. You can still chat and walk around.';
+  'Camera and microphone only work on a secure address (https). Ask whoever runs the office for an https link; on the computer that runs it, localhost works too. You can still chat and walk around.';
 
 describe('camera and microphone on an insecure address', () => {
   it('plain http at a LAN address (no secure context, no mediaDevices) reports "insecure"', () => {
@@ -26,5 +26,29 @@ describe('camera and microphone on an insecure address', () => {
     expect(deviceHelp('NotFoundError')).toMatch(/No camera or microphone/);
     expect(deviceHelp('TypeError')).toBe(MESSAGE);
     expect(deviceHelp(undefined)).toBe('Could not start your camera or microphone.');
+  });
+});
+
+describe('the device-help line is not repeated', () => {
+  it('shows the first line', () => {
+    expect(shouldShowDeviceLine(undefined, 'insecure', 0)).toBe(true);
+  });
+
+  it('shows the secure-address line once per page, even when mic and camera are both refused', () => {
+    const last = { text: deviceHelp('insecure'), at: 0 };
+    expect(shouldShowDeviceLine(last, 'insecure', 1000)).toBe(false);
+    expect(shouldShowDeviceLine(last, 'TypeError', 1000)).toBe(false);
+    expect(shouldShowDeviceLine(last, 'insecure', 10 * DEVICE_LINE_QUIET_MS)).toBe(false);
+  });
+
+  it('does not repeat another line within the quiet time, but does after it', () => {
+    const last = { text: deviceHelp('NotAllowedError'), at: 0 };
+    expect(shouldShowDeviceLine(last, 'NotAllowedError', 1000)).toBe(false);
+    expect(shouldShowDeviceLine(last, 'NotAllowedError', DEVICE_LINE_QUIET_MS)).toBe(true);
+  });
+
+  it('shows a different line straight away', () => {
+    const last = { text: deviceHelp('NotAllowedError'), at: 0 };
+    expect(shouldShowDeviceLine(last, 'NotFoundError', 1000)).toBe(true);
   });
 });

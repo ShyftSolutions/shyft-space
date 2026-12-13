@@ -11,7 +11,7 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { CallPanel, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
-import { MeshTransport, deviceHelp, shareScreen } from './media';
+import { MeshTransport, deviceHelp, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
@@ -685,6 +685,8 @@ function toggleDevice(which: 'mic' | 'cam') {
 }
 
 /** Turns devices on or off, and tells everyone so their panels show the right icons. */
+let lastDeviceLine: DeviceLineShown | undefined;
+
 async function applyDevices() {
   const r = await media.setLocal({ mic: wantMic, cam: wantCam });
   const on = media.local();
@@ -692,7 +694,10 @@ async function applyDevices() {
   if (wantMic && !on.mic && !r.ok) wantMic = false;
   if (wantCam && !on.cam && !r.ok) wantCam = false;
   publishDevices();
-  if (!r.ok) systemLine(deviceHelp(r.error));
+  if (!r.ok && shouldShowDeviceLine(lastDeviceLine, r.error, Date.now())) {
+    lastDeviceLine = { text: deviceHelp(r.error), at: Date.now() };
+    systemLine(lastDeviceLine.text);
+  }
 }
 
 /** Shows and announces which devices are really on right now. */
