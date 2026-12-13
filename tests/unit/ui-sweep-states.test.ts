@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Unreachable, FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
 import { isIntended } from '../../tools/e2e/ui-rules.mjs';
 
 describe('the UI sweep state table', () => {
@@ -54,14 +54,6 @@ describe('the UI sweep state table', () => {
     expect(isIntended(INTENDED, 'notice#1', '#chat')).toBe(false);
     expect(isIntended(INTENDED, 'noticeboard#1', '#jamCard')).toBe(false);
     expect(isIntended(INTENDED, 'notice#x', '#jamCard')).toBe(false);
-  });
-
-  it('has a More menu open, tried after the side panels, in the office, that is skipped when its button is hidden', async () => {
-    expect(OPENS.more.probe.sel).toBe('#moreMenu');
-    expect(OPEN_ORDER.indexOf('more')).toBeGreaterThan(OPEN_ORDER.indexOf('pets'));
-    expect(WHERES.find((w) => w.id === 'office')!.opens).toContain('more');
-    const g: any = { A: {}, cover: null, click: async () => false, waitFor: async () => false };
-    await expect(OPENS.more.open(g)).rejects.toBeInstanceOf(Unreachable);
   });
 
   it('walks a place alone, then each open, then each pair, in order', () => {

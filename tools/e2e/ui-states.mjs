@@ -7,7 +7,7 @@ const need = (ok, why) => { if (!ok) throw new Unreachable(why); };
 
 /** The order opens are tried in. Things that need the helper player (a notice, a call, a share, chat lines) come first so they are
  *  set up once per round of pairs instead of once per pair. */
-export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'status', 'admin', 'arena', 'pets', 'more', 'deskLook', 'deskCard', 'shop', 'board'];
+export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board'];
 
 const toggleButton = (button, panel) => ({
   probe: { sel: panel },
@@ -42,8 +42,6 @@ export const OPENS = {
   admin: { label: 'Admin panel', ...toggleButton('#adminBtn', '#adminPanel') },
   arena: { label: 'Arena panel', ...toggleButton('#arenaBtn', '#arenaPanel') },
   pets: { label: 'Pets panel', ...toggleButton('#petsBtn', '#petsPanel') },
-  // The bar's overflow menu. #moreBtn is hidden while every button fits, and then the state is reported as unreachable and skipped.
-  more: { label: 'More menu', ...toggleButton('#moreBtn', '#moreMenu') },
 
   deskLook: {
     label: 'Customize desk',
@@ -292,7 +290,7 @@ const COMMON = ['notice', 'call', 'share', 'chat', 'status', 'admin', 'arena', '
 /** Where you can be. `quick` ones are in `--quick`; `opens` is what can be open there (in OPEN_ORDER). */
 export const WHERES = [
   {
-    id: 'office', label: 'top-down, open office', quick: true, opens: [...COMMON, 'more', 'deskCard'],
+    id: 'office', label: 'top-down, open office', quick: true, opens: [...COMMON, 'deskCard'],
     async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); },
   },
   {

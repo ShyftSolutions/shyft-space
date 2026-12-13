@@ -204,6 +204,19 @@ describe('hud pieces: the minimap spacer', () => {
   });
 });
 
+describe('hud pieces: the bar on narrow windows', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[]; contents?: boolean };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: id ? 'DIV' : 'SPAN', className: '', dataset: {}, children, ...extra });
+  const bar = (contents: boolean) => [el('', [el('topright', [el('minimapRoom'), el('modes', [el('meGroup'), el('', [], { className: 'sep' }), el('placesGroup')], { contents }), el('viewToggle')])], { dataset: { hudZone: 'top-right' } })];
+  const ids = (kids: N[]) => hudPieces(kids, () => false, (k: N) => !k.contents).map(([, id]) => id);
+  it('measures #modes as one piece while it has a box', () => {
+    expect(ids(bar(false))).toEqual(['#modes', '#viewToggle']);
+  });
+  it('measures #meGroup and #placesGroup instead when #modes has no box', () => {
+    expect(ids(bar(true))).toEqual(['#meGroup', '#placesGroup', '#viewToggle']);
+  });
+});
+
 describe('room targets', () => {
   // a 6x4 world; the room is x 1..5, y 1..3; a table blocks the middle tiles (3,1) and (3,2)
   const world = { w: 6, h: 4, block: new Uint8Array(24) };
