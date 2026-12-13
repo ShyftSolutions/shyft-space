@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
-import { SPAWN, areaById, compileDefault, setWorld } from '../../shared/map';
+import { SPAWN, areaAt, areaById, compileDefault, setWorld } from '../../shared/map';
 import { RUN_MULT, WALK_SPEED } from '../../shared/movement';
 import { findPath, smoothPath, walkRules, type Point } from '../../shared/path';
 import type { OfficeSnapshot } from '../../shared/protocol';
@@ -37,6 +37,7 @@ const office = (c: TestClient): OfficeSnapshot | null => {
   const m = c.all('office').at(-1);
   return m ?? null;
 };
+const insideRoom = (p: Point, id: string) => areaAt(p.x, p.y)?.id === id;
 
 /** The route the client walker follows: A*, then smoothed. */
 function plan(c: TestClient, me: Point, target: Point, memberId: string, goIn = false): Point[] {
@@ -122,4 +123,80 @@ describe('a planned walk', () => {
       expect(Math.hypot(end.x - A_SPOT.x, end.y - A_SPOT.y)).toBeLessThanOrEqual(1.5);
     });
   }
+});
+
+describe('a planned walk keeps out of private rooms', () => {
+  it('stops at the door of a restricted room; with Go in the first step inside is turned away and nobody sees it', async () => {
+    await boot();
+    const room = areaById('meet-b')!;
+    const idA = newMemberId();
+    const idB = newMemberId();
+    room.restricted = true;
+    room.allowed = [idA];
+
+    const A_SPOT = { x: 30.5, y: 3.5 };
+    const a = await join('Ana', idA);
+    a.at(A_SPOT.x, A_SPOT.y);
+    await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-b')?.occupants === 1);
+    const b = await join('Ben', idB);
+    const START = { x: 36.5, y: 11.5 }; // the open office, below Meeting Room B
+    b.at(START.x, START.y);
+    await sleep(150);
+
+    // Without Go in: the route ends at the door and never enters a private room; walking it is never refused.
+    const toDoor = plan(b, START, A_SPOT, idB);
+    const doorSteps = steps(toDoor, WALK_SPEED);
+    for (const p of [...toDoor, ...doorSteps]) expect(areaAt(p.x, p.y)?.private ?? false).toBe(false);
+    const end = toDoor.at(-1)!;
+    expect(areaAt(end.x, end.y - 1)?.id).toBe('meet-b'); // the door tile: the room is the next tile north
+    await walk(b, doorSteps);
+    await sleep(150);
+    expect(refusalsOf(b)).toEqual({ correct: 0, layout: 0 });
+
+    // With Go in the planner leads inside; the server turns B away on the first step in.
+    const goIn = plan(b, end, A_SPOT, idB, true);
+    const inSteps = steps(goIn, WALK_SPEED);
+    expect(inSteps.some((p) => insideRoom(p, 'meet-b'))).toBe(true);
+    await walk(b, inSteps, (p) => insideRoom(p, 'meet-b'));
+    const firstIn = inSteps.find((p) => insideRoom(p, 'meet-b'))!;
+    b.send({ t: 'state', x: firstIn.x, y: firstIn.y, a: 0, mode: '2d', moving: true });
+    expect(await b.next('correct')).toMatchObject({ reason: 'restricted', areaId: 'meet-b' });
+    await sleep(200);
+
+    expect(b.all('correct')).toHaveLength(1);
+    expect(a.all('state').filter((m) => m.id === b.id && insideRoom(m, 'meet-b'))).toEqual([]);
+  });
+
+  it('walks past an occupied open meeting room without entering it or joining its call', async () => {
+    await boot();
+    const A_SPOT = { x: 2.5, y: 2.5 }; // inside Meeting Room A (private, not restricted)
+    const a = await join('Ana');
+    a.at(A_SPOT.x, A_SPOT.y);
+    await a.next('office', (m) => m.areas.find((x) => x.id === 'meet-a')?.occupants === 1);
+    const idB = newMemberId();
+    const b = await join('Ben', idB);
+    const START = { x: 2.5, y: 11.5 }; // the open office, below Meeting Room A
+    b.at(START.x, START.y);
+    await sleep(150);
+    const linksSeen = a.all('links').length;
+
+    // The goal is in the open office east of the room: the shortest line would cut through it.
+    const GOAL = { x: 15.5, y: 4.5 };
+    const route = plan(b, START, GOAL, idB);
+    const all = steps(route, WALK_SPEED * RUN_MULT);
+    for (const p of [...route, ...all]) expect(insideRoom(p, 'meet-a')).toBe(false);
+    await walk(b, all);
+    await sleep(300);
+
+    expect(refusalsOf(b)).toEqual({ correct: 0, layout: 0 });
+    for (const m of a.all('links').slice(linksSeen)) {
+      expect(m.links.map((l) => l.peer)).not.toContain(b.id);
+      expect(m.conversation?.members ?? []).not.toContain(b.id);
+    }
+    expect(a.links().some((l) => l.peer === b.id)).toBe(false);
+    expect(a.all('state').filter((m) => m.id === b.id && insideRoom(m, 'meet-a'))).toEqual([]);
+    // B did get there.
+    const end = route.at(-1)!;
+    expect(Math.hypot(end.x - GOAL.x, end.y - GOAL.y)).toBeLessThanOrEqual(1.5);
+  });
 });
