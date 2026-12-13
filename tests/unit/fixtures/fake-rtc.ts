@@ -1,0 +1,532 @@
+/**
+ * A fake RTCPeerConnection, a lossy relay and a pair (or star) of real `MeshTransport`s on top of them, so a call that
+ * loses its setup is a unit test and not a field report. It runs on vitest's fake timers; no network, no browser.
+ *
+ * The rules it models, and nothing else:
+ * - Signalling state: stable, have-local-offer, have-remote-offer, closed. An offer that meets our own pending offer rolls
+ *   ours back at once (an implicit rollback); when we had no remote description yet that is counted as a "first-offer
+ *   rollback" (`stats.firstOfferRollbacks`), because Chrome then breaks the screen slots. An answer in `stable` rejects.
+ * - Descriptions are `fake:<pcId>:<creds>`. `restartIce()` makes the next offer carry new creds; answering an offer with new
+ *   creds makes new creds on our side too.
+ * - `onnegotiationneeded` fires on a later task while stable: after the first transceivers, after `restartIce()`, after a
+ *   rollback, and after answering a remote offer while our own slots were never negotiated (as in the polite side today).
+ * - Two candidates follow each description (a few ms later), tagged with the creds. A candidate for other creds, or
+ *   without a remote description, is rejected.
+ * - ICE: a pair is `connected` when both are negotiated (stable, or waiting for an answer to an offer with the same
+ *   credentials, as Chrome connects while a renegotiation offer is pending), each holds the other's current creds, at least one candidate of the
+ *   current creds arrived in either direction and `net.up`. `net.cut()` moves connected pcs to `disconnected`, then
+ *   `failed` after 10 s; `net.restore()` lets pairs whose creds still match reconnect with no signalling.
+ * - An answer from a connection that no longer exists is applied like any other, and counted (`stats.staleAnswers`): the
+ *   fake heals most stale traffic by itself (its renegotiation after an answer repairs a wrong remote description), so
+ *   the count is what pins "an old connection's answer must not reach a new one".
+ * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
+ *
+ * What it cannot show: Chrome's slot matching (`slotOf`), real ICE, SDP. Quickstart scenarios 2 to 5 (a share that the other
+ * side sees) cover those in a real browser.
+ */
+import { vi } from 'vitest';
+import type { Link } from '../../../shared/protocol';
+import { MeshTransport } from '../../../src/media';
+
+export interface Desc {
+  type: 'offer' | 'answer';
+  sdp: string;
+}
+
+export interface RtcStats {
+  created: number;
+  firstOfferRollbacks: number;
+  restartIce: number;
+  /** Answers applied that came from a connection that no longer exists: what stale traffic from before a flap looks like. */
+  staleAnswers: number;
+}
+
+function parseSdp(sdp: string): { pc: number; creds: number } {
+  const m = /^fake:(\d+):(\d+)$/.exec(sdp);
+  if (!m) throw new Error(`bad fake sdp ${sdp}`);
+  return { pc: Number(m[1]), creds: Number(m[2]) };
+}
+
+function invalidState(msg: string): Error {
+  const e = new Error(msg);
+  e.name = 'InvalidStateError';
+  return e;
+}
+
+class FakeTrack {
+  readyState = 'live';
+  onmute: (() => void) | null = null;
+  onunmute: (() => void) | null = null;
+  onended: (() => void) | null = null;
+  constructor(readonly kind: 'audio' | 'video') {}
+  stop() {
+    this.readyState = 'ended';
+  }
+}
+
+class FakeSender {
+  track: FakeTrack | null = null;
+  replaceTrack(t: FakeTrack | null) {
+    this.track = t;
+    return Promise.resolve();
+  }
+  getParameters() {
+    return {};
+  }
+  setParameters() {
+    return Promise.resolve();
+  }
+}
+
+class FakeTransceiver {
+  readonly sender = new FakeSender();
+  constructor(readonly kind: 'audio' | 'video') {}
+  setCodecPreferences() {}
+}
+
+class FakeMediaStream {
+  private tracks: FakeTrack[];
+  constructor(tracks: FakeTrack[] = []) {
+    this.tracks = [...tracks];
+  }
+  addTrack(t: FakeTrack) {
+    if (!this.tracks.includes(t)) this.tracks.push(t);
+  }
+  getTracks() {
+    return [...this.tracks];
+  }
+  getVideoTracks() {
+    return this.tracks.filter((t) => t.kind === 'video');
+  }
+  getAudioTracks() {
+    return this.tracks.filter((t) => t.kind === 'audio');
+  }
+}
+
+/** The network under every pair of fake connections. */
+export class FakeNet {
+  up = true;
+  pcs: FakePc[] = [];
+  private kickTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Look at every connection soon, once, after whatever just happened settles. */
+  kick() {
+    if (this.kickTimer !== undefined) return;
+    this.kickTimer = setTimeout(() => {
+      this.kickTimer = undefined;
+      this.evaluate();
+    }, 30);
+  }
+
+  cut() {
+    this.up = false;
+    for (const pc of this.pcs) {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') pc.setIce('disconnected');
+    }
+    setTimeout(() => {
+      for (const pc of this.pcs) if (!this.up && pc.iceConnectionState === 'disconnected') pc.setIce('failed');
+    }, 10000);
+  }
+
+  restore() {
+    this.up = true;
+    this.kick();
+  }
+
+  byId(id: number): FakePc | undefined {
+    return this.pcs.find((p) => p.id === id);
+  }
+
+  private evaluate() {
+    for (const pc of this.pcs) {
+      if (pc.closed) continue;
+      if (pc.iceConnectionState === 'new' && pc.remoteDescription) pc.setIce('checking');
+      const s = pc.iceConnectionState;
+      if ((s === 'checking' || s === 'disconnected' || s === 'failed') && this.up && this.pairIsUp(pc)) pc.setIce('connected');
+    }
+  }
+
+  /** Media can flow once a description was answered; an offer of the same credentials still waiting does not stop it. */
+  private negotiated(pc: FakePc): boolean {
+    return !!pc.remoteDescription && !!pc.localDescription && (pc.signalingState === 'stable' || pc.signalingState === 'have-local-offer');
+  }
+
+  private pairIsUp(pc: FakePc): boolean {
+    if (!pc.remoteDescription || !this.negotiated(pc)) return false;
+    const remote = parseSdp(pc.remoteDescription.sdp);
+    const other = this.byId(remote.pc);
+    if (!other || other.closed || !other.remoteDescription || !this.negotiated(other)) return false;
+    const back = parseSdp(other.remoteDescription.sdp);
+    if (remote.creds !== other.creds || back.pc !== pc.id || back.creds !== pc.creds) return false;
+    return pc.received.has(`${other.id}:${other.creds}`) || other.received.has(`${pc.id}:${pc.creds}`);
+  }
+}
+
+export class FakePc {
+  static net = new FakeNet();
+  /** Extra time `setRemoteDescription(answer)` takes to apply, as in a browser that is busy with several connections. */
+  static answerDelayMs = 0;
+  static stats: RtcStats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
+  private static nextId = 1;
+
+  readonly id = FakePc.nextId++;
+  signalingState: 'stable' | 'have-local-offer' | 'have-remote-offer' | 'closed' = 'stable';
+  iceConnectionState: RTCIceConnectionState = 'new';
+  localDescription: Desc | null = null;
+  remoteDescription: Desc | null = null;
+  closed = false;
+  creds = 1;
+  /** Candidates that arrived, as `<pcId>:<creds>` of the sender. */
+  received = new Set<string>();
+  readonly transceivers: FakeTransceiver[] = [];
+
+  onnegotiationneeded: (() => void) | null = null;
+  onicecandidate: ((e: { candidate: RTCIceCandidateInit }) => void) | null = null;
+  ontrack: ((e: { track: FakeTrack; transceiver: FakeTransceiver }) => void) | null = null;
+  oniceconnectionstatechange: (() => void) | null = null;
+
+  private busy = 0;
+  private chain: Promise<unknown> = Promise.resolve();
+  private needsNegotiation = false;
+  private checkPending = false;
+  private restartRequested = false;
+  private ownSlotsNegotiated = false;
+  private remoteRestarted = false;
+  private gotTracks = false;
+
+  constructor(_config?: unknown) {
+    FakePc.stats.created++;
+    FakePc.net.pcs.push(this);
+  }
+
+  addTransceiver(kind: 'audio' | 'video') {
+    const tx = new FakeTransceiver(kind);
+    this.transceivers.push(tx);
+    this.needsNegotiation = true;
+    this.scheduleCheck();
+    return tx;
+  }
+
+  getTransceivers() {
+    return this.transceivers;
+  }
+
+  /** Descriptions are applied one after the other, as the browser's operations chain does. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  setLocalDescription() {
+    return this.serial(() => this.applyLocal());
+  }
+
+  setRemoteDescription(d: Desc) {
+    return this.serial(() => this.applyRemote(d));
+  }
+
+  private async applyLocal() {
+    this.busy++;
+    try {
+      await Promise.resolve();
+      if (this.closed) throw invalidState('closed');
+      if (this.signalingState === 'stable') {
+        if (this.restartRequested) {
+          this.creds++;
+          this.restartRequested = false;
+        }
+        this.localDescription = { type: 'offer', sdp: this.sdp() };
+        this.signalingState = 'have-local-offer';
+      } else if (this.signalingState === 'have-remote-offer') {
+        if (this.remoteRestarted) {
+          this.creds++;
+          this.remoteRestarted = false;
+        }
+        this.localDescription = { type: 'answer', sdp: this.sdp() };
+        this.signalingState = 'stable';
+        if (!this.ownSlotsNegotiated) this.needsNegotiation = true;
+      } else {
+        throw invalidState(`cannot set a local description in ${this.signalingState}`);
+      }
+      this.emitCandidates();
+      this.settled();
+    } finally {
+      this.busy--;
+    }
+  }
+
+  private async applyRemote(d: Desc) {
+    this.busy++;
+    try {
+      await Promise.resolve();
+      if (d.type === 'answer' && FakePc.answerDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.answerDelayMs));
+      if (this.closed) throw invalidState('closed');
+      const parsed = parseSdp(d.sdp);
+      if (d.type === 'offer') {
+        if (this.signalingState === 'have-local-offer') {
+          if (!this.remoteDescription) FakePc.stats.firstOfferRollbacks++;
+          this.localDescription = null;
+          this.needsNegotiation = true;
+        }
+        const prev = this.remoteDescription ? parseSdp(this.remoteDescription.sdp) : null;
+        this.remoteRestarted = !!prev && prev.pc === parsed.pc && prev.creds !== parsed.creds;
+        this.remoteDescription = { type: d.type, sdp: d.sdp };
+        this.signalingState = 'have-remote-offer';
+      } else {
+        if (this.signalingState !== 'have-local-offer') throw invalidState(`cannot set an answer in ${this.signalingState}`);
+        const from = FakePc.net.byId(parsed.pc);
+        if (!from || from.closed) FakePc.stats.staleAnswers++;
+        this.remoteDescription = { type: d.type, sdp: d.sdp };
+        this.signalingState = 'stable';
+        this.ownSlotsNegotiated = true;
+      }
+      if (!this.gotTracks) {
+        this.gotTracks = true;
+        // The camera and the screen video of the other side, as Chrome reports them to `ontrack`.
+        for (const i of [1, 2]) this.ontrack?.({ track: new FakeTrack('video'), transceiver: this.transceivers[i] });
+      }
+      this.settled();
+    } finally {
+      this.busy--;
+    }
+  }
+
+  async addIceCandidate(c: { usernameFragment?: string }) {
+    await Promise.resolve();
+    if (this.closed) throw invalidState('closed');
+    if (!this.remoteDescription) throw invalidState('no remote description');
+    const remote = parseSdp(this.remoteDescription.sdp);
+    if (c.usernameFragment !== `${remote.pc}:${remote.creds}`) {
+      const e = new Error('candidate for other credentials');
+      e.name = 'OperationError';
+      throw e;
+    }
+    this.received.add(c.usernameFragment);
+    FakePc.net.kick();
+  }
+
+  restartIce() {
+    FakePc.stats.restartIce++;
+    this.restartRequested = true;
+    this.needsNegotiation = true;
+    this.scheduleCheck();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.signalingState = 'closed';
+    FakePc.net.kick();
+  }
+
+  setIce(state: RTCIceConnectionState) {
+    if (this.iceConnectionState === state) return;
+    this.iceConnectionState = state;
+    this.oniceconnectionstatechange?.();
+  }
+
+  private sdp() {
+    return `fake:${this.id}:${this.creds}`;
+  }
+
+  private settled() {
+    FakePc.net.kick();
+    this.scheduleCheck();
+  }
+
+  private emitCandidates() {
+    const frag = `${this.id}:${this.creds}`;
+    setTimeout(() => {
+      if (this.closed) return;
+      for (let i = 0; i < 2; i++) this.onicecandidate?.({ candidate: { candidate: `cand:${i}`, sdpMid: '0', sdpMLineIndex: 0, usernameFragment: frag } });
+    }, 10);
+  }
+
+  private scheduleCheck() {
+    if (this.checkPending || this.closed) return;
+    this.checkPending = true;
+    setTimeout(() => {
+      this.checkPending = false;
+      if (this.closed || !this.needsNegotiation || this.signalingState !== 'stable' || this.busy > 0) return;
+      this.needsNegotiation = false;
+      this.onnegotiationneeded?.();
+    }, 0);
+  }
+}
+
+/** Puts the fakes where `MeshTransport` looks for browser objects. Call `uninstallFakeRtc()` after each test. */
+export function installFakeRtc(): { net: FakeNet; stats: RtcStats } {
+  FakePc.net = new FakeNet();
+  FakePc.answerDelayMs = 0;
+  FakePc.stats = { created: 0, firstOfferRollbacks: 0, restartIce: 0, staleAnswers: 0 };
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('MediaStream', FakeMediaStream);
+  vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => undefined });
+  vi.stubGlobal('RTCPeerConnection', FakePc);
+  return { net: FakePc.net, stats: FakePc.stats };
+}
+
+/** Make applying an answer take this long (0 = at once). Reset by `installFakeRtc()`. */
+export function setAnswerApplyDelay(ms: number) {
+  FakePc.answerDelayMs = ms;
+}
+
+export function uninstallFakeRtc() {
+  vi.unstubAllGlobals();
+}
+
+export function fakeTrack(kind: 'audio' | 'video' = 'video'): MediaStreamTrack {
+  // A stand-in with the few members `MeshTransport` touches; the cast is the whole point of a fake.
+  return new FakeTrack(kind) as unknown as MediaStreamTrack;
+}
+
+// ------------------------------------------------------------------ relay and transports
+
+export type SignalKind = 'offer' | 'answer' | 'candidate' | 'other';
+
+export interface RelayMsg {
+  from: string;
+  to: string;
+  /** Milliseconds of fake time since the harness was made. */
+  at: number;
+  kind: SignalKind;
+  data: Record<string, unknown>;
+  dropped: boolean;
+}
+
+export type DropRule = (msg: RelayMsg, from: string, to: string, now: number) => boolean;
+
+function kindOf(data: Record<string, unknown>): SignalKind {
+  const d = data.description as { type?: string } | undefined;
+  if (d?.type === 'offer' || d?.type === 'answer') return d.type;
+  return data.candidate ? 'candidate' : 'other';
+}
+
+function clone(data: unknown): Record<string, unknown> {
+  // As the WebSocket does: only plain JSON arrives.
+  return JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
+}
+
+export class Harness {
+  readonly transports = new Map<string, MeshTransport>();
+  readonly log: RelayMsg[] = [];
+  readonly changes = new Map<string, number>();
+  dropRule?: DropRule;
+  delayMs = 20;
+  private readonly t0 = Date.now();
+
+  constructor(
+    ids: string[],
+    private readonly legacy = new Set<string>(),
+  ) {
+    for (const id of ids) {
+      const t = new MeshTransport();
+      t.onSignalOut = (to, data) => this.send(id, to, data);
+      t.onChange = () => this.changes.set(id, (this.changes.get(id) ?? 0) + 1);
+      this.transports.set(id, t);
+    }
+  }
+
+  now() {
+    return Date.now() - this.t0;
+  }
+
+  t(id: string): MeshTransport {
+    const t = this.transports.get(id);
+    if (!t) throw new Error(`no transport ${id}`);
+    return t;
+  }
+
+  /** Link `id` to exactly these peers (conversation links), as the server's `links` message does. */
+  setLinks(id: string, peers: string[]) {
+    const links: Link[] = peers.map((peer) => ({ peer, kind: 'conversation', context: 'open' }));
+    this.t(id).setLinks(links, id);
+  }
+
+  send(from: string, to: string, data: unknown) {
+    const json = clone(data);
+    if (this.legacy.has(from)) {
+      delete json.gen;
+      delete json.to;
+    }
+    const msg: RelayMsg = { from, to, at: this.now(), kind: kindOf(json), data: json, dropped: false };
+    this.log.push(msg);
+    if (this.dropRule?.(msg, from, to, msg.at)) {
+      msg.dropped = true;
+      return;
+    }
+    this.deliver(msg, this.delayMs);
+  }
+
+  /** Deliver a message again (an old one captured earlier, or a hand-made one) after `delay` ms, in the same order rules. */
+  deliver(msg: Pick<RelayMsg, 'from' | 'to' | 'data'>, delay = this.delayMs) {
+    setTimeout(() => {
+      const data = clone(msg.data);
+      if (this.legacy.has(msg.to)) {
+        delete data.gen;
+        delete data.to;
+      }
+      void this.transports.get(msg.to)?.onSignal(msg.from, data);
+    }, delay);
+  }
+
+  /** How many messages of this kind were sent (dropped ones included), optionally from one side. */
+  sent(kind: SignalKind, from?: string) {
+    return this.log.filter((m) => m.kind === kind && (from === undefined || m.from === from)).length;
+  }
+
+  /** The connection a transport holds for one peer. */
+  pc(id: string, peer: string): FakePc | undefined {
+    // A test reads the transport's private map: the only way to see which fake connection belongs to whom.
+    const peers = (this.t(id) as unknown as { peers: Map<string, { pc: FakePc }> }).peers;
+    return peers.get(peer)?.pc;
+  }
+
+  up(id: string, peer: string) {
+    const s = this.pc(id, peer)?.iceConnectionState;
+    return s === 'connected' || s === 'completed';
+  }
+
+  connected(a: string, b: string) {
+    return this.up(a, b) && this.up(b, a);
+  }
+
+  /** Connected, and nothing is waiting for an answer on either side: the call is fully negotiated. */
+  settled(a: string, b: string) {
+    return this.connected(a, b) && this.pc(a, b)?.signalingState === 'stable' && this.pc(b, a)?.signalingState === 'stable';
+  }
+
+  async advance(ms: number) {
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  /** Advance fake time until `cond` holds; the elapsed ms, or null when it never held within `maxMs`. */
+  async until(cond: () => boolean, maxMs: number, step = 25): Promise<number | null> {
+    for (let t = 0; t <= maxMs; t += step) {
+      if (cond()) return t;
+      await vi.advanceTimersByTimeAsync(step);
+    }
+    return cond() ? maxMs : null;
+  }
+}
+
+/** Two transports. `'2'` is the impolite side (A, offers first), `'1'` the polite side (B). `legacy` strips one side's tags. */
+export function makePair(opts: { legacy?: 'A' | 'B' } = {}) {
+  const legacy = new Set<string>();
+  if (opts.legacy === 'A') legacy.add('2');
+  if (opts.legacy === 'B') legacy.add('1');
+  const h = new Harness(['2', '1'], legacy);
+  h.setLinks('2', ['1']);
+  h.setLinks('1', ['2']);
+  return { h, A: '2', B: '1', a: h.t('2'), b: h.t('1') };
+}
+
+/** One centre (`'z'`, impolite to everyone) linked to `n` others (`'p01'`...). */
+export function makeStar(n: number) {
+  const others = Array.from({ length: n }, (_, i) => `p${String(i + 1).padStart(2, '0')}`);
+  const h = new Harness(['z', ...others]);
+  h.setLinks('z', others);
+  for (const o of others) h.setLinks(o, ['z']);
+  return { h, centre: 'z', others };
+}

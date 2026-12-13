@@ -1,5 +1,6 @@
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
+import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
 
@@ -54,15 +55,33 @@ const LOST_AFTER_MS = 5000;
 /** How long the polite side waits for the other side's first offer before making its own. */
 const FIRST_OFFER_WAIT_MS = 1500;
 
-interface Signal {
-  description?: RTCSessionDescriptionInit;
-  candidate?: RTCIceCandidateInit;
-}
-
 interface Peer {
   id: string;
   pc: RTCPeerConnection;
   polite: boolean;
+  /** This connection's tag, on everything it sends; the other side's tag is `remoteGen` once its offer or answer was taken. */
+  gen: string;
+  remoteGen?: string;
+  /** The peer sent a tagged message at some point (a new client). */
+  tagged: boolean;
+  /** The peer has only ever sent untagged messages: an old tab, whose messages are applied without tag checks. */
+  legacy: boolean;
+  /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
+  answering: boolean;
+  /** The answer to my own offer is being applied (the signaling state is still `have-local-offer`). */
+  answerPending: boolean;
+  /** Restarts and rebuilds tried for this link so far; carried over a rebuild, reset when the call connects. */
+  attempt: number;
+  /** The connection has been up at some point, so a path that comes back may resume with `restartIce`. */
+  wasConnected: boolean;
+  /** `restartIce` was already tried by the watchdog on this connection. */
+  restarted: boolean;
+  /** Checks that the connection came up (offering side only). */
+  retryTimer?: number;
+  /** Looks again at an offer that nobody answered, once the call is up (either side). */
+  offerWatch?: number;
+  /** Times that offer was sent again; reset once it is answered. */
+  offerRepeats: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
   audioTx: RTCRtpTransceiver;
@@ -152,6 +171,11 @@ export class MeshTransport implements MediaTransport {
   private speaking = false;
   private selfVoice = new VoiceDetector(HIGHLIGHT);
   private levelsTimer = 0;
+  /** Per peer, so a flap does not reset it: how often one linked peer made us rebuild. */
+  private follows = new FollowLimit();
+  /** Connections the watchdog wants rebuilt, released a few a second so a big room does not re-offer to everyone at once. */
+  private rebuilds = new RebuildQueue();
+  private drainTimer?: number;
 
   setIceServers(servers: RTCIceServer[]) {
     this.ice = servers;
@@ -174,21 +198,66 @@ export class MeshTransport implements MediaTransport {
   }
 
   async onSignal(from: string, data: unknown) {
-    const peer = this.peers.get(from);
+    let peer = this.peers.get(from);
     if (!peer || typeof data !== 'object' || !data) return;
-    const { description, candidate } = data as Signal;
+    // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
+    const incoming = data as IncomingSignal;
+    const verdict = acceptSignal({
+      myGen: peer.gen,
+      remoteGen: peer.remoteGen,
+      polite: peer.polite,
+      hasRemote: !!peer.pc.remoteDescription,
+      stable: peer.pc.signalingState === 'stable',
+      makingOffer: peer.makingOffer,
+      answerPending: peer.answerPending,
+      msg: incoming,
+    });
+    if (typeof incoming.gen === 'string') {
+      peer.tagged = true;
+      peer.legacy = false;
+    } else if (!peer.tagged) {
+      peer.legacy = true;
+    }
+    if (verdict === 'drop') return;
+    if (verdict === 'ignore') {
+      peer.ignoreOffer = true;
+      return;
+    }
+    if (verdict === 'follow') {
+      // The other side rebuilt. Build mine again to match and answer on the fresh one (never roll back: see `open`).
+      if (!this.follows.allow(from, Date.now())) return;
+      peer = this.rebuild(from, { answering: true });
+    }
+    // A tag was checked above, so it is a short string here; an untagged message has none.
+    const remoteGen = verdict === 'legacy' ? undefined : (incoming.gen as string);
+    // `description` and `candidate` are only used as the browser's own init objects, which `setRemoteDescription` and
+    // `addIceCandidate` validate themselves.
+    const { description, candidate } = data as CallSignal;
     const pc = peer.pc;
     try {
       if (description) {
-        const collision = description.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
-        peer.ignoreOffer = !peer.polite && collision;
-        if (peer.ignoreOffer) return;
+        if (verdict === 'legacy') {
+          const collision = description.type === 'offer' && (peer.makingOffer || !(pc.signalingState === 'stable' || peer.answerPending));
+          peer.ignoreOffer = !peer.polite && collision;
+          if (peer.ignoreOffer) return;
+        } else {
+          peer.ignoreOffer = false;
+        }
+        // A second copy of an answer that was already taken: nothing to do.
+        if (description.type === 'answer' && pc.signalingState === 'stable') return;
+        if (remoteGen) peer.remoteGen = remoteGen;
         clearTimeout(peer.offerTimer);
         peer.offerTimer = undefined;
-        await pc.setRemoteDescription(description);
+        const isAnswer = description.type === 'answer';
+        if (isAnswer) peer.answerPending = true;
+        try {
+          await pc.setRemoteDescription(description);
+        } finally {
+          if (isAnswer) peer.answerPending = false;
+        }
         if (description.type === 'offer') {
           await pc.setLocalDescription();
-          this.onSignalOut(from, { description: pc.localDescription });
+          this.send(peer, { description: pc.localDescription });
         }
       } else if (candidate) {
         try {
@@ -198,7 +267,8 @@ export class MeshTransport implements MediaTransport {
         }
       }
     } catch (err) {
-      console.warn('call setup failed with', from, err);
+      // A connection that was replaced meanwhile fails its pending steps; that is not worth a warning.
+      if (this.peers.get(from) === peer) console.warn('call setup failed with', from, err);
     }
   }
 
@@ -297,6 +367,9 @@ export class MeshTransport implements MediaTransport {
 
   close() {
     for (const id of [...this.peers.keys()]) this.drop(id);
+    clearTimeout(this.drainTimer);
+    this.drainTimer = undefined;
+    this.rebuilds.clear();
     clearInterval(this.levelsTimer);
     this.levelsTimer = 0;
     this.stopMeter();
@@ -468,12 +541,42 @@ export class MeshTransport implements MediaTransport {
     this.onSpeaking(on);
   }
 
-  private open(id: string, polite: boolean) {
+  /** Sends call-setup data for one connection, unless that connection was dropped meanwhile (a step after an `await`). */
+  private send(peer: Peer, body: { description?: RTCSessionDescriptionInit | null; candidate?: RTCIceCandidateInit }) {
+    if (this.peers.get(peer.id) !== peer) return;
+    this.onSignalOut(peer.id, tagSignal(body, peer.gen, peer.remoteGen));
+  }
+
+  /**
+   * Replaces a connection with a fresh one to the same person, same kind of link and same politeness. `answering` is for
+   * following the other side's rebuild: the fresh connection waits for their offer like the polite side does.
+   */
+  private rebuild(id: string, opts: { answering: boolean }): Peer {
+    const old = this.peers.get(id);
+    if (!old) throw new Error(`no connection to rebuild for ${id}`);
+    const kind = this.kinds.get(id);
+    this.drop(id); // forgets the kind, which decides what camera and screen this person gets
+    if (kind) this.kinds.set(id, kind);
+    const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
+    this.onChange(); // the panel and the share stage pick up the new streams
+    return fresh;
+  }
+
+  private open(id: string, polite: boolean, opts: { answering?: boolean; legacy?: boolean; tagged?: boolean; attempt?: number } = {}): Peer {
     const pc = new RTCPeerConnection({ iceServers: this.ice });
     const peer: Peer = {
       id,
       pc,
       polite,
+      gen: makeGen(),
+      tagged: opts.tagged ?? false,
+      legacy: opts.legacy ?? false,
+      answering: opts.answering ?? false,
+      answerPending: false,
+      attempt: opts.attempt ?? 0,
+      wasConnected: false,
+      restarted: false,
+      offerRepeats: 0,
       makingOffer: false,
       ignoreOffer: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
@@ -498,22 +601,24 @@ export class MeshTransport implements MediaTransport {
       try {
         peer.makingOffer = true;
         await pc.setLocalDescription();
-        this.onSignalOut(id, { description: pc.localDescription });
+        this.send(peer, { description: pc.localDescription });
+        this.armOfferWatch(peer);
       } catch (err) {
-        console.warn('could not offer a call to', id, err);
+        if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
       } finally {
         peer.makingOffer = false;
       }
     };
     // Both sides add the same four slots and both want to offer at once. When the polite side's offer is rolled back, Chrome
     // answers the other offer with new slots instead of the ones it added, which leaves two sets and breaks the screen slots.
-    // So the polite side waits to answer first, and offers on its own only if nothing arrives.
+    // So the polite side waits to answer first, and offers on its own only if nothing arrives. A connection built to follow
+    // the other side's rebuild waits the same way, whichever side it is.
     pc.onnegotiationneeded = () => {
-      if (polite && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void offer(), FIRST_OFFER_WAIT_MS);
+      if ((polite || peer.answering) && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void offer(), FIRST_OFFER_WAIT_MS);
       else void offer();
     };
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate) this.onSignalOut(id, { candidate });
+      if (candidate) this.send(peer, { candidate });
     };
     pc.ontrack = ({ track, transceiver }) => {
       const slot = this.slotOf(peer, transceiver);
@@ -538,7 +643,15 @@ export class MeshTransport implements MediaTransport {
           peer.lost = true;
           this.onChange();
         }, LOST_AFTER_MS);
+        this.armWatchdog(peer);
       } else if (state === 'connected' || state === 'completed') {
+        // It is up: the first check is no longer needed, and a later drop starts its own count.
+        clearTimeout(peer.retryTimer);
+        peer.retryTimer = undefined;
+        this.rebuilds.remove(peer.id); // it came up while it waited its turn
+        peer.wasConnected = true;
+        peer.attempt = 0;
+        peer.restarted = false;
         // Settings made before the connection was negotiated may not have taken: set them again once it is up.
         if (!peer.tuned) {
           peer.tuned = true;
@@ -551,6 +664,85 @@ export class MeshTransport implements MediaTransport {
       }
       this.onChange();
     };
+    this.armWatchdog(peer);
+    return peer;
+  }
+
+  /**
+   * Only the offering (impolite) side looks after a call that does not come up; the polite side follows its rebuilds. The
+   * check runs after 6 s, then 12, 24 and 24 s, and stops after 4 tries.
+   */
+  private armWatchdog(peer: Peer) {
+    if (peer.polite || peer.retryTimer !== undefined) return;
+    peer.retryTimer = window.setTimeout(() => this.watchdog(peer), retryDelay(peer.attempt, Math.random()));
+  }
+
+  private watchdog(peer: Peer) {
+    peer.retryTimer = undefined;
+    if (this.peers.get(peer.id) !== peer) return;
+    const step = watchdogStep({
+      ice: peer.pc.iceConnectionState,
+      polite: peer.polite,
+      attempt: peer.attempt,
+      wasConnected: peer.wasConnected,
+      restarted: peer.restarted,
+      hasRemote: !!peer.pc.remoteDescription,
+      legacy: peer.legacy,
+    });
+    if (step === 'ok') {
+      peer.attempt = 0;
+      peer.restarted = false;
+    } else if (step === 'restart') {
+      peer.restarted = true;
+      peer.attempt++;
+      peer.pc.restartIce();
+      this.armWatchdog(peer);
+    } else if (step === 'rebuild') {
+      this.rebuilds.push(peer.id);
+      this.drainRebuilds();
+    }
+  }
+
+  /**
+   * An offer on a call that is already up (its own tracks, an ICE restart) can be lost like any message, and nothing else
+   * looks at it: the connection stays up, so the connect watchdog is quiet. If it is still unanswered after the usual wait,
+   * send the very same offer again: no new tag and no rollback, so the other side answers it as it answers any offer.
+   * Before the call is up, or before there is a remote description, the connect watchdog and the follow rules own the recovery.
+   */
+  private armOfferWatch(peer: Peer) {
+    if (peer.offerWatch !== undefined) return;
+    peer.offerWatch = window.setTimeout(() => {
+      peer.offerWatch = undefined;
+      if (this.peers.get(peer.id) !== peer) return;
+      const pc = peer.pc;
+      if (pc.signalingState !== 'have-local-offer') {
+        peer.offerRepeats = 0;
+        return;
+      }
+      const up = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+      if (!up || !pc.remoteDescription || peer.offerRepeats >= MAX_REBUILDS) return;
+      peer.offerRepeats++;
+      this.send(peer, { description: pc.localDescription });
+      this.armOfferWatch(peer);
+    }, retryDelay(peer.offerRepeats, Math.random()));
+  }
+
+  private drainRebuilds() {
+    if (this.drainTimer !== undefined) return;
+    const run = () => {
+      this.drainTimer = undefined;
+      for (const id of this.rebuilds.due(Date.now())) {
+        const peer = this.peers.get(id);
+        if (!peer) continue;
+        // It may have connected while it waited: look again before closing a call that works.
+        const ice = peer.pc.iceConnectionState;
+        if (ice === 'connected' || ice === 'completed') continue;
+        peer.attempt++;
+        this.rebuild(id, { answering: false });
+      }
+      if (this.rebuilds.size > 0) this.drainTimer = window.setTimeout(run, 250);
+    };
+    this.drainTimer = window.setTimeout(run, 0);
   }
 
   private attachAudio(peer: Peer) {
@@ -621,6 +813,9 @@ export class MeshTransport implements MediaTransport {
     this.peers.delete(id);
     clearTimeout(peer.lostTimer);
     clearTimeout(peer.offerTimer);
+    clearTimeout(peer.retryTimer);
+    clearTimeout(peer.offerWatch);
+    this.rebuilds.remove(id);
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = null;
     peer.pc.close();
     peer.source?.disconnect();
