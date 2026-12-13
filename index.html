@@ -20,17 +20,19 @@
         <div id="minimapRoom" aria-hidden="true"></div>
         <div id="topright">
           <div id="modes" class="pill">
-            <button id="micBtn" class="icon off" aria-pressed="false" title="Microphone (M)" aria-label="Microphone"></button>
-            <button id="camBtn" class="icon off" aria-pressed="false" title="Camera (C)" aria-label="Camera"></button>
+            <div id="meGroup" class="pill">
+              <button id="micBtn" class="icon off" aria-pressed="false" title="Microphone (M)" aria-label="Microphone"></button>
+              <button id="camBtn" class="icon off" aria-pressed="false" title="Camera (C)" aria-label="Camera"></button>
+            </div>
             <span class="sep"></span>
-            <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
-            <button id="characterBtn" title="Change your character">Character</button>
-            <button id="statusBtn" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
-            <button id="petsBtn" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
-            <button id="arenaBtn" title="Office Arena: a round-based team game in the office">Arena</button>
-            <button id="adminBtn" title="Office admin" hidden>Admin</button>
-            <button id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" title="More: the buttons that do not fit" hidden>More ▾</button>
-            <div id="moreMenu" role="menu" aria-label="More" hidden></div>
+            <div id="placesGroup" class="pill">
+              <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
+              <button id="characterBtn" title="Change your character">Character</button>
+              <button id="statusBtn" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
+              <button id="petsBtn" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
+              <button id="arenaBtn" title="Office Arena: a round-based team game in the office">Arena</button>
+              <button id="adminBtn" title="Office admin" hidden>Admin</button>
+            </div>
           </div>
           <div id="viewToggle" class="pill" role="group" aria-label="View">
             <button data-mode="2d" aria-pressed="false" title="Top-down view (Tab)">2D</button>

@@ -58,7 +58,7 @@ export function jamCardSide(
   return current;
 }
 
-// ---- The right column, the bottom band and the narrow-bar "More" menu (ui-quality step 2a) -------------------------------
+// ---- The right column, the bottom band and the narrow top bar (ui-quality step 2a) -------------------------------
 // Pure sizes only: src/hudZones.ts measures the page, calls these and writes the results as --hud-* custom properties.
 
 /** The distance kept between the overlay and the page edge. */
@@ -72,8 +72,14 @@ export const SIDE_SLOT_MIN_H = 200;
  * an open side panel cannot both fit, the notice wins and the panel scrolls in what is left.
  */
 export const NOTICE_MIN_H = 96;
-/** Below this page width the top bar moves buttons into a "More" menu; from it, nothing moves. */
-export const BAR_MORE_BELOW = 1100;
+/**
+ * Below this page width the top bar is two rows sorted by meaning: mic, camera and the 2D/3D switch on top; Desk, Character, Status,
+ * Pets, Arena and Admin below. From it the bar looks as it always did (one actions pill, then the 2D/3D switch). src/style.css has the
+ * same number in its media query (tests/unit/hud-css.test.ts checks they agree).
+ */
+export const BAR_SPLIT_BELOW = 1150;
+/** The Status button gives way first: its width (border box, in CSS pixels) never goes past this, the label ends in an ellipsis. Same number in src/style.css. */
+export const STATUS_BTN_MAX_W = 120;
 
 /** The page-edge box of the first-person minimap, exactly what drawMinimap paints (frame included): x4 scale, 16 px from the right and top, 3 px frame. */
 export function minimapBox(viewW: number, mapW: number, mapH: number): Box {
@@ -113,69 +119,52 @@ export function barMaxWidth(viewW: number, peopleW: number): number {
   return Math.max(0, viewW - 2 * HUD_INSET - peopleW - 2 * HUD_GAP - PILLS_MIN_W);
 }
 
-/** The buttons of the actions pill, in page order. */
-export type BarButtonId = 'mic' | 'cam' | 'desk' | 'character' | 'status' | 'pets' | 'arena' | 'admin';
-/** The ones the More menu may take, in the order they move. */
-export type BarMovable = 'admin' | 'arena' | 'pets';
-const MOVE_ORDER: readonly BarMovable[] = ['admin', 'arena', 'pets'];
-/** Where the separator sits in the pill (after the camera button). */
-const PILL_ORDER: readonly (BarButtonId | 'sep')[] = ['mic', 'cam', 'sep', 'desk', 'character', 'status', 'pets', 'arena', 'admin'];
-
-export interface BarOverflowInput {
+export interface BarLayoutInput {
   viewW: number;
-  admin: boolean;
-  /** Measured width of every button. Status changes with its label, so measure it; the Admin width is ignored for a plain user. */
-  widths: Record<BarButtonId, number>;
-  /** The separator's width with its margins. */
-  separatorW: number;
-  /** The More button's own width (it is part of the pill while anything is moved). */
-  moreW: number;
-  /** Gap between the pill's children. */
-  gap: number;
-  /** The pill's padding and borders, both sides together. */
-  padding: number;
   /** --hud-bar-max-w. */
   barMaxW: number;
+  /** One bar row's height. */
+  rowH: number;
+  /**
+   * The measured widths. From BAR_SPLIT_BELOW the one actions pill is `modesW` (the two groups are not boxes then: `meW` and `placesW`
+   * read 0); below it the two groups are the pills `meW` (mic, camera) and `placesW` (Desk ... Admin) and `modesW` reads 0.
+   */
+  modesW: number;
+  meW: number;
+  placesW: number;
+  /** The 2D/3D switch. */
+  toggleW: number;
 }
-export interface BarOverflow {
-  /** Which buttons are in the More menu, in the order they moved. */
-  moved: BarMovable[];
-  /** Whether the pill, on one line, is within the bar's max width. False after everything movable moved means the sweep should flag it. */
+export interface BarLayout {
+  /** Below BAR_SPLIT_BELOW: the two groups are two pills. */
+  split: boolean;
+  rows: number;
+  /** The bar's height: the rows and the gaps between them. */
+  height: number;
+  /** Whether every row is within the bar's max width. */
   fits: boolean;
-  /** The pill's width with these buttons moved (More button included). */
-  pillW: number;
-}
-
-function pillWidth(input: BarOverflowInput, moved: readonly BarMovable[]): number {
-  const parts: number[] = [];
-  for (const id of PILL_ORDER) {
-    if (id === 'sep') parts.push(Math.max(0, input.separatorW));
-    else if (id === 'admin' && !input.admin) continue;
-    else if ((id === 'admin' || id === 'arena' || id === 'pets') && moved.includes(id)) continue;
-    else parts.push(Math.max(0, input.widths[id]));
-  }
-  if (moved.length) parts.push(Math.max(0, input.moreW));
-  const gaps = Math.max(0, parts.length - 1) * Math.max(0, input.gap);
-  return parts.reduce((a, b) => a + b, 0) + gaps + Math.max(0, input.padding);
 }
 
 /**
- * The narrow-bar rule, the one place that decides what goes into the More menu. Below BAR_MORE_BELOW the buttons Admin, Arena and
- * Pets move (in that order, only as many as needed) until the pill fits on one line within the bar's max width; mic, camera, Desk,
- * Character and Status never move. From BAR_MORE_BELOW nothing moves. Swap this function (and its tests) to change the rule.
+ * The narrow-bar rule, the one place that decides how the top bar is arranged. Below BAR_SPLIT_BELOW it is two rows by meaning (row 1:
+ * mic, camera and the 2D/3D switch; row 2: the places and panels), the second always starting a new line; from it, one actions pill
+ * and the 2D/3D switch that wrap only when they do not fit. Nothing is hidden. Swap this function (and the media query) to change it.
  */
-export function barOverflow(input: BarOverflowInput): BarOverflow {
-  const moved: BarMovable[] = [];
-  const room = Math.max(0, input.barMaxW);
-  const candidates = MOVE_ORDER.filter((id) => id !== 'admin' || input.admin);
-  if (input.viewW < BAR_MORE_BELOW) {
-    for (const id of candidates) {
-      if (pillWidth(input, moved) <= room) break;
-      moved.push(id);
-    }
-  }
-  const pillW = pillWidth(input, moved);
-  return { moved, fits: pillW <= room, pillW };
+export function barLayout(input: BarLayoutInput): BarLayout {
+  const pos = (n: number) => Math.max(0, n);
+  const room = pos(input.barMaxW);
+  const split = input.viewW < BAR_SPLIT_BELOW;
+  const items = split ? [pos(input.meW), pos(input.toggleW)] : [pos(input.modesW), pos(input.toggleW)];
+  const rows = barRows(items, room, HUD_GAP);
+  const widths = rows.map((r) => r.reduce((sum, i) => sum + items[i], 0) + (r.length - 1) * HUD_GAP);
+  if (split) widths.push(pos(input.placesW));
+  const count = widths.length;
+  return {
+    split,
+    rows: count,
+    height: count * pos(input.rowH) + Math.max(0, count - 1) * HUD_GAP,
+    fits: widths.every((w) => w <= room),
+  };
 }
 
 export interface HudReservesInput {
@@ -187,10 +176,11 @@ export interface HudReservesInput {
   mapH: number;
   /** Measured width of the people list (capped at 240 by the style sheet). */
   peopleW: number;
-  /** The actions pill's width after barOverflow, and the 2D/3D switch's width. */
-  pillW: number;
+  /** The top bar's measured widths (see BarLayoutInput) and one bar row's height. */
+  modesW: number;
+  meW: number;
+  placesW: number;
   viewToggleW: number;
-  /** One bar row's height. */
   barRowH: number;
   chatH: number;
   /** The music card: which side it sits on and its height, or null when it is not shown. */
@@ -233,8 +223,9 @@ export function hudReserves(input: HudReservesInput): HudReserves {
   const pos = (n: number) => Math.max(0, n);
   const barMaxW = barMaxWidth(input.viewW, input.peopleW);
   const minimapRoomH = input.view === '3d' ? (() => { const b = minimapBox(input.viewW, input.mapW, input.mapH); return pos(b.y + b.h - HUD_INSET); })() : 0;
-  const rows = barRows([input.pillW, input.viewToggleW], barMaxW, gap).length;
-  const barH = rows * pos(input.barRowH) + Math.max(0, rows - 1) * gap;
+  const bar = barLayout({ viewW: input.viewW, barMaxW, rowH: input.barRowH, modesW: input.modesW, meW: input.meW, placesW: input.placesW, toggleW: input.viewToggleW });
+  const rows = bar.rows;
+  const barH = bar.height;
   const slotTop = HUD_INSET + (minimapRoomH > 0 ? minimapRoomH + gap : 0) + barH + gap;
 
   const cardH = input.card ? pos(input.card.h) : 0;

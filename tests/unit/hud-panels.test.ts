@@ -144,13 +144,4 @@ describe('the side owner (the one source of "a side panel is open")', () => {
     p.close('status');
     expect(n).toBe(1);
   });
-
-  it('Esc puts focus on the More button when the opener moved into the menu', () => {
-    const { p, byId } = setup();
-    (byId('petsBtn') as unknown as FakeEl).classes.add('moved');
-    p.open('pets');
-    p.escape();
-    expect((byId('moreBtn') as unknown as FakeEl).focused).toBe(true);
-    expect((byId('petsBtn') as unknown as FakeEl).focused).toBe(false);
-  });
 });

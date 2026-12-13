@@ -295,30 +295,30 @@ select {
 
 /* The top bar: two separate pills at the top right (actions, then the 2D/3D switch), kept short so the area name in the middle stays visible. */
 #topright { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: var(--hud-bar-max-w, 100%); }
-/* The bar's second row is empty beside the 2D/3D switch: only the two pills (the More menu is inside #modes) take clicks, so the call panel below stays reachable. */
+/* The bar's second row is empty beside the 2D/3D switch: only the pills take clicks, so the call panel below stays reachable. */
 #topright { pointer-events: none; }
 #topright > * { pointer-events: auto; }
+/* #modes is not a box below 1150 px, so its two pills take the clicks themselves (pointer-events is inherited). */
+#modes > .pill { pointer-events: auto; }
 #modes { position: relative; }
-#modes > .moved { display: none; }
-/* The "More" menu of the narrow bar: a small popover under the More button. It lifts the bar above the side panel while open. */
-#topright:has(#moreBtn[aria-expanded='true']) { z-index: var(--z-tip); }
-#moreBtn { white-space: nowrap; }
-#moreMenu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--z-tip);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 150px;
-  padding: 6px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+/* From 1150 px the bar is one actions pill: its two groups (mic and camera; Desk to Admin) are not boxes, their buttons sit in the pill. */
+#meGroup, #placesGroup { display: contents; }
+/* The Status button gives way first: a long status ends in an ellipsis (the whole text is in its tooltip, the Status panel and the people list). */
+#statusBtn { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#statusBtn .dot { vertical-align: baseline; }
+/* Below 1150 px (BAR_SPLIT_BELOW in src/hudLayout.ts) the bar is two rows by meaning: mic, camera and the 2D/3D switch on top; Desk, Character,
+   Status, Pets, Arena and Admin below. The same buttons, the groups only turn into pills; this changes display, order and flex, no offsets. */
+@media (max-width: 1149px) {
+  #topright { row-gap: 0; }
+  #modes { display: contents; }
+  #modes > .sep { display: none; }
+  #meGroup, #placesGroup { display: flex; }
+  #meGroup { order: 1; }
+  #viewToggle { order: 2; }
+  /* A zero-height line break between the rows (the gap below comes from the margin, so it is one gap, not two). */
+  #topright::after { content: ''; order: 3; flex: 0 0 100%; height: 0; }
+  #placesGroup { order: 4; margin-top: 8px; }
 }
-#moreMenu button { border-radius: var(--radius-sm); text-align: left; }
 .pill {
   display: flex;
   align-items: center;

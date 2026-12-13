@@ -157,9 +157,7 @@ export class HudPanels {
     if (t.kind !== 'side') return false;
     this.close(t.id);
     const btnId = focusTarget(t.id);
-    const opener = btnId ? this.byId(btnId) : null;
-    // An opener that moved into the More menu is not shown: focus goes to the More button instead.
-    const btn = opener && opener.classList.contains('moved') ? this.byId('moreBtn') : opener;
+    const btn = btnId ? this.byId(btnId) : null;
     if (btn && !btn.hidden) {
       btn.focus({ preventScroll: true });
       // Space jumps and Enter opens the chat as before: the button must not take them as a press.

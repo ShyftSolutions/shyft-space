@@ -1269,7 +1269,7 @@ function renderPeople() {
     const dot = Object.assign(document.createElement('i'), {});
     dot.style.background = p.look.shirt;
     const state = statusBadge(p.status);
-    const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name });
+    const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name, title: p.name });
     row.append(dot, state, label);
     if (p.mode === '3d') row.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
     const what = [p.status.text, timeLeftText(p.status, Date.now())].filter(Boolean).join(' · ');
@@ -1319,7 +1319,8 @@ function placeZone() {
   if (zone.hidden) return;
   const box = zone.getBoundingClientRect();
   let maxRight = Infinity;
-  for (const id of ['modes', 'viewToggle']) {
+  // Below the split width #modes is not a box (its two groups are), so the groups are measured as well.
+  for (const id of ['modes', 'meGroup', 'placesGroup', 'viewToggle']) {
     const r = $(id).getBoundingClientRect();
     if (r.width > 0 && r.top < box.bottom && r.bottom > box.top) maxRight = Math.min(maxRight, r.left - HUD_GAP);
   }

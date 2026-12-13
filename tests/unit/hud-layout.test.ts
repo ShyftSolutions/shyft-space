@@ -1,7 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_MORE_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, placeMapLabel, zoneLeft,
-  type BarOverflowInput, type HudReservesInput,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, barLayout, barMaxWidth, barRows, canvasBoxes, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, placeMapLabel, zoneLeft,
+  type BarLayoutInput, type HudReservesInput,
 } from '../../src/hudLayout';
 
 describe('zoneLeft (the area name against the actions pill)', () => {
@@ -80,41 +82,56 @@ describe('jamCardSide (the music card against desks)', () => {
   });
 });
 
-// ---- Step 2a: the right column, the bottom band and the narrow-bar "More" menu ----------------------------------------
+// ---- Step 2a: the right column, the bottom band and the narrow top bar ----------------------------------------
 // Measured 2026-12-13 on the step-1 try port (fixtures-2a1.json), CSS pixels.
 const MEASURED_ON = '2026-12-13';
 const BTN = { mic: 38, cam: 38, desk: 60, character: 90, status: 144, pets: 76, arena: 65, admin: 68 };
 const SEP_SPACE = 5; // the separator: 1 px wide + 2 px margin on each side (camBtn ends 466, separator starts 472, ends 473, Desk starts 479)
 const PILL = { gap: 4, padding: 12 /* 5 + 5 padding, 1 + 1 border */ };
-const PILL_W = { admin: 628, plain: 556 }; // measured
+const PILL_W = { admin: 628, plain: 556 }; // measured: the one actions pill from 1150 px
 const TOGGLE_W = 110;
 const BAR_ROW_H = 44.9;
-const PEOPLE_W = { admin: 261, plain2d: 206, plain3d: 224, max: 240 /* review N8: #people is capped at 240 */ };
+// The people list's widest at 1024: 261 was measured, the style sheet keeps it at 240 (review N8) and below 1150 px at 260 at the most.
+const PEOPLE_W = { admin: 261, plain2d: 206, plain3d: 224, max: 240, narrowMax: 260 };
 const CHAT_H = { plain: 123, admin: 143.3, tall: 260 };
 const HELP_H = 80.5, BUILD_H = 36.9;
 const BOTTOM_RIGHT_H = BUILD_H + 8 + HELP_H;
-// The More button was measured at 77 px on 2026-12-13 (review N5; the first estimate was 62). Not in the fixtures (estimates for tests
-// only): the music card and one notice.
-const MORE_W = 77, CARD_H = 130, NOTICE_H = 56;
+// Estimates for tests only: the music card and one notice.
+const CARD_H = 130, NOTICE_H = 56;
 const MAP = { w: 40, h: 30 }; // a 160 x 120 minimap
 const stack = (n: number) => (n ? n * NOTICE_H + (n - 1) * 6 : 0);
 
-const overflowInput = (viewW: number, role: 'admin' | 'plain', peopleW: number, over: Partial<BarOverflowInput> = {}): BarOverflowInput => ({
-  viewW,
-  admin: role === 'admin',
-  widths: { ...BTN },
-  separatorW: SEP_SPACE,
-  moreW: MORE_W,
-  gap: PILL.gap,
-  padding: PILL.padding,
-  barMaxW: barMaxWidth(viewW, peopleW),
-  ...over,
-});
+type Role = 'admin' | 'plain';
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+/** The Status button's width for a label: its natural width, never past STATUS_BTN_MAX_W (the style sheet's max-width). */
+const statusW = (natural: number) => Math.min(natural, STATUS_BTN_MAX_W);
+/** Mic + camera in their own pill (below 1150 px): two buttons, one gap, the padding. */
+const ME_W = BTN.mic + BTN.cam + PILL.gap + PILL.padding;
+/** Desk ... Admin in their own pill (below 1150 px). */
+const placesW = (role: Role, status: number) => {
+  const parts = [BTN.desk, BTN.character, statusW(status), BTN.pets, BTN.arena, ...(role === 'admin' ? [BTN.admin] : [])];
+  return sum(parts) + (parts.length - 1) * PILL.gap + PILL.padding;
+};
+/** The one actions pill (from 1150 px): everything, the separator between the groups; the Status label shows in full (it is wide enough there). */
+const modesW = (role: Role, status = BTN.status) => {
+  const parts = [BTN.mic, BTN.cam, SEP_SPACE, BTN.desk, BTN.character, status, BTN.pets, BTN.arena, ...(role === 'admin' ? [BTN.admin] : [])];
+  return sum(parts) + (parts.length - 1) * PILL.gap + PILL.padding;
+};
+
+/** What the page measures at `viewW`: the one pill from the split width up, the two groups below it (the other reads 0: display: contents). */
+const barInput = (viewW: number, role: Role, peopleW: number, status = BTN.status, over: Partial<BarLayoutInput> = {}): BarLayoutInput => {
+  const split = viewW < BAR_SPLIT_BELOW;
+  return {
+    viewW, barMaxW: barMaxWidth(viewW, peopleW), rowH: BAR_ROW_H, toggleW: TOGGLE_W,
+    modesW: split ? 0 : modesW(role, status), meW: split ? ME_W : 0, placesW: split ? placesW(role, status) : 0,
+    ...over,
+  };
+};
 
 describe(`fixtures (measured ${MEASURED_ON}) agree with the pill width formula`, () => {
   it('rebuilds the measured 628 (admin) and 556 (plain) from the button widths', () => {
-    expect(barOverflow(overflowInput(2000, 'admin', 261)).pillW).toBe(PILL_W.admin);
-    expect(barOverflow(overflowInput(2000, 'plain', 206)).pillW).toBe(PILL_W.plain);
+    expect(modesW('admin')).toBe(PILL_W.admin);
+    expect(modesW('plain')).toBe(PILL_W.plain);
   });
 });
 
@@ -151,89 +168,77 @@ describe('barRows (the top-right bar wraps like a flex row)', () => {
   });
 });
 
-describe('barOverflow (the narrow-bar More menu: the one place that decides)', () => {
-  it('moves Admin, Arena and Pets at 1024 for an admin with a 261 px people list, and the pill then fits', () => {
-    const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin)); // bar room 515
-    expect(r.moved).toEqual(['admin', 'arena', 'pets']);
+describe('barLayout (the top bar: two rows by meaning below 1150 px, the one pill from it)', () => {
+  const LONG_STATUS = 190; // "In a meeting · 60m": the natural width of the label, which the style sheet cuts at STATUS_BTN_MAX_W
+  it('1024 admin, a 260 px people list (three long names) and "In a meeting · 60m": two rows, each within its room', () => {
+    const input = barInput(1024, 'admin', PEOPLE_W.narrowMax, LONG_STATUS);
+    const r = barLayout(input);
+    expect(input.barMaxW).toBe(516);
+    expect(r.split).toBe(true);
+    expect(r.rows).toBe(2);
     expect(r.fits).toBe(true);
-    // mic 38 + cam 38 + sep 5 + Desk 60 + Character 90 + Status 144 + More 77 = 452, 6 gaps of 4, 12 of padding
-    expect(r.pillW).toBe(488);
-    expect(r.pillW).toBeLessThanOrEqual(515);
+    // row 1: mic + camera + the 2D/3D switch; row 2: Desk, Character, Status (cut at 120), Pets, Arena, Admin
+    expect(input.meW + 8 + input.toggleW).toBeLessThanOrEqual(input.barMaxW);
+    expect(input.placesW).toBe(60 + 90 + 120 + 76 + 65 + 68 + 5 * 4 + 12);
+    expect(input.placesW).toBeLessThanOrEqual(input.barMaxW);
+    expect(r.height).toBe(2 * BAR_ROW_H + 8);
   });
-  it('moves the same three for an admin whose people list is at its 240 px maximum', () => {
-    // room 536: with only Admin moved the pill is 622, with Admin and Arena 553: both still too wide
-    expect(barOverflow(overflowInput(1024, 'admin', PEOPLE_W.max)).moved).toEqual(['admin', 'arena', 'pets']);
+  it('without the Status cap the same admin row would not fit (the cap is what makes it)', () => {
+    const uncapped = barInput(1024, 'admin', PEOPLE_W.narrowMax, LONG_STATUS, { placesW: placesW('admin', 120) - 120 + LONG_STATUS });
+    expect(barLayout(uncapped).fits).toBe(false);
   });
-  it('moves only Admin and Arena for an admin with the short 206 px list (room 570, the pill is 568 after two)', () => {
-    const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.plain2d));
-    expect(r.moved).toEqual(['admin', 'arena']);
-    expect(r.pillW).toBe(568);
-    expect(r.fits).toBe(true);
+  it('is two rows for a plain user too, and the plain "Status" label (84 px) needs less than the admin row', () => {
+    for (const people of [PEOPLE_W.plain2d, PEOPLE_W.plain3d, PEOPLE_W.max, PEOPLE_W.narrowMax]) {
+      const r = barLayout(barInput(1024, 'plain', people, 84));
+      expect([r.split, r.rows, r.fits]).toEqual([true, 2, true]);
+    }
+    expect(placesW('plain', 84)).toBeLessThan(placesW('admin', 84));
+    expect(placesW('admin', 84)).toBe(475);
   });
-  it('moves nothing for a plain user at 1024 with a 206 px people list: the 556 px pill fits the 570 px room', () => {
-    const r = barOverflow(overflowInput(1024, 'plain', PEOPLE_W.plain2d));
-    expect(r.moved).toEqual([]);
-    expect(r.pillW).toBe(PILL_W.plain);
-    expect(r.fits).toBe(true);
+  it('splits at exactly BAR_SPLIT_BELOW: 1149 is two rows, 1150 is the one pill', () => {
+    expect(BAR_SPLIT_BELOW).toBe(1150);
+    const narrow = barLayout(barInput(1149, 'admin', PEOPLE_W.admin));
+    expect([narrow.split, narrow.rows]).toEqual([true, 2]);
+    const wide = barInput(1150, 'admin', PEOPLE_W.admin);
+    expect(wide.modesW).toBe(PILL_W.admin);
+    const r = barLayout(wide); // room 1150 - 248 - 261 = 641: the pill (628) fits, the switch does not fit beside it
+    expect([r.split, r.rows]).toEqual([false, 2]);
+    expect(barLayout(barInput(1150, 'plain', PEOPLE_W.plain2d))).toMatchObject({ split: false, rows: 1, fits: true }); // room 696 >= 556 + 8 + 110
   });
-  it('moves Arena and Pets for a plain user in first person at 1024 (224 px list: room 552, Arena alone leaves 553)', () => {
-    const r = barOverflow(overflowInput(1024, 'plain', PEOPLE_W.plain3d));
-    expect(r.moved).toEqual(['arena', 'pets']);
-    expect(r.fits).toBe(true);
-  });
-  it('moves Arena and Pets for a plain user with a 240 px list', () => {
-    expect(barOverflow(overflowInput(1024, 'plain', PEOPLE_W.max)).moved).toEqual(['arena', 'pets']);
-  });
-  it('moves nothing at 1280 and 1440, for either kind of user', () => {
+  it('is one row at 1280 and 1440, for either kind of user', () => {
     for (const viewW of [1280, 1440]) {
       for (const role of ['admin', 'plain'] as const) {
-        const r = barOverflow(overflowInput(viewW, role, PEOPLE_W.admin));
-        expect(r.moved).toEqual([]);
-        expect(r.fits).toBe(true);
+        const r = barLayout(barInput(viewW, role, PEOPLE_W.admin));
+        expect(r).toMatchObject({ split: false, rows: 1, fits: true, height: BAR_ROW_H });
       }
     }
   });
-  it('switches on exactly at BAR_MORE_BELOW: 1099 moves, 1100 does not', () => {
-    expect(BAR_MORE_BELOW).toBe(1100);
-    const narrow = barOverflow(overflowInput(1099, 'admin', PEOPLE_W.admin)); // room 590
-    expect(narrow.moved).toEqual(['admin', 'arena']);
-    expect(narrow.fits).toBe(true);
-    const wide = barOverflow(overflowInput(1100, 'admin', PEOPLE_W.admin)); // room 591 < 628
-    expect(wide.moved).toEqual([]);
+  it('reports the real result for an admin with a wide list just above the split: the wrap the page already had', () => {
+    const r = barLayout(barInput(1160, 'admin', PEOPLE_W.admin)); // room 651: pill 628, switch on the second row
+    expect([r.rows, r.fits]).toEqual([2, true]);
   });
-  it('reports the real result at 1100 for an admin with a wide list: nothing moves and the pill is 37 px wider than its room', () => {
-    // The rule says nothing moves from 1100 px, but 1100 - 248 - 261 = 591 < 628. The pill (nowrap) then runs 37 px into the
-    // 200 px kept free for the area-name pills. It only fits from 876 + the people width (1137 px for 261, 1116 for 240).
-    const r = barOverflow(overflowInput(1100, 'admin', PEOPLE_W.admin));
+  it('counts a third row when even the top row does not fit (a very small window), and never loses a button', () => {
+    const r = barLayout(barInput(500, 'admin', PEOPLE_W.admin));
+    expect(r.rows).toBe(3);
     expect(r.fits).toBe(false);
-    expect(r.pillW - overflowInput(1100, 'admin', PEOPLE_W.admin).barMaxW).toBe(37);
-    expect(barOverflow(overflowInput(1137, 'admin', PEOPLE_W.admin)).fits).toBe(true);
-    expect(barOverflow(overflowInput(1116, 'admin', PEOPLE_W.max)).fits).toBe(true);
+    expect(r.height).toBe(3 * BAR_ROW_H + 2 * 8);
   });
-  it('never moves mic, camera, Desk, Character or Status; says it does not fit when a long Status label needs more than is left', () => {
-    const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin, { widths: { ...BTN, status: 260 } }));
-    expect(r.moved).toEqual(['admin', 'arena', 'pets']);
-    expect(r.fits).toBe(false);
-    // 38 + 38 + 5 + 60 + 90 + 260 + 77 = 568, 6 gaps of 4, 12 padding
-    expect(r.pillW).toBe(604);
-    for (const kept of ['mic', 'cam', 'desk', 'character', 'status']) expect(r.moved).not.toContain(kept);
-  });
-  it('stops moving as soon as the pill fits: a medium Status label moves fewer buttons than a long one', () => {
-    const a = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin, { widths: { ...BTN, status: 80 } }));
-    expect(a.moved).toEqual(['admin', 'arena']); // 637 - 64 = 573 too wide; 568 - 64 = 504 fits 515
-    expect(a.fits).toBe(true);
-  });
-  it('ignores the Admin button for a plain user even if a width is measured for it', () => {
-    expect(barOverflow(overflowInput(2000, 'plain', 206, { widths: { ...BTN, admin: 999 } })).pillW).toBe(PILL_W.plain);
-  });
-  it('never returns a negative width, and does not crash with no room', () => {
+  it('never returns a negative height, and does not crash with no room or no measurements', () => {
     for (const barMaxW of [0, -40, 5]) {
-      const r = barOverflow(overflowInput(1024, 'admin', 261, { barMaxW }));
-      expect(r.pillW).toBeGreaterThanOrEqual(0);
-      expect(r.fits).toBe(false);
-      expect(r.moved).toEqual(['admin', 'arena', 'pets']);
+      for (const viewW of [1024, 1400]) {
+        const r = barLayout(barInput(viewW, 'admin', 261, BTN.status, { barMaxW }));
+        expect(r.height).toBeGreaterThanOrEqual(0);
+        expect(r.rows).toBeGreaterThan(0);
+        expect(r.fits).toBe(false);
+      }
     }
+    expect(barLayout({ viewW: 1024, barMaxW: 500, rowH: 0, modesW: 0, meW: 0, placesW: 0, toggleW: 0 }).height).toBe(8);
     expect(barMaxWidth(300, 261)).toBe(0);
+  });
+  it('the Status cap and the split width are the numbers the style sheet uses', () => {
+    const css = fs.readFileSync(path.join(__dirname, '../../src/style.css'), 'utf8');
+    expect(css).toMatch(new RegExp(`#statusBtn\\s*\\{[^}]*max-width:\\s*${STATUS_BTN_MAX_W}px`));
+    expect(css).toContain(`@media (max-width: ${BAR_SPLIT_BELOW - 1}px)`);
   });
 });
 
@@ -246,7 +251,6 @@ describe('barMaxWidth', () => {
 
 // ---- hudReserves ----------------------------------------------------------------------------------------------------
 
-type Role = 'admin' | 'plain';
 type Card = 'left' | 'right' | null;
 const peopleFor = (role: Role, view: '2d' | '3d') => (role === 'admin' ? PEOPLE_W.admin : view === '3d' ? PEOPLE_W.plain3d : PEOPLE_W.plain2d);
 
@@ -254,10 +258,11 @@ const peopleFor = (role: Role, view: '2d' | '3d') => (role === 'admin' ? PEOPLE_
 // handles every mix, so `sideOpen` can be given.
 function scenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', card: Card, notices: number, chatH?: number, peopleW?: number, sideOpen = card !== 'right') {
   const people = peopleW ?? peopleFor(role, view);
-  const bar = barOverflow(overflowInput(viewW, role, people));
+  const barIn = barInput(viewW, role, people);
+  const bar = barLayout(barIn);
   const input: HudReservesInput = {
     viewW, viewH, view, mapW: MAP.w, mapH: MAP.h,
-    peopleW: people, pillW: bar.pillW, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
+    peopleW: people, modesW: barIn.modesW, meW: barIn.meW, placesW: barIn.placesW, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
     chatH: chatH ?? (role === 'admin' ? CHAT_H.admin : CHAT_H.plain),
     card: card ? { side: card, h: CARD_H } : null,
     bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 0,
@@ -371,7 +376,7 @@ describe('hudReserves: a knock, a ring or a wave always shows in full (review F1
   // The five rows of the review, with its numbers: chat 62, corner column 125, one 80 px notice, no side panel open (so the card is on
   // the right). Before the fix the box was 42, 0, 37, 0, 0 and 0 px tall.
   const row = (viewW: number, viewH: number, view: '2d' | '3d', cardH: number | null, people = 224): HudReservesInput => ({
-    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, pillW: PILL_W.plain, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
+    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, modesW: viewW < BAR_SPLIT_BELOW ? 0 : PILL_W.plain, meW: viewW < BAR_SPLIT_BELOW ? ME_W : 0, placesW: viewW < BAR_SPLIT_BELOW ? placesW('plain', BTN.status) : 0, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
     chatH: 62, card: cardH === null ? null : { side: 'right', h: cardH }, bottomRightH: 125, bottomCentreH: 0, noticesH: 80, sideOpen: false,
   });
   const rows: [string, HudReservesInput][] = [
@@ -429,11 +434,9 @@ describe('hudReserves: a fixed point after one pass (review E8)', () => {
     it(`${w}x${h} ${role} ${view} card ${card ?? 'none'} ${n} notices`, () => {
       const first = scenario(w, h, role, view, card, n);
       // next frame: the bar is re-evaluated against the written --hud-bar-max-w, the notices box is clipped to the written max height
-      const people = peopleFor(role, view);
-      const bar = barOverflow(overflowInput(w, role, people, { barMaxW: first.out.barMaxW }));
-      const second = hudReserves({ ...first.input, pillW: bar.pillW, noticesH: Math.min(stack(n), first.out.noticesMaxH) });
+      const second = hudReserves({ ...first.input, noticesH: Math.min(stack(n), first.out.noticesMaxH) });
       expect(second).toEqual(first.out);
-      const third = hudReserves({ ...first.input, pillW: bar.pillW, noticesH: second.noticesH });
+      const third = hudReserves({ ...first.input, noticesH: second.noticesH });
       expect(third).toEqual(second);
     });
   }
@@ -446,7 +449,7 @@ describe('jamMaxH (the music card never taller than the room above the chat)', (
     // 720 - 16 (top) - 16 (bottom) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 90 (people) = 333
     expect(h).toBe(333);
     const r = hudReserves({
-      viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, pillW: 600, viewToggleW: 80, barRowH: 40,
+      viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, modesW: 600, meW: 0, placesW: 0, viewToggleW: 80, barRowH: 40,
       chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0, sideOpen: false,
     });
     // the left column's zone (people) is 720 - 16 - blReserve tall: exactly the minimum

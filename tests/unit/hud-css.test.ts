@@ -151,8 +151,15 @@ describe('the overlay markup (index.html)', () => {
     expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="buildBtn"[\s\S]*id="help"/);
   });
 
-  it('the More button ends the actions pill, hidden until something moves', () => {
-    expect(html).toMatch(/<button id="adminBtn"[^>]*>Admin<\/button>\s*<button id="moreBtn"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*hidden/);
+  it('the bar is static markup: #modes holds two groups (mic, camera; then Desk to Admin) around the separator, #viewToggle follows it', () => {
+    expect(html).not.toMatch(/id="more/);
+    const bar = html.slice(at('<div id="topright">'), at('data-hud-zone="side"'));
+    expect(bar).toMatch(/<div id="modes"[^>]*>\s*<div id="meGroup"[\s\S]*id="micBtn"[\s\S]*id="camBtn"[\s\S]*<\/div>\s*<span class="sep"><\/span>\s*<div id="placesGroup"/);
+    const places = bar.slice(bar.indexOf('id="placesGroup"'), bar.indexOf('id="viewToggle"'));
+    const order = ['deskBtn', 'characterBtn', 'statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn'].map((id) => places.indexOf(`id="${id}"`));
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(bar).toMatch(/<div id="viewToggle" class="pill" role="group" aria-label="View">/);
   });
 
   it('the music card picks its column by a class only', () => {
@@ -164,14 +171,42 @@ describe('the overlay markup (index.html)', () => {
 
 
 describe('the top bar takes clicks only on its pills (N4)', () => {
-  it('#topright lets clicks through; its two pills (and the More menu inside #modes) take them', () => {
+  it('#topright lets clicks through; its two pills take them, and so do the two groups of #modes (they are the pills below 1150 px)', () => {
     const r = rules(css);
     expect(r.some((x) => x.selector === '#topright' && /pointer-events\s*:\s*none/.test(x.body))).toBe(true);
     expect(r.some((x) => x.selector === '#topright > *' && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
+    expect(r.some((x) => x.selector === '#modes > .pill' && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
   });
-  it('the More menu sits inside #modes, so it inherits the pill\'s clicks', () => {
-    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
-    expect(html).toMatch(/<div id="topright">\s*<div id="modes"[\s\S]*id="moreMenu"[\s\S]*<\/div>\s*<div id="viewToggle"/);
+});
+
+describe('the top bar below 1150 px (two rows by meaning, no menu)', () => {
+  const narrow = () => mediaBlocks(css.slice(Math.max(0, css.indexOf('@media (max-width: 1149px)'))))[0] ?? '';
+  it('has a media block that only changes display, order, flex and margins, never an offset', () => {
+    const block = narrow();
+    expect(block).not.toBe('');
+    for (const r of rules(block)) {
+      expect(r.body, r.selector).not.toMatch(/(^|[;\s{])(top|right|bottom|left|inset|max-height|position)\s*:/);
+    }
+  });
+  it('turns the two groups into pills and #modes into no box of its own; from 1150 px the groups are not boxes', () => {
+    const wide = rules(css).filter((r) => r.selector === '#meGroup, #placesGroup');
+    expect(wide.some((r) => /display\s*:\s*contents/.test(r.body))).toBe(true);
+    const r = rules(narrow());
+    expect(r.some((x) => x.selector === '#modes' && /display\s*:\s*contents/.test(x.body))).toBe(true);
+    expect(r.some((x) => x.selector === '#meGroup, #placesGroup' && /display\s*:\s*flex/.test(x.body))).toBe(true);
+  });
+  it('puts mic and camera first, the 2D/3D switch beside them and the places on a row of their own', () => {
+    const r = rules(narrow());
+    const order = (sel: string) => Number(/order\s*:\s*(\d+)/.exec(r.find((x) => x.selector === sel)?.body ?? '')?.[1]);
+    expect(order('#meGroup')).toBeLessThan(order('#viewToggle'));
+    expect(order('#viewToggle')).toBeLessThan(order('#topright::after'));
+    expect(order('#topright::after')).toBeLessThan(order('#placesGroup'));
+    expect(r.find((x) => x.selector === '#topright::after')?.body).toMatch(/flex\s*:\s*0 0 100%/);
+  });
+  it('the Status button ends in an ellipsis', () => {
+    const body = rules(css).find((x) => x.selector === '#statusBtn')?.body ?? '';
+    expect(body).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(body).toMatch(/overflow\s*:\s*hidden/);
   });
 });
 
