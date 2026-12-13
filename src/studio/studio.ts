@@ -1,7 +1,7 @@
 // The studio controller: holds the design being made, changes it through the pure model, keeps an unfinished design as
 // the member's draft on the server, and saves it as an item. It draws nothing itself (see panel.ts).
 import { describeItemError, type ItemDefinition, type Kind, type Part } from '../../shared/items';
-import { studioDefinitions } from '../items-client';
+import { isMine, madeBy, studioDefinitions } from '../items-client';
 import { api } from '../world-client';
 import * as m from './model';
 import { StudioPanel, type StudioState } from './panel';
@@ -13,11 +13,13 @@ export interface StudioDeps {
   notice(text: string): void;
   /** Runs after an item was saved or deleted, so the builder can pick it up. */
   onItemChanged(id: string | null): void;
+  /** Whether this person is an admin (admins may change any item). */
+  isAdmin(): boolean;
 }
 
 export interface Seed {
   design: m.Design;
-  /** Set when this is the member's own item and a save should change it (a new version) rather than make a copy. */
+  /** Set for any made item: a save then asks to change it (a new version) rather than make a copy. The server decides who may change it. */
   itemId?: string;
   fromHelper?: boolean;
 }
@@ -31,6 +33,8 @@ export class Studio {
   private preview: Preview3D;
   private design: m.Design = m.newDesign('floor');
   private itemId: string | undefined;
+  /** Items this person saved in this session, so their own bar is complete before the list is fetched again. */
+  private savedHere = new Set<string>();
   private fromHelper = false;
   private selected: number | null = 0;
   private undoStack: m.Design[] = [];
@@ -243,6 +247,7 @@ export class Studio {
     this.busy = false;
     if (r.status === 200 || r.status === 201) {
       this.itemId = r.body.item.id;
+      this.savedHere.add(r.body.item.id);
       this.design = sent;
       this.fromHelper = false;
       await api('/api/studio/draft', 'DELETE');
@@ -288,6 +293,17 @@ export class Studio {
     if (this.opened) this.render();
   }
 
+  /** Redraws only the bottom bar (the item list changed), so text being typed in a field is not lost. */
+  refreshBar() {
+    if (this.opened) this.panel.updateBar(this.state());
+  }
+
+  /** Whether this person may change the open item: a new design, their own item, any item for an admin, or one they just saved. */
+  private canChange(): boolean {
+    const id = this.itemId;
+    return id === undefined || this.deps.isAdmin() || this.savedHere.has(id) || isMine(id);
+  }
+
   private async discard() {
     this.undoStack = [];
     this.redoStack = [];
@@ -326,7 +342,7 @@ export class Studio {
     const codes = m.problemsOf(this.design);
     return {
       design: this.design, selected: this.selected, problems: codes.map(describeItemError), codes, notes: this.notes, saveText: this.saveText,
-      editing: !!this.itemId, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, busy: this.busy, fromHelper: this.fromHelper,
+      editing: !!this.itemId, canChange: this.canChange(), ...(this.itemId && madeBy(this.itemId) ? { maker: madeBy(this.itemId) } : {}), canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, busy: this.busy, fromHelper: this.fromHelper,
       ...(helperStatus() === 'on' || helperStatus() === 'unavailable' ? { helper: { status: helperStatus() as 'on' | 'unavailable', working: !!this.helperAbort, cooling: helperCooling(), message: this.helperMessage, noteRead: noteRead() } } : {}),
     };
   }

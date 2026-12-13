@@ -82,6 +82,7 @@ const shareStage = new ShareStage($('shareStage'));
 const studio = new Studio({
   notice: (text) => notice(text, { key: 'studio', ttlMs: 3000 }),
   onItemChanged: (id) => builder.itemSaved(id),
+  isAdmin: () => session.isAdmin,
 });
 const builder = new Builder({
   openStudio: (seed) => void studio.open(seed),
@@ -101,7 +102,7 @@ const builder = new Builder({
     buildBtn.classList.remove('on');
   },
 });
-onItemsChanged(() => builder.refreshPanel());
+onItemsChanged(() => { builder.refreshPanel(); studio.refreshBar(); });
 onHelperStatus(() => studio.refresh());
 // Jam Rooms: the card, the music and the shared player. All of it stays idle until the server says we are inside one.
 const jamMixer = new Mixer();
