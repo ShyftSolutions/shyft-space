@@ -48,17 +48,19 @@
           <div id="builderPanel" class="panel" hidden></div>
         </div>
       </div>
-      <div id="zone" class="panel" aria-live="polite" hidden></div>
-      <div id="areaBanner" class="panel" aria-live="polite" hidden></div>
-      <div id="arenaBanner" class="panel" hidden></div>
+      <!-- The area-name pills: one line (the area name, the room banner or the arena score), then the arena banner and the desk cue. -->
+      <div data-hud-zone="pills">
+        <div id="zone" class="panel" aria-live="polite" hidden></div>
+        <div id="areaBanner" class="panel" aria-live="polite" hidden></div>
+        <div id="arenaBanner" class="panel" hidden></div>
+        <div id="deskCue" class="panel" hidden></div>
+      </div>
+      <div data-hud-zone="call">
+        <div id="callPanel" class="panel" hidden><div id="shareStage" hidden></div></div>
+      </div>
       <div id="arenaHud" hidden></div>
-      <div id="arenaBoard" class="panel" hidden></div>
-      <div id="arenaShop" class="panel" hidden></div>
-      <div id="deskCard" class="panel" hidden></div>
       <div id="playerCard" class="panel" hidden></div>
-      <div id="deskCue" class="panel" hidden></div>
       <div id="careMenu" class="panel" hidden></div>
-      <div id="callPanel" class="panel" hidden><div id="shareStage" hidden></div></div>
       <!-- The bottom band is one grid: the music card (left or right by a class, never moved), the chat, and two small columns. -->
       <div data-hud-zone="bottom">
         <div id="jamCard" class="panel" hidden></div>
@@ -77,9 +79,15 @@
           <div id="help" class="panel"></div>
         </div>
       </div>
-      <div id="lockHint" hidden>
-        <div>Click to look around with the mouse</div>
-        <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
+      <!-- The dialogs (desk card, shop, board) and the lock hint share the free middle; only one shows at a time. -->
+      <div data-hud-zone="centre">
+        <div id="deskCard" class="panel" hidden></div>
+        <div id="arenaShop" class="panel" hidden></div>
+        <div id="arenaBoard" class="panel" hidden></div>
+        <div id="lockHint" hidden>
+          <div>Click to look around with the mouse</div>
+          <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
+        </div>
       </div>
     </div>
 

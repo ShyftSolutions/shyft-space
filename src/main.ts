@@ -1303,9 +1303,13 @@ function renderZone() {
   $('zone').textContent = z && !priv ? z.name : '';
   $('zone').hidden = !z || !!priv;
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
-  const panel = $('callPanel');
-  const pb = panel.hidden ? null : panel.getBoundingClientRect();
-  renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
+  // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
+  const avoid: { x: number; y: number; w: number; h: number }[] = [];
+  for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel')]) {
+    const b = el && !el.hidden ? el.getBoundingClientRect() : null;
+    if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+  }
+  renderer2d.labelAvoid = avoid;
   updateArea(priv, mode);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();

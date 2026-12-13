@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { LOCK_HINT_LINE_H } from '../../src/hudLayout';
 import { Z_SCALE } from '../../src/hudSlots';
 
 const root = path.resolve(__dirname, '../..');
@@ -140,12 +141,12 @@ describe('the overlay markup (index.html)', () => {
   });
 
   it('the six side panels sit in the side slot, in the top-right zone', () => {
-    const slot = html.slice(at('data-hud-zone="side"'), at('<div id="zone"'));
+    const slot = html.slice(at('data-hud-zone="side"'), at('data-hud-zone="pills"'));
     for (const id of ['statusPanel', 'adminPanel', 'arenaPanel', 'petsPanel', 'deskLookPanel', 'builderPanel']) expect(slot, id).toContain(`id="${id}"`);
   });
 
   it('the music card, chat and the two small columns are in the bottom grid; the music card is a direct child of it', () => {
-    const grid = html.slice(at('data-hud-zone="bottom"'), at('id="lockHint"'));
+    const grid = html.slice(at('data-hud-zone="bottom"'), at('data-hud-zone="centre"'));
     for (const id of ['jamCard', 'chat', 'deskHint', 'buildBtn', 'help']) expect(grid, id).toContain(`id="${id}"`);
     expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="deskHint"/);
     expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="buildBtn"[\s\S]*id="help"/);
@@ -160,6 +161,48 @@ describe('the overlay markup (index.html)', () => {
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(bar).toMatch(/<div id="viewToggle" class="pill" role="group" aria-label="View">/);
+  });
+
+  it('the pills, the call panel and the centre dialogs are in their zones, in static markup (ids unchanged)', () => {
+    const zoneOf = (name: string) => {
+      const start = at(`data-hud-zone="${name}"`);
+      expect(start, name).toBeGreaterThan(-1);
+      const next = html.indexOf('data-hud-zone=', start + 10);
+      return html.slice(start, next < 0 ? html.length : next);
+    };
+    const pills = zoneOf('pills');
+    for (const id of ['zone', 'areaBanner', 'arenaBanner', 'deskCue']) expect(pills, id).toContain(`id="${id}"`);
+    expect(at('id="zone"')).toBeLessThan(at('id="areaBanner"'));
+    expect(zoneOf('call')).toContain('id="callPanel"');
+    expect(zoneOf('call')).toContain('id="shareStage"');
+    const centre = html.slice(at('data-hud-zone="centre"'), at('id="join"'));
+    for (const id of ['deskCard', 'arenaShop', 'arenaBoard', 'lockHint']) expect(centre, id).toContain(`id="${id}"`);
+    expect(centre).toMatch(/id="lockHint"[\s\S]*id="invertLook"/);
+  });
+
+  it('the zones read the --hud-* values and the dialogs shrink to the centre zone', () => {
+    const r = rules(css);
+    const body = (sel: string) => r.filter((x) => x.selector === sel).map((x) => x.body).join(';');
+    expect(body('[data-hud-zone="pills"]')).toMatch(/left\s*:\s*var\(--hud-pills-left/);
+    expect(body('[data-hud-zone="pills"]')).toMatch(/width\s*:\s*var\(--hud-pills-w/);
+    expect(body('[data-hud-zone="call"]')).toMatch(/top\s*:\s*var\(--hud-row2-top/);
+    expect(body('[data-hud-zone="call"]')).toMatch(/left\s*:\s*var\(--hud-call-left/);
+    expect(body('[data-hud-zone="call"]')).toMatch(/max-width\s*:\s*var\(--hud-call-max-w/);
+    expect(body('#callPanel')).toMatch(/max-height\s*:\s*var\(--hud-call-max-h/);
+    const centre = body('[data-hud-zone="centre"]');
+    expect(centre).toMatch(/top\s*:\s*var\(--hud-centre-top/);
+    expect(centre).toMatch(/bottom\s*:\s*var\(--hud-bottom-reserve/);
+    expect(body('#arenaShop')).toMatch(/width\s*:\s*min\(460px,\s*100%\)/);
+    expect(body('#arenaBoard')).toMatch(/min-width\s*:\s*min\(420px,\s*100%\)/);
+    expect(body('#shareStage')).toMatch(/var\(--hud-call-max-w/);
+    expect(body('#shareStage .stageFrame')).toMatch(/var\(--hud-call-max-h/);
+  });
+
+  it('the lock hint\'s one-line form is exactly LOCK_HINT_LINE_H high and holds the checkbox on the same row', () => {
+    const one = rules(css).find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint')?.body ?? '';
+    expect(one).toMatch(new RegExp(`(^|[;\\s])height\\s*:\\s*${LOCK_HINT_LINE_H}px`));
+    expect(one).toMatch(/display\s*:\s*flex/);
+    expect(one).toMatch(/white-space\s*:\s*nowrap/);
   });
 
   it('the music card picks its column by a class only', () => {

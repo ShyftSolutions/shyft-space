@@ -146,6 +146,8 @@ export interface BarLayout {
   height: number;
   /** Whether every row is within the bar's max width. */
   fits: boolean;
+  /** The bar's own width: its widest row (what the pills zone must stay clear of). */
+  width: number;
 }
 
 /**
@@ -169,6 +171,7 @@ export function barLayout(input: BarLayoutInput): BarLayout {
     rows: count,
     height: count * pos(input.rowH) + Math.max(0, count - 1) * HUD_GAP,
     fits: widths.every((w) => w <= room),
+    width: Math.max(0, ...widths),
   };
 }
 

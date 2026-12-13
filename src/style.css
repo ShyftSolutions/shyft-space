@@ -56,7 +56,7 @@ html, body {
    zones inside it, so their pieces sit next to each other in the flow instead of being placed by offsets that guess each other's
    size. src/hudZones.ts writes the --hud-* values the zones read. A zone is never given z-index, transform, opacity or a filter (each
    would start a stacking context); the pieces keep their --z-* tokens, which work on flex and grid items. Pieces in a zone are in the
-   flow (not fixed). The call panel, the area pills and the centre dialogs are still placed by their own rules (step 2b). */
+   flow (not fixed). Step 2b adds three more zones: the area pills, the call panel and the centre (desk card, shop, board, lock hint). */
 #hud { position: fixed; inset: 0; pointer-events: none; }
 :where(#hud > *, [data-hud-zone] > *) { pointer-events: auto; }
 [data-hud-zone] { pointer-events: none; }
@@ -80,6 +80,31 @@ html, body {
   grid-template-columns: minmax(260px, 420px) 1fr auto;
   grid-template-areas: "jamL . jamR" "chat centre br";
 }
+/* The area pills: one line (the area name, the room banner or the arena score), then the arena banner and the desk cue, each on one line.
+   Centred on the page when that is free, else as near the middle as the gap between the people list and the right column allows. */
+[data-hud-zone="pills"] {
+  position: absolute; top: 16px; left: var(--hud-pills-left, 16px); width: var(--hud-pills-w, max-content);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+[data-hud-zone="pills"] > * { width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#arenaBanner { order: 1; }
+#deskCue { order: 2; }
+/* One line in the slot: during a match the score takes it. */
+[data-hud-zone="pills"]:has(> .ahTop:not([hidden])) > :where(#zone, #areaBanner) { display: none; }
+/* The call panel starts under the whole top bar (and the pills), between the people list and the open side panel. */
+[data-hud-zone="call"] {
+  position: absolute; top: var(--hud-row2-top, 64px); left: var(--hud-call-left, 16px);
+  width: max-content; max-width: var(--hud-call-max-w, calc(100vw - 32px));
+  display: flex; flex-direction: column;
+}
+/* The middle of the page, from under the call panel (over it when the window is too short) to the bottom band: the desk card, the shop,
+   the board and, in first person, the lock hint. The dialogs shrink to this box and scroll inside it. */
+[data-hud-zone="centre"] {
+  position: absolute; top: var(--hud-centre-top, 80px); bottom: var(--hud-bottom-reserve, 120px);
+  left: var(--hud-centre-left, 16px); right: var(--hud-centre-right, 16px);
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+}
+[data-hud-zone="centre"] > * { grid-area: 1 / 1; max-width: 100%; max-height: 100%; }
 [data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 [data-hud-zone="bottom-right"] { position: static; grid-area: br; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 
@@ -117,9 +142,6 @@ select {
 }
 
 #zone {
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
   font: 800 14px/1.2 var(--font);
   padding: 8px 16px;
   border-radius: var(--radius-pill);
@@ -127,9 +149,6 @@ select {
 }
 
 #areaBanner {
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
   font: 800 14px/1.2 var(--font);
   padding: 8px 16px;
   border-radius: var(--radius-pill);
@@ -138,11 +157,9 @@ select {
 }
 
 #deskCard {
-  left: 50%;
   z-index: var(--z-centre);
-  top: max(200px, 38%);
-  transform: translateX(-50%);
-  width: min(300px, calc(100vw - 32px));
+  width: min(300px, 100%);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -156,9 +173,6 @@ select {
 .dot.dnd { background: #e04f5f; }
 
 #deskCue {
-  left: 50%;
-  top: 70px;
-  transform: translateX(-50%);
   font: 800 14px/1.2 var(--font);
   padding: 6px 16px;
   border-radius: var(--radius-pill);
@@ -380,11 +394,10 @@ body.building #buildBtn { display: none; }
 }
 #help b { color: var(--text); font-weight: 800; }
 
+/* In the free middle (two lines: the text, then the checkbox), or, when the call leaves no room, one line above the bottom-centre column
+   (body[data-hint-in=bottom], set by src/hudZones.ts; the node never moves). The one-line form is exactly LOCK_HINT_LINE_H high (40px,
+   src/hudLayout.ts): the bottom reserve keeps that line whichever form is drawn. The checkbox stays on the row, so it stays reachable. */
 #lockHint {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
   font: 800 14px/1.2 var(--font);
   background: var(--panel);
   border-radius: var(--radius-pill);
@@ -392,6 +405,12 @@ body.building #buildBtn { display: none; }
   pointer-events: none;
   text-align: center;
 }
+body[data-hint-in="bottom"] #lockHint {
+  position: fixed; top: var(--hud-hint-top, auto); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 18px; white-space: nowrap; max-width: calc(100vw - 32px);
+}
+body[data-hint-in="bottom"] #lockHint > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body[data-hint-in="bottom"] #lockHint .invertLook { margin-top: 0; flex: none; }
 #lockHint .invertLook {
   display: inline-flex;
   align-items: center;
@@ -470,14 +489,11 @@ button.primary { background: var(--accent); color: var(--ink); font: 800 15px/1 
 button.off { color: var(--muted); text-decoration: line-through; }
 
 #callPanel {
-  left: 50%;
-  top: 64px;
-  transform: translateX(-50%);
+  z-index: var(--z-overlay);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  max-width: calc(100vw - 32px);
   padding: 10px;
 }
 #callPanel .head { flex-basis: 100%; display: flex; justify-content: center; align-items: center; gap: 10px; font: 800 12px/1.4 var(--font); color: var(--muted); text-align: center; }
@@ -598,7 +614,6 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #buildBtn.float.on { background: var(--accent); color: var(--ink); }
 
 @media (max-width: 700px) {
-  #callPanel { top: 56px; }
   #help { display: none; }
 }
 #builderPanel .items { display: flex; flex-direction: column; gap: 8px; }
@@ -664,7 +679,7 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 .tile .sharemark { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; padding: 2px; border-radius: 4px; background: rgba(10, 10, 24, 0.75); color: var(--accent); }
 .tile .sharemark[hidden] { display: none; }
 .tile .sharemark svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#shareStage { flex-basis: 100%; width: min(960px, calc(100vw - 52px)); display: flex; flex-direction: column; gap: 6px; }
+#shareStage { flex-basis: 100%; width: min(960px, calc(var(--hud-call-max-w, 100vw - 32px) - 20px)); display: flex; flex-direction: column; gap: 6px; }
 #shareStage[hidden] { display: none; }
 #shareStage .stageBar { display: flex; align-items: center; gap: 10px; font: 800 12px/1.4 var(--font); }
 #shareStage .stageLabel { flex: 1; text-align: left; }
@@ -672,7 +687,7 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #shareStage .stageSound[hidden] { display: none; }
 #shareStage .stagebtn { padding: 3px 10px; font-size: 12px; border-radius: var(--radius-pill); }
 #shareStage .stagebtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#shareStage .stageFrame { position: relative; background: #0b0c18; border-radius: var(--radius-sm); overflow: hidden; height: clamp(160px, calc(70vh - 170px), 540px); }
+#shareStage .stageFrame { position: relative; background: #0b0c18; border-radius: var(--radius-sm); overflow: hidden; height: clamp(160px, calc(var(--hud-call-max-h, 70vh) - 200px), 540px); }
 #shareStage .stageVideo { width: 100%; height: 100%; object-fit: contain; display: block; }
 #shareStage .stageStatus, #shareStage .stageCue { position: absolute; left: 50%; transform: translateX(-50%); padding: 4px 12px; border-radius: var(--radius-pill); background: rgba(10, 10, 24, 0.8); font: 700 13px/1.4 var(--font); }
 #shareStage .stageStatus { top: 50%; transform: translate(-50%, -50%); }
@@ -698,15 +713,8 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #shareStage .stagebtn span { margin-left: 4px; }
 .shareBanner .bannerActions { display: flex; gap: 6px; }
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
-/* With the stage open the panel can outgrow a short window: let it scroll, and keep the top bar reachable above it. */
-#callPanel { max-height: calc(100vh - 80px); overflow-y: auto; }
-/* In first person the top bar sits below the minimap, so the call panel starts under it (and under its second row where it wraps). */
-@media (min-width: 701px) {
-  body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 196px; max-height: calc(100vh - 212px); }
-}
-@media (min-width: 701px) and (max-width: 1150px) {
-  body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 246px; max-height: calc(100vh - 262px); }
-}
+/* With the stage open the panel can outgrow a short window: it scrolls inside the room the call zone leaves (above the bottom band). */
+#callPanel { max-height: var(--hud-call-max-h, calc(100vh - 80px)); overflow-y: auto; }
 #topright { z-index: var(--z-overlay); }
 
 /* ---------------------------------------------------------------- Office Arena */
@@ -715,9 +723,6 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #arenaPanel .sys { font-size: 12px; color: var(--muted); }
 #arenaPanel .arenaTeam { font-size: 12px; font-weight: 700; }
 #arenaBanner {
-  top: 64px;
-  left: 50%;
-  transform: translateX(-50%);
   font: 800 14px/1.2 var(--font);
   padding: 8px 16px;
   border-radius: var(--radius-pill);
@@ -725,18 +730,16 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
   border-color: var(--accent);
 }
 #arenaBanner button { padding: 3px 12px; }
-body:has(#arenaHud:not([hidden])) #areaBanner { top: 56px; }
-/* The top-down top bar sits at the top, so the score bar goes under it. */
-body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 
 #arenaHud { position: fixed; inset: 0; pointer-events: none; z-index: var(--z-overlay); font-family: var(--font); }
-#arenaHud .ahTop {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+/* The score line is the pills zone's one line (src/arena/hud.ts puts it there); the rest of #arenaHud is the full-screen layer. */
+.ahTop {
+  pointer-events: none;
   display: flex; gap: 16px; align-items: center; padding: 6px 18px;
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-pill);
   font-weight: 800; white-space: nowrap;
 }
-#arenaHud #ahPhase { color: var(--text); min-width: 120px; text-align: center; }
+#ahPhase { color: var(--text); min-width: 120px; text-align: center; }
 #ahCross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); }
 #ahCross i::before, #ahCross i::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
 #ahCross i::before { left: 10px; top: 0; width: 2px; height: 22px; }
@@ -761,7 +764,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 .ahInfo #ahMoney { color: var(--accent); font-weight: 800; }
 .ahKeys { color: var(--muted); font-size: 11px; }
 
-#arenaBoard { top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: 420px; z-index: var(--z-centre); }
+#arenaBoard { min-width: min(420px, 100%); overflow-y: auto; z-index: var(--z-centre); }
 #arenaBoard .abTitle { font: 800 15px/1.2 var(--font); text-align: center; margin-bottom: 8px; }
 #arenaBoard table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 #arenaBoard caption { text-align: left; font-weight: 800; padding-bottom: 2px; }
@@ -771,7 +774,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #arenaBoard tr.out td { opacity: 0.5; text-decoration: line-through; }
 #arenaBoard .abNote { font-size: 12px; color: var(--muted); text-align: center; }
 
-#arenaShop { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 460px; display: flex; flex-direction: column; gap: 6px; z-index: var(--z-centre); }
+#arenaShop { width: min(460px, 100%); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; z-index: var(--z-centre); }
 #arenaShop .asHead { font: 800 16px/1.2 var(--font); margin-bottom: 4px; }
 #arenaShop .asItem { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); }
 #arenaShop .asItem.dim { opacity: 0.55; }
