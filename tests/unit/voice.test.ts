@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HIGHLIGHT, VoiceDetector, rmsLevel } from '../../src/voice';
+import { gainFor } from '../../shared/proximity';
+import { AUDIBLE_MIN, HIGHLIGHT, VoiceDetector, heardTalking, rmsLevel } from '../../src/voice';
 
 const LOUD = 0.2;
 const QUIET = 0.001;
@@ -50,5 +51,47 @@ describe('VoiceDetector (outline timing)', () => {
     expect(d.update(LOUD, 200)).toBe(false); // still lit: no change
     d.reset();
     expect(d.talking).toBe(false);
+  });
+});
+
+/** Speech-like levels every 100 ms: words at about 0.12 (a few softer at 0.05), pauses at about 0.005. */
+const SPEECH: number[] = [];
+for (let w = 0; w < 12; w++) {
+  const word = w % 4 === 3 ? 0.05 : 0.12;
+  SPEECH.push(word, word, word, word, 0.005, 0.005);
+}
+
+/** The share of readings that show as talking. */
+const lit = (levels: number[]) => {
+  const on = run(new VoiceDetector(HIGHLIGHT), levels);
+  return on.filter(Boolean).length / on.length;
+};
+
+describe('heardTalking (call tile outline)', () => {
+  it('measuring before the distance volume lights up on speech', () => {
+    expect(lit(SPEECH)).toBeGreaterThan(0.7);
+  });
+
+  it('needs the volume to reach the floor, which is inclusive', () => {
+    expect(AUDIBLE_MIN).toBe(0.1);
+    for (const g of [1, 0.67, 0.33, 0.1]) expect(heardTalking(true, g)).toBe(true);
+    for (const g of [0.099, 0.067, 0, Number.NaN]) expect(heardTalking(true, g)).toBe(false);
+  });
+
+  it('is false when nobody is talking, and a muted person (level 0) never lights', () => {
+    expect(heardTalking(false, 1)).toBe(false);
+    expect(lit(Array(60).fill(0))).toBe(0);
+  });
+
+  it('follows the open floor: outlined up to about 2.7 tiles, never from 2.8', () => {
+    const shown = (d: number) => heardTalking(true, gainFor('conversation', 'open', d));
+    for (const d of [1, 2, 2.6]) expect(shown(d)).toBe(true);
+    for (const d of [2.8, 3, 3.5]) expect(shown(d)).toBe(false);
+  });
+
+  it('applies the same floor to ambient volume', () => {
+    const shown = (d: number) => heardTalking(true, gainFor('ambient', 'pod:x', d));
+    for (const d of [1, 2]) expect(shown(d)).toBe(true);
+    expect(shown(3.5)).toBe(false);
   });
 });

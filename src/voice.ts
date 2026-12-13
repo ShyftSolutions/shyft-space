@@ -21,6 +21,14 @@ export const HIGHLIGHT: VoiceTiming = { threshold: 0.02, onsetMs: 100, releaseMs
 /** For telling the server who is speaking (it ranks video in big meetings): steadier, and sent rarely. */
 export const SPEAKING: VoiceTiming = { threshold: 0.02, onsetMs: 300, releaseMs: 600 };
 
+/** Lowest volume (0-1, after distance) at which someone still counts as heard: gain 0.1 is -20 dB, about 2.7 tiles on the open floor. */
+export const AUDIBLE_MIN = 0.1;
+
+/** Whether the call tile outline shows: they are talking (measured before your distance volume) and you can hear them. */
+export function heardTalking(talking: boolean, gain: number): boolean {
+  return talking && gain >= AUDIBLE_MIN; // NaN compares false
+}
+
 /** Turns a stream of level readings into a steady talking / not talking state. */
 export class VoiceDetector {
   talking = false;
