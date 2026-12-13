@@ -42,6 +42,12 @@ export interface WalkFrame {
  */
 export type WalkStep = { dir: Point; maxDist: number } | { end: WalkEndReason; moved: boolean } | null;
 
+/** The facing `angle` turned toward `heading` by at most `maxStep` radians, the short way round. */
+export function turnToward(angle: number, heading: number, maxStep: number): number {
+  const diff = Math.atan2(Math.sin(heading - angle), Math.cos(heading - angle));
+  return Math.abs(diff) <= maxStep ? angle + diff : angle + Math.sign(diff) * maxStep;
+}
+
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class WalkTo {

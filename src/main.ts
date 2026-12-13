@@ -20,7 +20,7 @@ import {
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
   officeSnapshot, onOfficeChange,
 } from './office-ui';
-import { WalkTo, type WalkCancel, type WalkEndReason } from './walk-to';
+import { WalkTo, turnToward, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { session } from './session';
 import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
@@ -64,6 +64,9 @@ if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unk
 
 const TURN_SPEED = 2.6; // radians per second
 const MOUSE_SENS = 0.0028;
+/** First person turns to face the way a Go to walk goes, but not for this long after the mouse was used. */
+const AUTO_TURN_PAUSE_MS = 1500;
+let lastMouseLookAt = -Infinity;
 let pitch = 0; // how far the view is tilted up (+) or down (-); only ever in this browser, level whenever first person opens
 let invertLook = readInvert();
 const NEARBY_RADIUS = 4;
@@ -505,6 +508,7 @@ function showPlayerCard(clientX: number | null, clientY: number | null) {
 document.addEventListener('mousemove', (e) => {
   if (mode === '3d' && document.pointerLockElement === canvas) {
     me.a += e.movementX * MOUSE_SENS;
+    lastMouseLookAt = performance.now();
     pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS);
     const card = $('playerCard');
     if (!card.hidden && Math.abs(Math.atan2(Math.sin(me.a - card3dAngle), Math.cos(me.a - card3dAngle))) > (5 * Math.PI) / 180) {
@@ -1533,6 +1537,7 @@ function update(dt: number) {
         walkMax = w.maxDist;
         walkingTo = true;
         if (mode === '2d') me.a = Math.atan2(vy, vx);
+        else if (performance.now() - lastMouseLookAt > AUTO_TURN_PAUSE_MS) me.a = turnToward(me.a, Math.atan2(vy, vx), TURN_SPEED * dt);
       }
     }
   }

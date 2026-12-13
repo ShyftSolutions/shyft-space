@@ -6,7 +6,7 @@ import { ARRIVE_DIST, REPLAN_MS, walkRules, type Point, type WalkOffice } from '
 import { lineOfSight } from '../../shared/proximity';
 import type { Layout } from '../../shared/layout';
 import { compileWorld } from '../../shared/world';
-import { WALK_TIMEOUT_MS, WalkTo, type WalkEndReason } from '../../src/walk-to';
+import { WALK_TIMEOUT_MS, WalkTo, turnToward, type WalkEndReason } from '../../src/walk-to';
 import { emptyLayout, smallOffice, withRoom, withWall } from './fixtures/layouts';
 
 const load = (l: Layout) => setWorld(compileWorld(l, builtInCatalog()));
@@ -427,5 +427,23 @@ describe.each(SPEEDS)('step guard at %s speed', (_name, speed, dt) => {
     expect(run.end?.end).toBe('door');
     expect(tileKey(run.me)).toBe('9,5');
     for (const p of run.positions) expect(base.contextAt(p.x, p.y), `at ${p.x},${p.y}`).toBe('open');
+  });
+});
+
+describe('turnToward: first person faces the way it walks', () => {
+  it('turns by at most the step, toward the heading', () => {
+    expect(turnToward(0, 1, 0.25)).toBeCloseTo(0.25, 9);
+    expect(turnToward(0, -1, 0.25)).toBeCloseTo(-0.25, 9);
+    expect(turnToward(0.9, 1, 0.25)).toBeCloseTo(1, 9);
+  });
+
+  it('takes the short way across the ±π seam', () => {
+    expect(turnToward(3.0, -3.0, 0.1)).toBeCloseTo(3.1, 9);
+    expect(turnToward(-3.0, 3.0, 0.1)).toBeCloseTo(-3.1, 9);
+    expect(turnToward(3.1, -3.1, 1)).toBeCloseTo(-3.1 + 2 * Math.PI, 9);
+  });
+
+  it('stays put when already facing the heading', () => {
+    expect(turnToward(1.2, 1.2, 0.5)).toBe(1.2);
   });
 });
