@@ -7,7 +7,10 @@ class FakeEl {
   attrs: Record<string, string> = {};
   classes = new Set<string>();
   listeners: Record<string, ((e: { key: string }) => void)[]> = {};
-  classList = { toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)) };
+  classList = {
+    toggle: (c: string, on: boolean) => (on ? this.classes.add(c) : this.classes.delete(c)),
+    contains: (c: string) => this.classes.has(c),
+  };
   setAttribute(n: string, v: string) { this.attrs[n] = v; }
   focus() { this.focused = true; }
   blur() { this.focused = false; for (const f of this.listeners.blur ?? []) f({ key: '' }); }
@@ -21,14 +24,15 @@ function setup() {
     if (!els.has(id)) els.set(id, Object.assign(new FakeEl(), { hidden: id.endsWith('Btn') ? false : true }));
     return els.get(id)! as unknown as HTMLElement;
   };
-  const p = new HudPanels(byId);
+  const body = { dataset: {} as Record<string, string | undefined> };
+  const p = new HudPanels(byId, body);
   const log: string[] = [];
   for (const id of ['status', 'arena', 'pets', 'admin', 'deskLook', 'builder'] as const) {
     p.registerSide(id, { open: () => log.push(`open ${id}`), close: () => log.push(`close ${id}`) });
   }
   const notes: string[] = [];
   p.notify = (t) => notes.push(t);
-  return { p, els, byId, log, notes };
+  return { p, els, byId, log, notes, body };
 }
 
 describe('the panel manager on the page', () => {
@@ -80,5 +84,73 @@ describe('the panel manager on the page', () => {
     p.setCentre('board', false);
     p.setCentre('shop', true);
     expect([el('arenaShop').hidden, el('arenaBoard').hidden]).toEqual([false, true]);
+  });
+});
+
+describe('the side owner (the one source of "a side panel is open")', () => {
+  it('starts with no owner and an empty data-side', () => {
+    const { p, body } = setup();
+    expect(p.sideOwner()).toBeNull();
+    expect(body.dataset.side).toBe('');
+  });
+
+  it('follows open, replace and close: dataset and callback together', () => {
+    const { p, body } = setup();
+    const seen: (string | null)[] = [];
+    p.onSideChange((o) => seen.push(o));
+    p.toggle('status');
+    expect([p.sideOwner(), body.dataset.side]).toEqual(['status', 'status']);
+    p.toggle('arena'); // replaces Status
+    expect([p.sideOwner(), body.dataset.side]).toEqual(['arena', 'arena']);
+    p.toggle('arena');
+    expect([p.sideOwner(), body.dataset.side]).toEqual([null, '']);
+    expect(seen).toEqual(['status', 'arena', null]);
+  });
+
+  it('does not call back when nothing changed (same panel again, a refused open)', () => {
+    const { p } = setup();
+    let n = 0;
+    p.onSideChange(() => n++);
+    p.open('pets');
+    p.open('pets');
+    p.close('admin'); // not the owner
+    expect(n).toBe(1);
+  });
+
+  it('Esc closes the owner and reports it', () => {
+    const { p, body } = setup();
+    const seen: (string | null)[] = [];
+    p.onSideChange((o) => seen.push(o));
+    p.open('admin');
+    expect(p.escape()).toBe(true);
+    expect([p.sideOwner(), body.dataset.side, seen]).toEqual([null, '', ['admin', null]]);
+  });
+
+  it('a held panel keeps the owner when another one is refused', () => {
+    const { p, body } = setup();
+    p.open('deskLook');
+    const seen: (string | null)[] = [];
+    p.onSideChange((o) => seen.push(o));
+    p.open('arena'); // refused: Customize desk is held
+    expect([p.sideOwner(), body.dataset.side, seen]).toEqual(['deskLook', 'deskLook', []]);
+  });
+
+  it('a listener can be removed', () => {
+    const { p } = setup();
+    let n = 0;
+    const off = p.onSideChange(() => n++);
+    p.open('status');
+    off();
+    p.close('status');
+    expect(n).toBe(1);
+  });
+
+  it('Esc puts focus on the More button when the opener moved into the menu', () => {
+    const { p, byId } = setup();
+    (byId('petsBtn') as unknown as FakeEl).classes.add('moved');
+    p.open('pets');
+    p.escape();
+    expect((byId('moreBtn') as unknown as FakeEl).focused).toBe(true);
+    expect((byId('petsBtn') as unknown as FakeEl).focused).toBe(false);
   });
 });

@@ -45,7 +45,32 @@ export class HudPanels {
   private centre = new Map<CentreId, CentreEntry>();
   private lastTop: CentreId | null = null;
 
-  constructor(private byId: (id: string) => HTMLElement | null = (id) => document.getElementById(id)) {}
+  private sideListeners: ((owner: SideId | null) => void)[] = [];
+  private lastOwner: SideId | null = null;
+
+  /**
+   * `body` carries `data-side` (the open side panel's id, or empty): the one place the layout reads "a side panel is open" from.
+   * It is null where there is no page (the unit tests pass their own object).
+   */
+  constructor(
+    private byId: (id: string) => HTMLElement | null = (id) => document.getElementById(id),
+    private body: { dataset: Record<string, string | undefined> } | null = typeof document !== 'undefined' ? document.body : null,
+  ) {
+    if (this.body) this.body.dataset.side = '';
+  }
+
+  /** Which side panel owns the spot, or null when none is open. The layout (music card side, right column) asks here, never a panel's `hidden`. */
+  sideOwner(): SideId | null {
+    return this.state.side;
+  }
+
+  /** Called after the owner of the side spot changes (open, replace, close, Esc). Returns a function that stops it. */
+  onSideChange(cb: (owner: SideId | null) => void): () => void {
+    this.sideListeners.push(cb);
+    return () => {
+      this.sideListeners = this.sideListeners.filter((f) => f !== cb);
+    };
+  }
 
   registerSide(id: SideId, hooks: SideHooks) {
     this.side.set(id, hooks);
@@ -78,6 +103,7 @@ export class HudPanels {
     for (const c of r.close) this.side.get(c)?.close();
     this.side.get(id)?.open();
     this.paintButtons();
+    this.sideChanged();
     return true;
   }
 
@@ -86,6 +112,7 @@ export class HudPanels {
     this.state = closeSide(this.state, id);
     this.side.get(id)?.close();
     this.paintButtons();
+    this.sideChanged();
   }
 
   toggle(id: SideId) {
@@ -130,7 +157,9 @@ export class HudPanels {
     if (t.kind !== 'side') return false;
     this.close(t.id);
     const btnId = focusTarget(t.id);
-    const btn = btnId ? this.byId(btnId) : null;
+    const opener = btnId ? this.byId(btnId) : null;
+    // An opener that moved into the More menu is not shown: focus goes to the More button instead.
+    const btn = opener && opener.classList.contains('moved') ? this.byId('moreBtn') : opener;
     if (btn && !btn.hidden) {
       btn.focus({ preventScroll: true });
       // Space jumps and Enter opens the chat as before: the button must not take them as a press.
@@ -141,6 +170,14 @@ export class HudPanels {
       btn.addEventListener('blur', () => btn.removeEventListener('keydown', drop), { once: true });
     }
     return true;
+  }
+
+  private sideChanged() {
+    const owner = this.state.side;
+    if (owner === this.lastOwner) return;
+    this.lastOwner = owner;
+    if (this.body) this.body.dataset.side = owner ?? '';
+    for (const f of [...this.sideListeners]) f(owner);
   }
 
   private paintButtons() {
