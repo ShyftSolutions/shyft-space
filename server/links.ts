@@ -37,7 +37,7 @@ export function pickVideo(
  */
 export class LinkEngine {
   private prev = new Set<string>();
-  private result: LinkResult = { links: [], conversations: [], overflow: new Set() };
+  private result: LinkResult = { links: [], conversations: [], overflow: new Set(), waiting: new Map() };
   private pairs = new Set<string>();
   private sent = new Map<string, string>();
   private speaking = new Set<string>();
