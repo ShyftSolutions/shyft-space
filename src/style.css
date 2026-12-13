@@ -137,6 +137,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  z-index: 1;
 }
 #deskLookPanel .head { display: flex; justify-content: space-between; align-items: center; font: 800 14px/1.4 var(--font); }
 #deskLookPanel .sys, #deskLookPanel .bwarn { font-size: 13px; color: var(--muted); }
@@ -175,6 +176,7 @@ body.building #deskLookPanel { display: none; }
   flex-direction: column;
   gap: 6px;
   pointer-events: none;
+  z-index: 1;
 }
 .notice {
   pointer-events: auto;
