@@ -282,6 +282,8 @@ window.addEventListener('keydown', (e) => {
       shareStage.setPen(false);
       return;
     }
+    // An open centre dialog (desk card, shop) is on top of the large share, so it closes first.
+    if (!pets.menuFor && hudPanels.escapeCentre()) return;
     if (selfLarge) {
       setSelfLarge(false);
       return;

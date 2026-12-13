@@ -76,16 +76,25 @@ export type EscTarget =
   | { kind: 'side'; id: SideId }
   | null;
 
-/** What one Esc press closes. The held scoreboard (K), build mode and Customize desk are never targets. */
+/** The centre dialog an Esc press closes: the newest one that is not the held scoreboard (K), else null. */
+export function escCentre(state: SlotState): CentreId | null {
+  for (let i = state.centre.length - 1; i >= 0; i--) {
+    if (state.centre[i] !== 'board') return state.centre[i];
+  }
+  return null;
+}
+
+/**
+ * What one Esc press closes. A centre dialog (desk card, shop) is on top of the large shared screen, so it goes first
+ * (drawn over the call panel or not). The held scoreboard (K), build mode and Customize desk are never targets.
+ */
 export function escTarget(state: SlotState, ctx: EscContext): EscTarget {
   if (ctx.typing) return { kind: 'blur' };
   if (ctx.penDown) return { kind: 'pen' };
-  if (ctx.largeShare) return { kind: 'share' };
   if (ctx.petMenu) return { kind: 'petMenu' };
-  for (let i = state.centre.length - 1; i >= 0; i--) {
-    const id = state.centre[i];
-    if (id !== 'board') return { kind: 'centre', id };
-  }
+  const centre = escCentre(state);
+  if (centre) return { kind: 'centre', id: centre };
+  if (ctx.largeShare) return { kind: 'share' };
   const side = state.side;
   if (side && side !== 'builder' && side !== 'deskLook') return { kind: 'side', id: side };
   return null;

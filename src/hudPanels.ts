@@ -6,6 +6,7 @@ import {
   EMPTY_SLOTS,
   closeCentre,
   closeSide,
+  escCentre,
   escTarget,
   focusTarget,
   matchEntry,
@@ -141,6 +142,14 @@ export class HudPanels {
 
   anyCentre() {
     return visibleCentre(this.state) !== null;
+  }
+
+  /** Esc closes the top centre dialog (never the held scoreboard) and says so; it comes before the large shared screen. */
+  escapeCentre() {
+    const id = escCentre(this.state);
+    if (!id) return false;
+    this.centre.get(id)?.close();
+    return true;
   }
 
   /**

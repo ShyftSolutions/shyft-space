@@ -4,6 +4,7 @@ import {
   EMPTY_SLOTS,
   closeCentre,
   closeSide,
+  escCentre,
   escTarget,
   focusTarget,
   matchEntry,
@@ -128,14 +129,25 @@ describe('centre slot', () => {
 describe('escTarget', () => {
   const full: SlotState = { side: 'status', centre: ['deskCard', 'shop'] };
 
-  it('follows the order: typing, pen, large share, pet menu, centre, side', () => {
+  it('follows the order: typing, pen, pet menu, centre dialog, large share, side', () => {
     expect(escTarget(full, { typing: true, penDown: true, largeShare: true, petMenu: true })).toEqual({ kind: 'blur' });
     expect(escTarget(full, { ...NO_CTX, penDown: true, largeShare: true, petMenu: true })).toEqual({ kind: 'pen' });
-    expect(escTarget(full, { ...NO_CTX, largeShare: true, petMenu: true })).toEqual({ kind: 'share' });
-    expect(escTarget(full, { ...NO_CTX, petMenu: true })).toEqual({ kind: 'petMenu' });
+    expect(escTarget(full, { ...NO_CTX, largeShare: true, petMenu: true })).toEqual({ kind: 'petMenu' });
+    expect(escTarget(full, { ...NO_CTX, largeShare: true })).toEqual({ kind: 'centre', id: 'shop' });
     expect(escTarget(full, NO_CTX)).toEqual({ kind: 'centre', id: 'shop' });
+    expect(escTarget({ side: 'status', centre: [] }, { ...NO_CTX, largeShare: true })).toEqual({ kind: 'share' });
     expect(escTarget({ side: 'status', centre: [] }, NO_CTX)).toEqual({ kind: 'side', id: 'status' });
     expect(escTarget(EMPTY_SLOTS, NO_CTX)).toBeNull();
+  });
+
+  it('closes the desk card before the large shared screen, and skips the held scoreboard', () => {
+    const card: SlotState = { side: null, centre: ['deskCard'] };
+    expect(escTarget(card, { ...NO_CTX, largeShare: true })).toEqual({ kind: 'centre', id: 'deskCard' });
+    expect(escCentre(card)).toBe('deskCard');
+    const board: SlotState = { side: null, centre: ['deskCard', 'board'] };
+    expect(escCentre(board)).toBe('deskCard');
+    expect(escCentre({ side: null, centre: ['board'] })).toBeNull();
+    expect(escTarget({ side: null, centre: ['board'] }, { ...NO_CTX, largeShare: true })).toEqual({ kind: 'share' });
   });
 
   it('closes each plain side panel', () => {
