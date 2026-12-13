@@ -326,6 +326,27 @@ describe('the --hud-* values src/hudZones.ts writes', () => {
   });
 });
 
+describe('the arena banner and the score line give way without losing a part (review F2, F3)', () => {
+  const r = rules(css);
+  const decl = (sel: string) => r.filter((x) => x.selector === sel).map((x) => x.body).join(';');
+
+  it('no ellipsis rule reaches #arenaBanner itself: the generic pill rule leaves it out and it has none of its own', () => {
+    for (const rule of r.filter((x) => /text-overflow\s*:\s*ellipsis/.test(x.body))) {
+      const parts = rule.selector.split(',').map((p) => p.trim());
+      for (const part of parts) {
+        if (/^\[data-hud-zone="pills"\]\s*>\s*(\*|:not\()/.test(part)) expect(part, rule.selector).toContain(':not(#arenaBanner)');
+        expect(part, rule.selector).not.toMatch(/^#arenaBanner$/);
+      }
+    }
+    expect(decl('#arenaBanner')).not.toMatch(/text-overflow/);
+  });
+  it('its text part shrinks with an ellipsis and its dot and Join button never shrink', () => {
+    expect(decl('#arenaBanner .abText')).toMatch(/min-width\s*:\s*0/);
+    expect(decl('#arenaBanner .abText')).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(decl('#arenaBanner .abDot, #arenaBanner button')).toMatch(/flex\s*:\s*none/);
+  });
+});
+
 describe('the centre dialogs and the lock hint are placed on the page middle by values the zones script writes (review F1)', () => {
   const r = rules(css);
   it('a dialog is shifted by its own --hud-dx and the hint takes its left edge from --hud-hint-left', () => {

@@ -57,14 +57,16 @@ export class ArenaPanel {
       const key = `${score}|${full}`;
       if (this.banner.dataset.key !== key) {
         this.banner.dataset.key = key;
-        this.banner.replaceChildren(document.createTextNode(`Office Arena: ${score}`));
+        // The text is its own part so it can give way (an ellipsis) while the dot and Join stay whole.
+        const text = Object.assign(document.createElement('span'), { className: 'abText', textContent: `Office Arena: ${score}`, title: `Office Arena: ${score}` });
+        this.banner.replaceChildren(text);
         if (!full) {
           const join = Object.assign(document.createElement('button'), { textContent: 'Join', type: 'button' });
           join.onclick = () => {
             this.op('join');
             join.blur();
           };
-          this.banner.append(document.createTextNode(' · '), join);
+          this.banner.append(Object.assign(document.createElement('span'), { className: 'abDot', textContent: '·' }), join);
         }
       }
     }

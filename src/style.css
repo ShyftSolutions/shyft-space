@@ -86,7 +86,10 @@ html, body {
   position: absolute; top: 16px; left: var(--hud-pills-left, 16px); width: var(--hud-pills-w, max-content);
   display: flex; flex-direction: column; align-items: center; gap: 8px;
 }
-[data-hud-zone="pills"] > * { width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-hud-zone="pills"] > * { width: fit-content; max-width: 100%; }
+/* A pill that is text ends it in an ellipsis when the zone is narrow. The arena banner is not one: it holds the Join button, so its text part gives
+   way (#arenaBanner .abText) and the button stays whole. */
+[data-hud-zone="pills"] > :not(#arenaBanner) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #arenaBanner { order: 1; }
 #deskCue { order: 2; }
 /* One line in the slot: during a match the score takes it. */

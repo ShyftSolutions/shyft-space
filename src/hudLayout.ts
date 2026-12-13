@@ -31,6 +31,29 @@ export function pieceShift(width: number, pageWidth: number, minLeft: number, ma
   return pieceLeft(width, pageWidth, minLeft, maxRight) - Math.round(naturalLeft);
 }
 
+/** What one pill measures like, for pillNaturalWidth. */
+export interface PillMeasure {
+  /** The pill's own scroll width (the full text of a pill that clips with an ellipsis) and the width of its borders. */
+  scrollWidth: number;
+  border: number;
+  /** A pill that is a flex row of parts: each part's scroll width, the gap between parts and the pill's horizontal padding. Null for a plain pill. */
+  parts: readonly number[] | null;
+  gap: number;
+  padding: number;
+}
+
+/**
+ * The width a pill takes on one line with nothing clipped, rounded up with a pixel of slack (the box is fractional and scroll widths are
+ * whole numbers: a zone one fraction too narrow would end the last item in an ellipsis). A row of parts adds its parts' own full widths,
+ * because a part that has given way (its text ends in an ellipsis) hides its overflow from the row's own scroll width; the slack is one
+ * pixel per part. Reads nothing the zone's width changes (a part's full text does not follow its box), so the zone never ratchets narrower.
+ */
+export function pillNaturalWidth(m: PillMeasure): number {
+  const kids = m.parts && m.parts.length > 0 ? m.parts : null;
+  const inner = kids ? kids.reduce((a, b) => a + Math.max(0, b), 0) + Math.max(0, m.gap) * (kids.length - 1) + Math.max(0, m.padding) : Math.max(0, m.scrollWidth);
+  return Math.ceil(inner + Math.max(0, m.border)) + 1 + (kids ? kids.length : 0);
+}
+
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**

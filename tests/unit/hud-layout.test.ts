@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -831,5 +831,23 @@ describe('pieceLeft: the dialogs and the lock hint are centred on the page (revi
   it('pieceShift is how far a piece now at its natural place moves to get there', () => {
     expect(pieceShift(300, 1280, 346, 880, 490)).toBe(0);
     expect(pieceShift(300, 1280, 230, 880, 340.4)).toBe(490 - 340);
+  });
+});
+
+// ---- Review F2: the pills zone is never narrower than what it holds -----------------------------------------------------
+
+describe('pillNaturalWidth (review F2)', () => {
+  it('rounds a plain pill up and adds a pixel (scroll widths are whole numbers, the box is not)', () => {
+    expect(pillNaturalWidth({ scrollWidth: 212, border: 2, parts: null, gap: 0, padding: 0 })).toBe(215);
+    expect(pillNaturalWidth({ scrollWidth: 211.2, border: 2, parts: null, gap: 0, padding: 0 })).toBe(215);
+  });
+  it('a row of parts is the sum of the full widths of its parts, the gaps, the padding and the borders (a part that gave way still counts whole)', () => {
+    const w = pillNaturalWidth({ scrollWidth: 120, border: 2, parts: [60, 130, 70], gap: 10, padding: 28 });
+    expect(w).toBeGreaterThanOrEqual(260 + 20 + 28 + 2);
+    expect(w).toBeLessThanOrEqual(260 + 20 + 28 + 2 + 5);
+  });
+  it('the arena banner: text, dot and Join are all inside what it asks for', () => {
+    const parts = [300, 4, 62];
+    expect(pillNaturalWidth({ scrollWidth: 0, border: 2, parts, gap: 6, padding: 32 })).toBeGreaterThanOrEqual(366 + 12 + 32 + 2);
   });
 });

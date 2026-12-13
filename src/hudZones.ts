@@ -29,7 +29,7 @@
 //                    written moves them without resizing them
 // Not watched, because its size follows what this file writes: #minimapRoom (its height is computed, not measured), #topright and
 // the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { HUD_GAP, barLayout, barMaxWidth, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, topBand } from './hudLayout';
+import { HUD_GAP, barLayout, barMaxWidth, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -63,6 +63,18 @@ const byId = (id: string) => document.getElementById(id);
 const zone = (name: string) => document.querySelector<HTMLElement>(`[data-hud-zone="${name}"]`);
 const px = (n: number) => `${Math.ceil(n)}px`;
 
+/** A pill's full one-line width (see pillNaturalWidth): a row of parts (the score line, the arena banner) is the sum of its parts' own widths. */
+function pillNatural(e: HTMLElement): number {
+  const style = getComputedStyle(e);
+  const border = e.offsetWidth - e.clientWidth;
+  const row = style.display === 'flex' && style.flexDirection === 'row';
+  const parts = row ? Array.from(e.children).filter((c): c is HTMLElement => c instanceof HTMLElement && !c.hidden).map((c) => Math.max(c.scrollWidth, c.offsetWidth)) : null;
+  return pillNaturalWidth({
+    scrollWidth: e.scrollWidth, border, parts,
+    gap: parseFloat(style.columnGap) || 0, padding: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0),
+  });
+}
+
 /** The shift last written to each centre dialog (its left edge now minus this is where the style sheet's centring puts it). */
 const dialogShift = new WeakMap<HTMLElement, number>();
 
@@ -91,7 +103,7 @@ function pass() {
   let pillsNatural = 0;
   const pillsZone = zone('pills');
   for (const e of pillsZone ? Array.from(pillsZone.children) : []) {
-    if (e instanceof HTMLElement && !e.hidden) pillsNatural = Math.max(pillsNatural, e.scrollWidth + e.offsetWidth - e.clientWidth);
+    if (e instanceof HTMLElement && !e.hidden) pillsNatural = Math.max(pillsNatural, pillNatural(e));
   }
   const map = deps.mapSize();
   const measured = {
