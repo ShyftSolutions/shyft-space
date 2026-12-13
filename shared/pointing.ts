@@ -2,7 +2,8 @@
 // send and how they are checked, turns, host powers, the board and the reducer that applies an op.
 // The server decides with these (server/pointing.ts) and passes the time in; nothing here reads the clock or mints uuids.
 
-import { cleanLine, cleanText } from './pointing-csv';
+import { clampImportRow, cleanLine, cleanText, importRows, type ImportRow } from './pointing-csv';
+import { SAMPLE_CSV } from './pointing-samples';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Model
@@ -417,8 +418,8 @@ export function nextTurn(s: PointingSession, from: Pid | null): Pid | null {
   const order = byJoin(s);
   const at = from === null ? -1 : order.findIndex((p) => p.pid === from);
   for (let k = 1; k <= order.length; k++) {
+    // `from` itself comes last (k = length): one active person keeps the turn.
     const p = order[(at + k + order.length) % order.length];
-    if (at >= 0 && p.pid === from) continue;
     if (!p.skipped && !isAway(p)) return p.pid;
   }
   return null;
@@ -544,3 +545,326 @@ export function insertColumn(columns: readonly Column[], gap: number, id: string
 /** The columns that still hold a task (a column left empty by a move or delete goes away). */
 export const dropEmptyColumns = (s: Pick<PointingSession, 'columns' | 'tasks'>): Column[] =>
   s.columns.filter((c) => s.tasks.some((t) => t.column === c.id));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Names
+
+/** Office names made unique for the board: the same name (any case) gets " (2)", " (3)", … by join order. */
+export function displayNames(people: readonly Pick<Participant, 'pid' | 'name' | 'joinedAt'>[]): Map<Pid, string> {
+  const seen = new Map<string, number>();
+  const out = new Map<Pid, string>();
+  const ordered = people.map((p, i) => ({ p, i })).sort((a, b) => a.p.joinedAt - b.p.joinedAt || a.i - b.i);
+  for (const { p } of ordered) {
+    const k = p.name.trim().toLowerCase();
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    out.set(p.pid, n === 1 ? p.name : `${p.name} (${n})`);
+  }
+  return out;
+}
+
+const nameOf = (s: PointingSession, pid: Pid | null): string =>
+  (pid !== null && displayNames(s.participants).get(pid)) || 'Someone';
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Creating a session and the reducer
+
+export interface NewSession {
+  /** A uuid minted by the server. */
+  id: string;
+  roomId: string;
+  roomName: string;
+  member: string;
+  name: string;
+  guest: boolean;
+  now: number;
+}
+
+/** The session `new` makes: the creator is host and original host, listed at once and skipped from the rotation. */
+export function createSession(a: NewSession): { s: PointingSession; refused?: undefined } | { s?: undefined; refused: RefusalCode } {
+  if (a.guest) return { refused: 'guest-host' };
+  return {
+    s: {
+      v: 1,
+      id: a.id,
+      roomId: a.roomId,
+      roomName: a.roomName,
+      host: 'p1',
+      hostHome: 'p1',
+      createdAt: a.now,
+      turn: null,
+      stackMode: true,
+      scale: 'fibonacci',
+      jiraBase: '',
+      next: 2,
+      participants: [{ pid: 'p1', member: a.member, name: a.name, guest: false, joinedAt: a.now, skipped: true }],
+      tasks: [],
+      columns: [],
+      tags: BUILTIN_TAGS.map((t) => ({ ...t })),
+      comments: [],
+    },
+  };
+}
+
+export interface Actor {
+  member: string;
+  /** An office admin: may end any session. Not the same as the session's host. */
+  isAdmin: boolean;
+}
+
+export interface TaskDetail {
+  task: string;
+  description: string;
+  comments: Comment[];
+}
+
+/** What the engine does besides saving and sending the new board. */
+export interface OpEffects {
+  ended?: true;
+  /** For the asker only. */
+  detail?: TaskDetail;
+  /** For everyone inside the room. */
+  comment?: Comment;
+  /** A plain-words line for everyone inside the room. */
+  note?: string;
+}
+
+export interface OpResult {
+  /** The new session, or the very same object when refused or nothing changed. */
+  s: PointingSession;
+  refused?: RefusalCode;
+  effects: OpEffects;
+}
+
+/** Ops on a live session. `new` and `report` act on rooms and saved reports, so the engine handles them. */
+export type SessionOp = Exclude<PointingOp, { op: 'new' | 'report' | 'scale' | 'columnPoints' }>;
+/** Ops on an ended session's report. */
+export type ReportOp = Extract<PointingOp, { op: 'scale' | 'columnPoints' }>;
+
+const mint = (s: PointingSession, prefix: string): string => `${prefix}${s.next++}`;
+const queueEnd = (s: PointingSession): number => queue(s).reduce((m, t) => Math.max(m, t.order + 1), 0);
+
+function appendTask(s: PointingSession, row: ImportRow): void {
+  s.tasks.push({ id: mint(s, 't'), ...row, extra: { ...row.extra }, column: null, order: queueEnd(s), tag: DEFAULT_TAG });
+}
+
+const sampleRows = (): ImportRow[] => importRows(SAMPLE_CSV).rows;
+
+/** Applies one op for `actor` at `now`. Pure: returns a new session and never changes the one passed in. */
+export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: number): OpResult {
+  const no = (refused: RefusalCode): OpResult => ({ s, refused, effects: {} });
+  const same: OpResult = { s, effects: {} };
+
+  // Reading needs no place on the list.
+  if (op.op === 'sync') return same;
+  if (op.op === 'detail') {
+    if (!s.tasks.some((t) => t.id === op.task)) return no('no-such-task');
+    const t = s.tasks.find((x) => x.id === op.task)!;
+    const comments = s.comments.filter((c) => c.task === t.id).map((c) => ({ ...c }));
+    return { s, effects: { detail: { task: t.id, description: t.description, comments } } };
+  }
+
+  const me = participantByMember(s, actor.member);
+  const adminEnd = op.op === 'end' && actor.isAdmin;
+  if (!me && !adminEnd) return no('not-listed');
+  if (s.endedAt !== undefined) return no('ended');
+  if (HOST_ONLY.has(op.op) && !adminEnd && me?.pid !== s.host) return no('not-host');
+
+  const n = structuredClone(s) as PointingSession;
+  const effects: OpEffects = {};
+  const task = (id: string) => n.tasks.find((t) => t.id === id);
+
+  switch (op.op) {
+    case 'start': {
+      if (n.startedAt !== undefined) return no('already-started');
+      const first = rotation(n)[0];
+      if (first === undefined) return no('nobody-active');
+      n.startedAt = now;
+      n.turn = first;
+      const top = stackTop(n);
+      if (top) {
+        const id = mint(n, 'c');
+        n.columns = insertColumn(n.columns, 0, id);
+        Object.assign(top, { column: id, by: first, at: now });
+      }
+      break;
+    }
+    case 'end':
+      if (n.startedAt === undefined) return no('not-started');
+      n.endedAt = now;
+      effects.ended = true;
+      break;
+    case 'host': {
+      const to = participantOf(n, op.to);
+      if (!to || to.pid === me!.pid || to.awaySince !== undefined) return no('no-such-person');
+      if (to.guest) return no('guest-host');
+      // The original host gives it away on purpose: it does not come back. A stand-in passes the stand-in role only.
+      if (me!.pid === n.hostHome) n.hostHome = to.pid;
+      n.host = to.pid;
+      effects.note = `${nameOf(n, me!.pid)} made ${nameOf(n, to.pid)} host`;
+      break;
+    }
+    case 'skipPerson': {
+      const p = participantOf(n, op.p);
+      if (!p) return no('no-such-person');
+      p.skipped = op.skipped;
+      if (n.startedAt !== undefined) {
+        if (op.skipped && n.turn === p.pid) n.turn = nextTurn(n, p.pid);
+        else if (!op.skipped && n.turn === null) n.turn = rotation(n)[0] ?? null;
+      }
+      break;
+    }
+    case 'endTurn':
+      if (n.startedAt === undefined) return no('not-started');
+      if (n.turn === null) return no('nobody-active');
+      if (me!.pid !== n.turn && me!.pid !== n.host) return no('not-your-turn');
+      n.turn = nextTurn(n, n.turn);
+      break;
+    case 'skipTask': {
+      const top = stackTop(n);
+      if (!top) return no('no-such-task');
+      top.order = queueEnd(n);
+      break;
+    }
+    case 'stack':
+      n.stackMode = op.on;
+      break;
+    case 'jira':
+      n.jiraBase = op.url;
+      break;
+    case 'move': {
+      const why = moveRefusal(n, me!.pid, op.task);
+      if (why) return no(why);
+      const t = task(op.task)!;
+      const to = op.to;
+      if ('column' in to) {
+        if (!n.columns.some((c) => c.id === to.column)) return no('no-such-column');
+        if (t.column === to.column) return same;
+        Object.assign(t, { column: to.column, by: me!.pid, at: now });
+      } else if ('gap' in to) {
+        const id = mint(n, 'c');
+        n.columns = insertColumn(n.columns, to.gap, id);
+        Object.assign(t, { column: id, by: me!.pid, at: now });
+      } else {
+        // Back to the queue (reordering the queue by hand is not offered).
+        if (t.column === null) return same;
+        const q = queue(n);
+        q.splice(Math.min(to.index ?? q.length, q.length), 0, t);
+        q.forEach((x, i) => (x.order = i));
+        t.column = null;
+        delete t.by;
+        delete t.at;
+      }
+      n.columns = dropEmptyColumns(n);
+      break;
+    }
+    case 'addTask':
+      if (n.tasks.length >= LIMITS.tasks) return no('task-cap');
+      appendTask(n, {
+        key: op.key,
+        title: op.title,
+        description: op.description ?? '',
+        issueType: '',
+        status: '',
+        priority: '',
+        extra: { estimate: '', project: '', assignee: '' },
+      });
+      break;
+    case 'deleteTask':
+      if (!task(op.task)) return no('no-such-task');
+      n.tasks = n.tasks.filter((t) => t.id !== op.task);
+      n.comments = n.comments.filter((c) => c.task !== op.task);
+      n.columns = dropEmptyColumns(n);
+      break;
+    case 'samples': {
+      const room = LIMITS.tasks - n.tasks.length;
+      if (room <= 0) return no('task-cap');
+      for (const row of sampleRows().slice(0, room)) appendTask(n, row);
+      break;
+    }
+    case 'tag': {
+      const t = task(op.task);
+      if (!t) return no('no-such-task');
+      if (op.tag === null) delete t.tag;
+      else if (!n.tags.some((g) => g.id === op.tag)) return no('no-such-tag');
+      else t.tag = op.tag;
+      break;
+    }
+    case 'newTag': {
+      if (n.tags.filter((g) => !g.builtin).length >= LIMITS.customTags) return no('tag-cap');
+      const t = op.task === undefined ? undefined : task(op.task);
+      if (op.task !== undefined && !t) return no('no-such-task');
+      const id = mint(n, 'g');
+      n.tags.push({ id, name: op.name, color: op.color, builtin: false });
+      if (t) t.tag = id;
+      break;
+    }
+    case 'deleteTag': {
+      const g = n.tags.find((x) => x.id === op.tag);
+      if (!g) return no('no-such-tag');
+      if (g.builtin) return no('builtin-tag');
+      n.tags = n.tags.filter((x) => x.id !== g.id);
+      for (const t of n.tasks) if (t.tag === g.id) delete t.tag;
+      break;
+    }
+    case 'comment': {
+      if (!task(op.task)) return no('no-such-task');
+      if (n.comments.filter((c) => c.task === op.task).length >= LIMITS.commentsPerTask) return no('comment-cap');
+      const c: Comment = { id: mint(n, 'm'), task: op.task, by: me!.pid, name: me!.name, text: op.text, at: now };
+      n.comments.push(c);
+      effects.comment = { ...c };
+      break;
+    }
+    default: {
+      const unknown: never = op;
+      void unknown;
+      return same;
+    }
+  }
+  return { s: n, effects };
+}
+
+/**
+ * Changes an ended session's report: the scale (column overrides cleared) or one column's points (null = back to the
+ * scale). Only its host or original host, within 12 h of End; being inside the room is checked by the server.
+ */
+export function applyReportOp(s: PointingSession, member: string, op: ReportOp, now: number): OpResult {
+  const no = (refused: RefusalCode): OpResult => ({ s, refused, effects: {} });
+  const until = deleteAt(s);
+  if (until === null) return no('not-ended');
+  if (now >= until) return no('report-expired');
+  if (!mayEditReport(s, member, now)) return no('not-host');
+  const n = structuredClone(s) as PointingSession;
+  if (op.op === 'scale') {
+    n.scale = op.scale;
+    for (const c of n.columns) delete c.points;
+  } else {
+    const c = n.columns.find((x) => x.id === op.column);
+    if (!c) return no('no-such-column');
+    if (op.points === null) delete c.points;
+    else c.points = op.points;
+  }
+  return { s: n, effects: {} };
+}
+
+/**
+ * Appends imported rows for the host (the HTTP import). Every row is clamped again here; rows that come out empty are
+ * dropped, and rows past the 500-task cap are left out.
+ */
+export function addImported(
+  s: PointingSession,
+  member: string,
+  rows: readonly unknown[],
+): { s: PointingSession; refused?: RefusalCode; added: number } {
+  const me = participantByMember(s, member);
+  if (!me) return { s, refused: 'not-listed', added: 0 };
+  if (s.endedAt !== undefined) return { s, refused: 'ended', added: 0 };
+  if (me.pid !== s.host) return { s, refused: 'not-host', added: 0 };
+  const room = LIMITS.tasks - s.tasks.length;
+  if (room <= 0) return { s, refused: 'task-cap', added: 0 };
+  const clean = rows.map(clampImportRow).filter((r): r is ImportRow => r !== null).slice(0, room);
+  if (clean.length === 0) return { s, added: 0 };
+  const n = structuredClone(s) as PointingSession;
+  for (const row of clean) appendTask(n, row);
+  return { s: n, added: clean.length };
+}
