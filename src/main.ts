@@ -44,7 +44,8 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { HUD_GAP, jamCardSide, zoneLeft } from './hudLayout';
+import { HUD_GAP, jamCardSide, minimapBox, zoneLeft } from './hudLayout';
+import { initHudZones, scheduleHudLayout } from './hudZones';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -168,6 +169,7 @@ const arena = new ArenaClient({
   },
 });
 const arenaHud = new ArenaHud($('arenaHud'), arena, nameOfPlayer);
+initHudZones({ view: () => mode, mapSize: () => ({ w: MAP_W, h: MAP_H }) });
 const arenaBoard = new ArenaBoard($('arenaBoard'), arena, nameOfPlayer);
 const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m));
 const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
@@ -930,6 +932,7 @@ function setMode(next: ViewMode) {
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
   updateHints();
+  scheduleHudLayout(); // the minimap's room in the right column follows the view
   sendState(true);
 }
 
@@ -1258,7 +1261,7 @@ function renderPeople() {
     const dot = Object.assign(document.createElement('i'), {});
     dot.style.background = p.look.shirt;
     const state = statusBadge(p.status);
-    const label = document.createTextNode(p === me ? `${p.name} (you)` : p.name);
+    const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name });
     row.append(dot, state, label);
     if (p.mode === '3d') row.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
     const what = [p.status.text, timeLeftText(p.status, Date.now())].filter(Boolean).join(' · ');
@@ -1349,7 +1352,7 @@ function placeJamCard() {
     desksUnder(HUD_GAP * 2, box.top, box.width, box.height),
     desksUnder(window.innerWidth - HUD_GAP * 2 - box.width, box.top, box.width, box.height),
     {
-      rightBlocked: ['statusPanel', 'adminPanel', 'deskLookPanel'].some((id) => !$(id).hidden),
+      rightBlocked: hudPanels.sideOwner() !== null,
       held: card.matches(':hover, :focus-within'),
     },
   );
@@ -1441,10 +1444,11 @@ function updateOthers(dt: number) {
 function drawMinimap(w: number) {
   const s = 4;
   const mw = MAP_W * s, mh = MAP_H * s;
-  const x = w - mw - 16, y = 16;
+  const box = minimapBox(w, MAP_W, MAP_H);
+  const x = box.x + 3, y = box.y + 3; // the frame is 3 px around the map
   ctx.globalAlpha = 0.9;
   ctx.fillStyle = '#1a1c2c';
-  ctx.fillRect(x - 3, y - 3, mw + 6, mh + 6);
+  ctx.fillRect(box.x, box.y, box.w, box.h);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(renderer2d.map, x, y, mw, mh);
   ctx.imageSmoothingEnabled = false;

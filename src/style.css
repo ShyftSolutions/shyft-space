@@ -52,6 +52,37 @@ html, body {
   padding: 10px 12px;
 }
 
+/* ---- The overlay's zones (ui-quality step 2a). #hud is one fixed layer; the right column, the people list and the bottom band are
+   zones inside it, so their pieces sit next to each other in the flow instead of being placed by offsets that guess each other's
+   size. src/hudZones.ts writes the --hud-* values the zones read. A zone is never given z-index, transform, opacity or a filter (each
+   would start a stacking context); the pieces keep their --z-* tokens, which work on flex and grid items. Pieces in a zone are in the
+   flow (not fixed). The call panel, the area pills and the centre dialogs are still placed by their own rules (step 2b). */
+#hud { position: fixed; inset: 0; pointer-events: none; }
+:where(#hud > *, [data-hud-zone] > *) { pointer-events: auto; }
+[data-hud-zone] { pointer-events: none; }
+[data-hud-zone] > .panel { position: static; }
+[data-hud-zone="top-left"] {
+  position: absolute; top: 16px; left: 16px; bottom: var(--hud-bl-reserve, 120px);
+  display: flex; flex-direction: column; align-items: flex-start;
+}
+[data-hud-zone="top-right"] {
+  position: absolute; top: 16px; right: 16px; bottom: var(--hud-br-reserve, 120px);
+  display: flex; flex-direction: column; align-items: flex-end;
+}
+#minimapRoom { flex: none; width: 1px; height: 0; pointer-events: none; }
+/* The side panels share one slot under the bar; the one that is open takes what is left and scrolls inside it. */
+[data-hud-zone="side"] { position: static; flex: 0 1 auto; min-height: 0; margin-top: 8px; display: flex; flex-direction: column; align-items: flex-end; }
+[data-hud-zone="side"] > .panel { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+/* The bottom band: the music card (a class picks its column; it is never moved in the page), the chat, and two small columns. */
+[data-hud-zone="bottom"] {
+  position: absolute; left: 16px; right: 16px; bottom: 16px;
+  display: grid; align-items: end; column-gap: 8px; row-gap: 0;
+  grid-template-columns: minmax(260px, 420px) 1fr auto;
+  grid-template-areas: "jamL . jamR" "chat centre br";
+}
+[data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+[data-hud-zone="bottom-right"] { position: static; grid-area: br; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+
 button {
   font: inherit;
   font-weight: 700;
@@ -139,11 +170,7 @@ select {
 
 #deskCue .cueBtn { margin-left: 10px; pointer-events: auto; font: 800 12px/1 var(--font); padding: 4px 10px; border-radius: var(--radius-pill); border: 0; background: var(--ink); color: #fff; cursor: pointer; }
 #deskLookPanel {
-  right: 16px;
-  top: 70px;
   width: min(320px, calc(100vw - 32px));
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -166,9 +193,6 @@ select {
 #deskLookPanel .dlPreview { align-self: center; border-radius: 6px; max-width: 100%; }
 
 #deskHint {
-  left: 50%;
-  bottom: 24%;
-  transform: translateX(-50%);
   font: 800 14px/1.2 var(--font);
   padding: 8px 16px;
   border-radius: var(--radius-pill);
@@ -176,19 +200,25 @@ select {
   pointer-events: none;
 }
 
+/* After #join in the page (not in #hud) so a notice shows over the Character screen; it stands above the corner buttons and, when
+   there are many, scrolls inside the room hudZones leaves (the side panel keeps its minimum). */
 #notices {
   position: fixed;
   right: 16px;
-  bottom: 112px;
+  bottom: var(--hud-notice-bottom, 112px);
   width: min(320px, calc(100vw - 32px));
+  max-height: var(--hud-notices-max-h, 40vh);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
   pointer-events: none;
   z-index: var(--z-notice);
 }
+#hud[hidden] ~ #notices { display: none; }
 .notice {
   pointer-events: auto;
+  flex: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -202,9 +232,7 @@ select {
 .notice span { flex: 1 1 100%; }
 
 #statusPanel {
-  right: 16px;
   z-index: var(--z-side);
-  top: 64px;
   width: min(280px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
@@ -215,7 +243,6 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
 #statusPanel .kinds { display: flex; flex-direction: column; gap: 4px; }
 #statusPanel .kinds button { display: flex; align-items: center; text-align: left; }
 #statusBtn .dot { margin-right: 6px; }
-#statusPanel { max-height: calc(100vh - 80px); overflow-y: auto; }
 #statusPanel .kinds.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 #statusPanel .kinds.grid button { flex-direction: column; justify-content: center; text-align: center; padding: 6px 2px; font-size: 12px; gap: 2px; }
 #statusPanel .kinds.grid button .dot { margin: 0; }
@@ -241,12 +268,8 @@ body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
 .person .acts button { font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); }
 
 #adminPanel {
-  right: 16px;
   z-index: var(--z-side);
-  top: 64px;
   width: min(300px, calc(100vw - 32px));
-  max-height: 60vh;
-  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -258,20 +281,42 @@ body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #adminPanel label { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 
 #people {
-  top: 16px;
-  left: 16px;
+  width: max-content;
   min-width: 180px;
-  max-height: 40vh;
+  max-width: 240px;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: auto;
 }
 #people .head { font: 800 12px/1.4 var(--font); color: var(--muted); margin-bottom: 6px; }
 .person { display: flex; align-items: center; gap: 8px; }
+.person .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .person.near { color: var(--accent); }
 .tag { font-size: 12px; color: var(--muted); margin: 0 4px; }
 
 /* The top bar: two separate pills at the top right (actions, then the 2D/3D switch), kept short so the area name in the middle stays visible. */
-#topright { position: fixed; top: 16px; right: 16px; display: flex; align-items: center; gap: 10px; }
+#topright { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: var(--hud-bar-max-w, 100%); }
+#modes { position: relative; }
+#modes > .moved { display: none; }
+/* The "More" menu of the narrow bar: a small popover under the More button. It lifts the bar above the side panel while open. */
+#topright:has(#moreBtn[aria-expanded='true']) { z-index: var(--z-tip); }
+#moreMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-tip);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+#moreMenu button { border-radius: var(--radius-sm); text-align: left; }
 .pill {
   display: flex;
   align-items: center;
@@ -289,7 +334,6 @@ body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #viewToggle button:hover { background: var(--line); }
 #viewToggle button.on { background: var(--accent); color: var(--ink); }
 body:has(#viewToggle [data-mode='3d'].on) #topright { top: 140px; }
-@media (max-width: 1150px) { #topright { flex-direction: column; align-items: flex-end; gap: 8px; } }
 /* Where the top bar wraps to two rows, the admin panel starts under the second row instead of on it. */
 @media (max-width: 1150px) {
   body:has(#viewToggle [data-mode='2d'].on) #adminPanel { top: 122px; }
@@ -307,9 +351,6 @@ button.icon:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* Build mode is a floating button of its own, away from the bar. */
 #buildBtn.float {
-  position: fixed;
-  right: 16px;
-  bottom: 112px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -324,9 +365,8 @@ button.icon:disabled { opacity: 0.45; cursor: not-allowed; }
 body.building #buildBtn { display: none; }
 
 #chat {
-  left: 16px;
-  bottom: 16px;
-  width: min(420px, calc(100vw - 32px));
+  grid-area: chat;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -337,8 +377,6 @@ body.building #buildBtn { display: none; }
 .chatRow { display: flex; gap: 6px; }
 
 #help {
-  right: 16px;
-  bottom: 16px;
   font-size: 13px;
   line-height: 1.5;
   color: var(--muted);
@@ -473,11 +511,8 @@ button.off { color: var(--muted); text-decoration: line-through; }
 
 /* ------------------------------------------------------------ build mode */
 #builderPanel {
-  right: 16px;
   z-index: var(--z-side);
-  top: 72px;
   width: min(340px, calc(100vw - 32px));
-  max-height: calc(100vh - 96px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -673,7 +708,7 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #topright { z-index: var(--z-overlay); }
 
 /* ---------------------------------------------------------------- Office Arena */
-#arenaPanel { top: 64px; right: 16px; width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: var(--z-side); }
+#arenaPanel { width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: var(--z-side); }
 #arenaPanel .head { font: 800 14px/1.2 var(--font); }
 #arenaPanel .sys { font-size: 12px; color: var(--muted); }
 #arenaPanel .arenaTeam { font-size: 12px; font-weight: 700; }
@@ -713,7 +748,8 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #ahFlash.on { opacity: 0.9; }
 #ahBanner { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font: 800 30px/1.2 var(--font); text-shadow: 0 2px 8px #000; }
 #ahTagged { position: absolute; bottom: 130px; left: 0; right: 0; text-align: center; font-weight: 800; text-shadow: 0 1px 4px #000; }
-#arenaHud .ahBottom { position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+/* The health box lives in the bottom-centre zone (src/arena/hud.ts); it is not clickable, as before. */
+.ahBottom { pointer-events: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .ahBar { display: flex; align-items: center; gap: 8px; }
 .ahBar b { width: 22px; font-size: 12px; color: var(--muted); }
 .ahBar span { width: 160px; height: 10px; background: var(--ink); border-radius: 5px; overflow: hidden; }
@@ -745,11 +781,10 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #arenaShop .asNote { font-size: 11px; color: var(--muted); text-align: right; }
 
 /* ---------------------------------------------------------------- Jam Rooms */
-#jamCard { left: 16px; bottom: 150px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: var(--z-overlay); max-height: 60vh; overflow-y: auto; }
+#jamCard { grid-area: jamL; justify-self: start; margin-bottom: 8px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: var(--z-overlay); max-height: 60vh; overflow-y: auto; }
 #jamCard[hidden] { display: none; }
-/* Moved to the right when the left side would cover desks you can click (see placeJamCard). */
-/* On the right it sits above the Build button (bottom 112 + about 38 tall + 8 gap). */
-#jamCard.right { left: auto; right: 16px; bottom: 158px; }
+/* On the right when the left side would cover desks you can click (see placeJamCard): the class only picks the grid column. */
+#jamCard.right { grid-area: jamR; justify-self: end; }
 /* Toasts draw over the music card when both sit on the right. */
 #jamCard .jamHead { display: flex; align-items: center; gap: 8px; }
 #jamCard .jamTitle { font: 800 14px/1.2 var(--font); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -783,11 +818,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 
 /* Pets and plants (feature 014) */
 #petsPanel {
-  right: 16px;
-  top: 70px;
   width: min(340px, calc(100vw - 32px));
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

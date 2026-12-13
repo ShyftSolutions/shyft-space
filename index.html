@@ -12,53 +12,69 @@
     <canvas id="game"></canvas>
 
     <div id="hud" hidden>
-      <div id="zone" class="panel" aria-live="polite" hidden></div>
-      <div id="people" class="panel"></div>
-      <div id="topright">
-        <div id="modes" class="pill">
-          <button id="micBtn" class="icon off" aria-pressed="false" title="Microphone (M)" aria-label="Microphone"></button>
-          <button id="camBtn" class="icon off" aria-pressed="false" title="Camera (C)" aria-label="Camera"></button>
-          <span class="sep"></span>
-          <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
-          <button id="characterBtn" title="Change your character">Character</button>
-          <button id="statusBtn" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
-          <button id="petsBtn" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
-          <button id="arenaBtn" title="Office Arena: a round-based team game in the office">Arena</button>
-          <button id="adminBtn" title="Office admin" hidden>Admin</button>
+      <!-- Zones (src/hudZones.ts writes the --hud-* sizes they use). A zone is a wrapper only: its children keep their ids. -->
+      <div data-hud-zone="top-left">
+        <div id="people" class="panel"></div>
+      </div>
+      <div data-hud-zone="top-right">
+        <div id="minimapRoom" aria-hidden="true"></div>
+        <div id="topright">
+          <div id="modes" class="pill">
+            <button id="micBtn" class="icon off" aria-pressed="false" title="Microphone (M)" aria-label="Microphone"></button>
+            <button id="camBtn" class="icon off" aria-pressed="false" title="Camera (C)" aria-label="Camera"></button>
+            <span class="sep"></span>
+            <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
+            <button id="characterBtn" title="Change your character">Character</button>
+            <button id="statusBtn" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
+            <button id="petsBtn" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
+            <button id="arenaBtn" title="Office Arena: a round-based team game in the office">Arena</button>
+            <button id="adminBtn" title="Office admin" hidden>Admin</button>
+            <button id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" title="More: the buttons that do not fit" hidden>More ▾</button>
+            <div id="moreMenu" role="menu" aria-label="More" hidden></div>
+          </div>
+          <div id="viewToggle" class="pill" role="group" aria-label="View">
+            <button data-mode="2d" aria-pressed="false" title="Top-down view (Tab)">2D</button>
+            <button data-mode="3d" aria-pressed="false" title="First-person view (Tab)">3D</button>
+          </div>
         </div>
-        <div id="viewToggle" class="pill" role="group" aria-label="View">
-          <button data-mode="2d" aria-pressed="false" title="Top-down view (Tab)">2D</button>
-          <button data-mode="3d" aria-pressed="false" title="First-person view (Tab)">3D</button>
+        <div data-hud-zone="side">
+          <div id="statusPanel" class="panel" hidden></div>
+          <div id="adminPanel" class="panel" hidden></div>
+          <div id="arenaPanel" class="panel" hidden></div>
+          <div id="petsPanel" class="panel" hidden></div>
+          <div id="deskLookPanel" class="panel" hidden></div>
+          <div id="builderPanel" class="panel" hidden></div>
         </div>
       </div>
-      <button id="buildBtn" class="float" aria-label="Build" title="Rearrange the office (B)" hidden></button>
-      <div id="builderPanel" class="panel" hidden></div>
-      <div id="adminPanel" class="panel" hidden></div>
-      <div id="statusPanel" class="panel" hidden></div>
+      <div id="zone" class="panel" aria-live="polite" hidden></div>
       <div id="areaBanner" class="panel" aria-live="polite" hidden></div>
-      <div id="arenaPanel" class="panel" hidden></div>
       <div id="arenaBanner" class="panel" hidden></div>
       <div id="arenaHud" hidden></div>
       <div id="arenaBoard" class="panel" hidden></div>
       <div id="arenaShop" class="panel" hidden></div>
       <div id="deskCard" class="panel" hidden></div>
-      <div id="deskHint" class="panel" hidden></div>
       <div id="playerCard" class="panel" hidden></div>
       <div id="deskCue" class="panel" hidden></div>
-      <div id="deskLookPanel" class="panel" hidden></div>
-      <div id="petsPanel" class="panel" hidden></div>
       <div id="careMenu" class="panel" hidden></div>
-      <div id="jamCard" class="panel" hidden></div>
-      <div id="notices" role="status" aria-live="polite"></div>
       <div id="callPanel" class="panel" hidden><div id="shareStage" hidden></div></div>
-      <div id="chat" class="panel">
-        <div id="chatLog" role="log" aria-label="Chat messages"></div>
-        <div class="chatRow">
-          <button id="chatScope" type="button" title="Who hears your messages" hidden>Nearby</button>
-          <input id="chatInput" aria-label="Chat" placeholder="Press Enter to chat" maxlength="300" autocomplete="off" />
+      <!-- The bottom band is one grid: the music card (left or right by a class, never moved), the chat, and two small columns. -->
+      <div data-hud-zone="bottom">
+        <div id="jamCard" class="panel" hidden></div>
+        <div id="chat" class="panel">
+          <div id="chatLog" role="log" aria-label="Chat messages"></div>
+          <div class="chatRow">
+            <button id="chatScope" type="button" title="Who hears your messages" hidden>Nearby</button>
+            <input id="chatInput" aria-label="Chat" placeholder="Press Enter to chat" maxlength="300" autocomplete="off" />
+          </div>
+        </div>
+        <div data-hud-zone="bottom-centre">
+          <div id="deskHint" class="panel" hidden></div>
+        </div>
+        <div data-hud-zone="bottom-right">
+          <button id="buildBtn" class="float" aria-label="Build" title="Rearrange the office (B)" hidden></button>
+          <div id="help" class="panel"></div>
         </div>
       </div>
-      <div id="help" class="panel"></div>
       <div id="lockHint" hidden>
         <div>Click to look around with the mouse</div>
         <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
@@ -101,6 +117,9 @@
         <button type="button" id="joinCancel" hidden>Cancel</button>
       </form>
     </div>
+
+    <!-- After #hud and #join on purpose: a notice shows over the Character screen, and "#hud[hidden] ~ #notices" hides it with the overlay. -->
+    <div id="notices" role="status" aria-live="polite"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -9,8 +9,15 @@ const clock = (ms: number) => {
 
 export class ArenaHud {
   private el: Record<string, HTMLElement> = {};
+  /** The health box. It lives in the bottom-centre zone (next to the chat and the corner buttons), not in the full-screen layer. */
+  private bottom: HTMLElement;
 
-  constructor(private root: HTMLElement, private arena: ArenaClient, private nameOf: (id: string) => string) {
+  constructor(
+    private root: HTMLElement,
+    private arena: ArenaClient,
+    private nameOf: (id: string) => string,
+    bottomHost: HTMLElement = document.querySelector<HTMLElement>('[data-hud-zone="bottom-centre"]') ?? root,
+  ) {
     root.innerHTML = `
       <div class="ahTop"><span id="ahBlue"></span><span id="ahPhase"></span><span id="ahOrange"></span></div>
       <div id="ahCross"><i></i></div>
@@ -18,15 +25,18 @@ export class ArenaHud {
       <div id="ahHurt"></div>
       <div id="ahFlash"></div>
       <div id="ahBanner"></div>
-      <div id="ahTagged"></div>
-      <div class="ahBottom">
-        <div class="ahBars">
-          <div class="ahBar"><b>HP</b><span><i id="ahHealth"></i></span><em id="ahHealthNum"></em></div>
-          <div class="ahBar"><b>AR</b><span><i id="ahArmour"></i></span><em id="ahArmourNum"></em></div>
-        </div>
-        <div class="ahInfo"><span id="ahGear"></span><span id="ahMoney"></span><span class="ahKeys" id="ahKeys"></span></div>
-      </div>`;
-    for (const e of root.querySelectorAll<HTMLElement>('[id]')) this.el[e.id] = e;
+      <div id="ahTagged"></div>`;
+    this.bottom = document.createElement('div');
+    this.bottom.className = 'ahBottom';
+    this.bottom.hidden = true;
+    this.bottom.innerHTML = `
+      <div class="ahBars">
+        <div class="ahBar"><b>HP</b><span><i id="ahHealth"></i></span><em id="ahHealthNum"></em></div>
+        <div class="ahBar"><b>AR</b><span><i id="ahArmour"></i></span><em id="ahArmourNum"></em></div>
+      </div>
+      <div class="ahInfo"><span id="ahGear"></span><span id="ahMoney"></span><span class="ahKeys" id="ahKeys"></span></div>`;
+    bottomHost.append(this.bottom);
+    for (const e of [...root.querySelectorAll<HTMLElement>('[id]'), ...this.bottom.querySelectorAll<HTMLElement>('[id]')]) this.el[e.id] = e;
   }
 
   /** Call every frame: it only touches the page when something changed. */
@@ -34,6 +44,7 @@ export class ArenaHud {
     const a = this.arena;
     const show = a.inMatch();
     this.root.hidden = !show;
+    this.bottom.hidden = !show;
     if (!show || !a.match) return;
     const m = a.match;
     const set = (id: string, text: string) => {

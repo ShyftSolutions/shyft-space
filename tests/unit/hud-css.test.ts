@@ -79,3 +79,44 @@ describe('the z-index scale', () => {
     expect(hits.map((f) => path.relative(root, f))).toEqual([]);
   });
 });
+
+describe('the overlay markup (index.html)', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const at = (needle: string) => html.indexOf(needle);
+
+  it('#hud, #join and #notices come in this order (the notices hide with `#hud[hidden] ~ #notices` and show over #join)', () => {
+    const [hud, join, notices] = [at('id="hud"'), at('id="join"'), at('id="notices"')];
+    expect(hud).toBeGreaterThan(-1);
+    expect(join).toBeGreaterThan(hud);
+    expect(notices).toBeGreaterThan(join);
+    expect(css).toMatch(/#hud\[hidden\]\s*~\s*#notices\s*\{[^}]*display:\s*none/);
+  });
+
+  it('#notices is a sibling of #hud, not inside it', () => {
+    const hudEnd = at('id="join"');
+    expect(at('id="notices"')).toBeGreaterThan(hudEnd);
+  });
+
+  it('the six side panels sit in the side slot, in the top-right zone', () => {
+    const slot = html.slice(at('data-hud-zone="side"'), at('<div id="zone"'));
+    for (const id of ['statusPanel', 'adminPanel', 'arenaPanel', 'petsPanel', 'deskLookPanel', 'builderPanel']) expect(slot, id).toContain(`id="${id}"`);
+  });
+
+  it('the music card, chat and the two small columns are in the bottom grid; the music card is a direct child of it', () => {
+    const grid = html.slice(at('data-hud-zone="bottom"'), at('id="lockHint"'));
+    for (const id of ['jamCard', 'chat', 'deskHint', 'buildBtn', 'help']) expect(grid, id).toContain(`id="${id}"`);
+    expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="deskHint"/);
+    expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="buildBtn"[\s\S]*id="help"/);
+  });
+
+  it('the More button ends the actions pill, hidden until something moves', () => {
+    expect(html).toMatch(/<button id="adminBtn"[^>]*>Admin<\/button>\s*<button id="moreBtn"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*hidden/);
+  });
+
+  it('the music card picks its column by a class only', () => {
+    const r = rules(css);
+    expect(r.some((x) => x.selector === '#jamCard.right' && /grid-area:\s*jamR/.test(x.body))).toBe(true);
+    expect(r.some((x) => x.selector === '#jamCard' && /grid-area:\s*jamL/.test(x.body))).toBe(true);
+  });
+});
+
