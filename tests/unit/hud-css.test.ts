@@ -162,3 +162,23 @@ describe('the overlay markup (index.html)', () => {
   });
 });
 
+
+describe('the --hud-* values src/hudZones.ts writes', () => {
+  const zonesSrc = fs.readFileSync(path.join(root, 'src/hudZones.ts'), 'utf8');
+  const written = [...new Set([...zonesSrc.matchAll(/'(--hud-[a-z0-9-]+)'\s*:/g)].map((m) => m[1]))];
+
+  it('finds the values it writes', () => {
+    expect(written.length).toBeGreaterThan(5);
+  });
+  // Written and not read yet: the bottom band's whole reserve, kept for the centre zone (step 2b). Remove it here when a rule reads it.
+  const NOT_READ_YET = new Set(['--hud-bottom-reserve']);
+  it('are each read by a rule in src/style.css', () => {
+    const unread = written.filter((name) => !NOT_READ_YET.has(name) && !new RegExp(`var\\(\\s*${name}\\b`).test(css));
+    expect(unread).toEqual([]);
+  });
+  it('the minimap room takes its height and gap from them', () => {
+    const body = rules(css).find((r) => r.selector === '#minimapRoom')?.body ?? '';
+    expect(body).toMatch(/height\s*:\s*var\(--hud-minimap-h/);
+    expect(body).toMatch(/margin-bottom\s*:\s*var\(--hud-minimap-gap/);
+  });
+});

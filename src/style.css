@@ -69,7 +69,7 @@ html, body {
   position: absolute; top: 16px; right: 16px; bottom: var(--hud-br-reserve, 120px);
   display: flex; flex-direction: column; align-items: flex-end;
 }
-#minimapRoom { flex: none; width: 1px; height: 0; pointer-events: none; }
+#minimapRoom { flex: none; width: 1px; height: var(--hud-minimap-h, 0px); margin-bottom: var(--hud-minimap-gap, 0px); pointer-events: none; }
 /* The side panels share one slot under the bar; the one that is open takes what is left and scrolls inside it. */
 [data-hud-zone="side"] { position: static; flex: 0 1 auto; min-height: 0; margin-top: 8px; display: flex; flex-direction: column; align-items: flex-end; }
 [data-hud-zone="side"] > .panel { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
