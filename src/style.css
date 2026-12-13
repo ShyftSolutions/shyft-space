@@ -401,9 +401,10 @@ body.building #buildBtn { display: none; }
 
 /* Placed by --hud-hint-top in both forms (src/hudLayout.ts computes it; src/hudZones.ts writes it; the node never moves), so it never
    takes the dialog zone's "over the call" top. Centred form: two lines (the text, then the checkbox) in the free middle under the call,
-   between the centre zone's left and right edges. One-line form (body[data-hint-in=bottom]): one line above the whole bottom band (chat,
-   bottom-centre, bottom-right), LOCK_HINT_LINE_H (40px) high, centred on the page; the bottom reserve keeps that line whichever form is
-   drawn. The checkbox stays on the row, so it stays reachable. */
+   between the centre zone's left and right edges (the values that keep the dialogs clear of the people list, an open side panel, the music
+   card and the notices). One-line form (body[data-hint-in=bottom]): one line above the whole bottom band (chat, bottom-centre,
+   bottom-right), LOCK_HINT_LINE_H (40px) high, between the same edges; when it is narrower than its text the text ends in an ellipsis
+   (full text in its title) and the checkbox stays whole and clickable. The bottom reserve keeps that line whichever form is drawn. */
 #lockHint {
   position: fixed; top: var(--hud-hint-top, auto);
   left: var(--hud-centre-left, 16px); right: var(--hud-centre-right, 16px);
@@ -416,8 +417,7 @@ body.building #buildBtn { display: none; }
   text-align: center;
 }
 body[data-hint-in="bottom"] #lockHint {
-  left: 50%; right: auto; margin: 0; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 18px; white-space: nowrap; max-width: calc(100vw - 32px);
+  display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 18px; white-space: nowrap; box-sizing: border-box;
 }
 body[data-hint-in="bottom"] #lockHint > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 body[data-hint-in="bottom"] #lockHint .invertLook { margin-top: 0; flex: none; }

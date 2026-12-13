@@ -180,6 +180,9 @@ export function initHudZones(d: HudZonesDeps) {
     }).observe(pills, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
   }
   const hint = byId('lockHint');
+  // The one-line form ends its text in an ellipsis when the zone is narrow: the whole sentence is in its title.
+  const hintText = hint?.firstElementChild;
+  if (hintText instanceof HTMLElement && !hintText.title) hintText.title = hintText.textContent?.trim() ?? '';
   if (hint) {
     let shown = !hint.hidden;
     new MutationObserver(() => {

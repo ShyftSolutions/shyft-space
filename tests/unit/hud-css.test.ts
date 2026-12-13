@@ -228,6 +228,21 @@ describe('the overlay markup (index.html)', () => {
     expect(base).toMatch(/--hud-centre-right/);
   });
 
+  it('the one-line form stays between the centre zone\'s edges (clear of an open side panel); its text ends in an ellipsis and the checkbox stays whole', () => {
+    const r = rules(css);
+    const base = r.find((x) => x.selector === '#lockHint')?.body ?? '';
+    const one = r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint')?.body ?? '';
+    expect(base).toMatch(/max-width\s*:\s*calc\(100vw - var\(--hud-centre-left[^)]*\) - var\(--hud-centre-right/);
+    expect(one).not.toMatch(/left\s*:\s*50%/); // not centred on the page: the zone's edges decide
+    expect(one).not.toMatch(/max-width/); // the base rule's bound stays
+    expect(one).toMatch(/height\s*:\s*40px/);
+    const text = r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint > div')?.body ?? '';
+    expect(text).toMatch(/min-width\s*:\s*0/);
+    expect(text).toMatch(/overflow\s*:\s*hidden/);
+    expect(text).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint .invertLook')?.body).toMatch(/flex\s*:\s*none/);
+  });
+
   it('the music card picks its column by a class only', () => {
     const r = rules(css);
     expect(r.some((x) => x.selector === '#jamCard.right' && /grid-area:\s*jamR/.test(x.body))).toBe(true);
