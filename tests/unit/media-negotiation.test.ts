@@ -287,6 +287,53 @@ describe('a call whose setup was lost connects again by itself', () => {
     }
   });
 
+  describe('(h2) a call that connects while it waits to be rebuilt is left alone', () => {
+    /** A star of 12 whose first offers are all lost; returns the ones still waiting in the queue once the first 4 were rebuilt. */
+    async function queuedStar() {
+      const star = makeStar(12);
+      const { h, centre, others } = star;
+      const first = new Set<string>();
+      h.dropRule = (m, from, to) => {
+        if (m.kind !== 'offer' || from !== centre || first.has(to)) return false;
+        first.add(to);
+        return true;
+      };
+      const offersTo = (o: string) => h.log.filter((m) => m.kind === 'offer' && m.from === centre && m.to === o).length;
+      // All 12 wait at about 7.5 s and leave 4 a second: stop once the first 4 are rebuilt and 8 still wait.
+      expect(await h.until(() => others.filter((o) => offersTo(o) > 1).length >= 4, 20000, 10)).not.toBeNull();
+      const waiting = others.filter((o) => offersTo(o) === 1);
+      expect(waiting.length).toBeGreaterThanOrEqual(4);
+      return { ...star, waiting, offersTo };
+    }
+
+    it('when ICE reports it connected', async () => {
+      const { h, centre, others, waiting, offersTo } = await queuedStar();
+      const late = waiting.slice(-4);
+      const pcs = late.map((o) => h.pc(centre, o));
+      for (const pc of pcs) pc?.setIce('connected');
+      expect(await h.until(() => others.filter((o) => !late.includes(o)).every((o) => h.connected(centre, o)), 30000, 100)).not.toBeNull();
+      await h.advance(5000); // long enough for the queue to have reached them
+      late.forEach((o, i) => {
+        expect(h.pc(centre, o)).toBe(pcs[i]); // the same connection, not closed and built again
+        expect(offersTo(o)).toBe(1);
+      });
+    });
+
+    it('when it came up without the queue being told', async () => {
+      const { h, centre, others, waiting, offersTo } = await queuedStar();
+      const late = waiting.slice(-4);
+      const pcs = late.map((o) => h.pc(centre, o));
+      // a state the drain finds for itself when it looks again
+      for (const pc of pcs) if (pc) pc.iceConnectionState = 'connected';
+      expect(await h.until(() => others.filter((o) => !late.includes(o)).every((o) => h.connected(centre, o)), 30000, 100)).not.toBeNull();
+      await h.advance(5000); // long enough for the queue to have reached them
+      late.forEach((o, i) => {
+        expect(h.pc(centre, o)).toBe(pcs[i]);
+        expect(offersTo(o)).toBe(1);
+      });
+    });
+  });
+
   it('(l) a short drop heals by restartIce: one offer, no rebuild', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0); // the first look comes after 6 s, inside the 7 s cut
     const { h, A, B } = makePair();

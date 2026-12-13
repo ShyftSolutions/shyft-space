@@ -62,8 +62,8 @@ function validTag(v: unknown): v is string {
 
 /**
  * What to do with a message for this connection:
- * `legacy` it has no tag (an old tab), handle it as before; `drop` it is for another connection or malformed;
- * `ignore` a colliding offer on the impolite side, as before; `follow` the other side rebuilt, so rebuild mine and answer;
+ * `legacy` it has no tag (an old tab), apply it without tag checks; `drop` it is for another connection or malformed;
+ * `ignore` a colliding offer on the impolite side (the polite side's offer wins); `follow` the other side rebuilt, so rebuild mine and answer;
  * `accept` apply it.
  */
 export function acceptSignal(input: AcceptInput): AcceptVerdict {
@@ -157,7 +157,7 @@ export function watchdogStep(i: WatchdogInput): WatchdogStep {
   if (i.ice === 'connected' || i.ice === 'completed') return 'ok';
   if (i.polite) return 'wait'; // the polite side follows; it never rebuilds on its own
   if (i.attempt >= MAX_REBUILDS) return 'give-up';
-  // An old tab mid-call would see a fresh offer as a brand new call: only restartIce, as before.
+  // An old tab mid-call would see a fresh offer as a brand new call: only restartIce, never a rebuild.
   if (i.legacy && i.hasRemote) return 'restart';
   // A path that comes back should resume without a rebuild.
   if (i.wasConnected && !i.restarted) return 'restart';

@@ -64,7 +64,7 @@ interface Peer {
   remoteGen?: string;
   /** The peer sent a tagged message at some point (a new client). */
   tagged: boolean;
-  /** The peer has only ever sent untagged messages: an old tab, which keeps today's handling. */
+  /** The peer has only ever sent untagged messages: an old tab, whose messages are applied without tag checks. */
   legacy: boolean;
   /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
   answering: boolean;
@@ -632,6 +632,7 @@ export class MeshTransport implements MediaTransport {
         // It is up: the first check is no longer needed, and a later drop starts its own count.
         clearTimeout(peer.retryTimer);
         peer.retryTimer = undefined;
+        this.rebuilds.remove(peer.id); // it came up while it waited its turn
         peer.wasConnected = true;
         peer.attempt = 0;
         peer.restarted = false;
@@ -693,6 +694,9 @@ export class MeshTransport implements MediaTransport {
       for (const id of this.rebuilds.due(Date.now())) {
         const peer = this.peers.get(id);
         if (!peer) continue;
+        // It may have connected while it waited: look again before closing a call that works.
+        const ice = peer.pc.iceConnectionState;
+        if (ice === 'connected' || ice === 'completed') continue;
         peer.attempt++;
         this.rebuild(id, { answering: false });
       }
