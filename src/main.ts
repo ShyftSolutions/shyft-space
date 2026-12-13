@@ -9,11 +9,11 @@ import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftTe
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
-import { CallPanel, type TileInfo } from './callPanel';
+import { CallPanel, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
 import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
-import { ShareStage, stagePlan, type StageItem } from './shareStage';
+import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
   areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
@@ -828,7 +828,6 @@ function syncInk() {
 }
 let seenShares: string[] = [];
 let sizeTimer = 0;
-const MAX_SHARES_NOTE = 'Sharing is full here (3 people are sharing)';
 
 function toggleShare() {
   if (shareStatus === 'sharing') endShare();
@@ -887,11 +886,11 @@ const SHARE_ENDED: Record<string, string> = {
 /** The Share screen button, the banner and the viewers' stage, as of now. */
 function refreshShare() {
   const shares = conversation?.shares ?? [];
-  let control: 'idle' | 'picking' | 'sharing' | { unavailable: string } = shareStatus;
+  let control: ShareControl = shareStatus;
   if (shareStatus === 'idle') {
     if (!window.isSecureContext) control = { unavailable: 'Screen sharing needs a secure (https) address' };
     else if (!navigator.mediaDevices?.getDisplayMedia) control = { unavailable: "Your browser can't share screens" };
-    else if (shares.length >= 3) control = { unavailable: MAX_SHARES_NOTE };
+    else if (shareFullControl(shares.length)) control = shareFullControl(shares.length)!;
     if (arena.inMatch()) control = { unavailable: 'Not during a match' };
   }
   callPanel.setShareControl(control);

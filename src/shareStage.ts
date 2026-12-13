@@ -1,9 +1,16 @@
 import type { ShareInfo } from '../shared/protocol';
+import { MAX_SHARES } from '../shared/screen-share';
 import { icon } from './icons';
 import { InkLayer, type InkOut } from './inkLayer';
 import type { InkStore } from './inkModel';
 
 // ------------------------------------------------------------------ the plan (pure)
+
+/** When this many people already share in the conversation: the button's words and the visible reason, else null. */
+export function shareFullControl(sharing: number): { unavailable: string; label: string } | null {
+  if (sharing < MAX_SHARES) return null;
+  return { label: 'Sharing full', unavailable: `${MAX_SHARES} people are already sharing here. Try again when one stops.` };
+}
 
 export interface StageInput {
   shares: ShareInfo[];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ShareInfo } from '../../shared/protocol';
-import { soundControlsFor, stagePlan } from '../../src/shareStage';
+import { shareFullControl, soundControlsFor, stagePlan } from '../../src/shareStage';
 
 const share = (sharer: string, startedAt: number, audio = false): ShareInfo => ({
   shareId: `${sharer}:1`, sharer, startedAt, audio, w: 1920, h: 1080, drawing: true,
@@ -86,3 +86,15 @@ describe('stagePlan with your own share large', () => {
   });
 });
 
+
+describe('shareFullControl', () => {
+  it('is a disabled "Sharing full" button with a plain reason that names the real limit', () => {
+    const c = shareFullControl(3);
+    expect(c?.label).toBe('Sharing full');
+    expect(c?.unavailable).toBe('3 people are already sharing here. Try again when one stops.');
+  });
+  it('is not full below the limit', () => {
+    expect(shareFullControl(2)).toBeNull();
+    expect(shareFullControl(0)).toBeNull();
+  });
+});

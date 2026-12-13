@@ -22,7 +22,8 @@ export interface TileInfo {
 }
 
 /** What the Share screen button shows. */
-export type ShareControl = 'idle' | 'picking' | 'sharing' | { unavailable: string };
+/** `unavailable` is the reason, shown under the heading and as the button's tooltip; `label` replaces "Unavailable" on the button. */
+export type ShareControl = 'idle' | 'picking' | 'sharing' | { unavailable: string; label?: string };
 
 interface Tile {
   el: HTMLElement;
@@ -46,6 +47,8 @@ export class CallPanel {
   private banner = document.createElement('div');
   private bannerVideo = document.createElement('video');
   private bannerNote = document.createElement('span');
+  /** Why Share screen can't be pressed, in words on the panel (the tooltip alone is not enough). */
+  private shareNote = document.createElement('div');
   private openBtn = document.createElement('button');
   private ownOpen = false;
 
@@ -73,6 +76,8 @@ export class CallPanel {
     this.customizeBtn.hidden = true;
     this.head.append(this.headText, this.customizeBtn, this.shareBtn);
 
+    this.shareNote.className = 'shareNote';
+    this.shareNote.hidden = true;
     this.banner.className = 'shareBanner';
     this.banner.hidden = true;
     this.bannerVideo.autoplay = true;
@@ -123,8 +128,10 @@ export class CallPanel {
     b.disabled = state === 'picking' || typeof state === 'object';
     b.innerHTML = '';
     const label =
-      state === 'sharing' ? 'Stop sharing' : state === 'picking' ? 'Sharing…' : typeof state === 'object' ? 'Unavailable' : 'Share screen';
+      state === 'sharing' ? 'Stop sharing' : state === 'picking' ? 'Sharing…' : typeof state === 'object' ? state.label ?? 'Unavailable' : 'Share screen';
     b.append(Object.assign(document.createElement('span'), { className: 'sharebtnIcon', innerHTML: icon(state === 'sharing' ? 'screenOff' : 'screen') }), label);
+    this.shareNote.hidden = typeof state !== 'object';
+    this.shareNote.textContent = typeof state === 'object' ? state.unavailable : '';
     b.title = typeof state === 'object' ? state.unavailable : state === 'sharing' ? 'Stop sharing your screen' : 'Share your screen with the people here';
   }
 
@@ -153,6 +160,7 @@ export class CallPanel {
     this.head.classList.toggle('full', full && kind !== 'desk');
     this.root.prepend(this.head);
     this.head.after(this.banner);
+    this.banner.after(this.shareNote);
 
     const live = new Set(tiles.map((t) => t.id));
     for (const [id, t] of this.tiles) {
