@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS, REACH_KEY, loadReachPrefs, type PrefsStore, type ReachPrefs } from '../../src/reach-prefs';
-import { initReachUi, notifyShownOn, offerCard, shouldOffer, type ReachNotifier } from '../../src/reach-ui';
+import { initReachUi, notifyShownOn, offerCard, reachSettings, shouldOffer, type ReachNotifier } from '../../src/reach-ui';
 
 const prefs = (over: Partial<ReachPrefs> = {}): ReachPrefs => ({ ...DEFAULT_PREFS, ...over });
 
@@ -83,5 +83,57 @@ describe('offerCard', () => {
     notices[0]!.opts.buttons![1]!.onClick();
     expect(ctor.requestPermission).not.toHaveBeenCalled();
     expect(loadReachPrefs(store).offerDone).toBe(true);
+  });
+});
+
+/** main.ts passes no Notification: the module has to use the browser's global one. */
+describe('wiring through the global Notification (the shape main.ts uses)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function wire(permission: string, start: Partial<ReachPrefs> = {}) {
+    const data = new Map<string, string>();
+    data.set(REACH_KEY, JSON.stringify(prefs(start)));
+    const store: PrefsStore = { get: (k) => data.get(k) ?? null, set: (k, v) => void (v === null ? data.delete(k) : data.set(k, v)) };
+    const requestPermission = vi.fn(async () => 'granted');
+    vi.stubGlobal('Notification', { permission, requestPermission });
+    const notices: { text: string; opts: Parameters<ReachNotifier['notice']>[1] }[] = [];
+    // The same keys as main.ts's call, plus the test-only store.
+    initReachUi({ notice: (text, opts) => void notices.push({ text, opts }), noticeShown: () => false, reach: { unlockAudio: () => {}, playTest: async () => {} }, store });
+    return { notices, requestPermission, store };
+  }
+
+  it('shows the card, asks once on Turn on, and remembers it', async () => {
+    const { notices, requestPermission, store } = wire('default');
+    offerCard();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.opts.key).toBe('reach-offer');
+    notices[0]!.opts.buttons![0]!.onClick();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(loadReachPrefs(store)).toMatchObject({ notify: true, offerDone: true }));
+  });
+
+  it('an explicitly injected undefined still means unsupported', () => {
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission: vi.fn() });
+    const notices: unknown[] = [];
+    initReachUi({ notice: (t) => void notices.push(t), noticeShown: () => false, reach: { unlockAudio: () => {}, playTest: async () => {} }, Notification: undefined });
+    offerCard();
+    expect(notices).toHaveLength(0);
+  });
+
+  it('the settings switch is ticked and enabled when the browser has said yes', () => {
+    // A tiny stand-in for the document: just enough element for reachSettings to build its rows.
+    const el = (): Record<string, unknown> => {
+      const e: Record<string, unknown> = { children: [] as unknown[], style: {}, hidden: false };
+      e.append = (...c: unknown[]) => void (e.children as unknown[]).push(...c);
+      e.setAttribute = () => {};
+      e.removeAttribute = () => {};
+      return e;
+    };
+    vi.stubGlobal('document', { createElement: el, createTextNode: (t: string) => ({ text: t }) });
+    wire('granted', { notify: true });
+    const section = reachSettings() as unknown as { children: { children?: { type?: string; checked?: boolean; disabled?: boolean }[] }[] };
+    const notifyBox = section.children[1]!.children!.find((c) => c.type === 'checkbox')!;
+    expect(notifyBox.checked).toBe(true);
+    expect(notifyBox.disabled).toBe(false);
   });
 });

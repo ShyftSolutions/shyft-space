@@ -29,8 +29,14 @@ export function initReachUi(deps: ReachUiDeps): void {
   offered = false;
 }
 
+/** The injected Notification when the deps name the key (even as undefined); otherwise the browser's own, if it has one. */
+function notificationOf(deps: ReachUiDeps | null): typeof globalThis.Notification | undefined {
+  if (deps && 'Notification' in deps) return deps.Notification;
+  return typeof Notification === 'undefined' ? undefined : Notification;
+}
+
 function permissionOf(deps: ReachUiDeps | null): ReachPermission {
-  const ctor = deps ? deps.Notification : typeof Notification === 'undefined' ? undefined : Notification;
+  const ctor = notificationOf(deps);
   if (!ctor) return 'unsupported';
   const p = ctor.permission;
   return p === 'granted' || p === 'denied' || p === 'default' ? p : 'unsupported';
@@ -68,7 +74,7 @@ export function offerCard(): void {
             save(deps, { ...p, offerDone: true, notify: granted ? true : p.notify });
           };
           try {
-            const asked = deps.Notification?.requestPermission();
+            const asked = notificationOf(deps)?.requestPermission();
             void Promise.resolve(asked).then(
               (answer) => done(answer === 'granted'),
               () => done(false),
@@ -145,7 +151,7 @@ export function reachSettings(): HTMLElement {
     deps.reach.unlockAudio();
     const settle = (granted: boolean) => update(granted ? { notify: true } : {});
     try {
-      void Promise.resolve(deps.Notification?.requestPermission()).then((a) => settle(a === 'granted'), () => settle(false));
+      void Promise.resolve(notificationOf(deps)?.requestPermission()).then((a) => settle(a === 'granted'), () => settle(false));
     } catch {
       settle(false);
     }
