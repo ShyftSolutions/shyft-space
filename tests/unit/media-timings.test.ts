@@ -394,3 +394,32 @@ describe('the voice poll leaves nothing behind', () => {
     expect(peerCount(a)).toBe(0);
   });
 });
+
+describe('the debug "live" time', () => {
+  // (m)
+  it('(m) a call with their mic on and camera off shows live in the last debug render', async () => {
+    const { h, B, a } = makePair();
+    const seen: (LinkTiming | undefined)[] = [];
+    a.debugTimings = true;
+    a.onTimings = () => seen.push(a.callTimings().links[0]);
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => a.callTimings().links[0]?.sound !== undefined, 3000, 5)).not.toBeNull();
+    expect(a.tileState(B, true, now())?.connecting).toBe(false); // latches live
+    expect(seen.at(-1)?.live).toBeDefined();
+    const renders = seen.length;
+    a.tileState(B, true, now()); // not on every call
+    a.tileState(B, true, now());
+    expect(seen.length).toBe(renders);
+  });
+
+  it('(m) with the flag off, onTimings is not called for it', async () => {
+    const { h, B, a } = makePair();
+    const calls: unknown[] = [];
+    a.onTimings = (d) => calls.push(d);
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => a.callTimings().links[0]?.sound !== undefined, 3000, 5)).not.toBeNull();
+    expect(a.tileState(B, true, now())?.connecting).toBe(false);
+    expect(a.callTimings().links[0].live).toBeDefined();
+    expect(calls).toEqual([]);
+  });
+});

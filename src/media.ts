@@ -376,9 +376,11 @@ export class MeshTransport implements MediaTransport {
   tileState(peer: string, micOn: boolean, now: number): TileCallState | null {
     const p = this.peers.get(peer);
     if (!p) return null;
+    const hadLive = this.timings.hasLive(peer);
     const state = this.timings.tile(peer, { connectedOnce: p.wasConnected, lost: p.lost }, micOn, now);
     const due = this.timings.takeDue(peer); // the tile just went live: the record may be complete
-    if (due) this.timingsChanged(due);
+    // The debug panel redraws only from `onTimings`, so the call that sets `live` tells it too (once, not on every call).
+    if (due || (!hadLive && this.timings.hasLive(peer))) this.timingsChanged(due);
     this.armTextTimer(state.textAt, now);
     return state;
   }
