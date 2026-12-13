@@ -108,6 +108,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Desk | click a desk · G walks to yours | F opens the desk in front of you · G |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
+| Close the open panel | Esc (one panel at a time: Status, Pets, Arena or Admin; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
 | Arena (in a match) | overview only: no moving or firing | click fires · B shop · hold K scoreboard |
 
