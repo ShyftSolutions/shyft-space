@@ -40,5 +40,9 @@ export const MAX_REENTRIES: number;
 export function afterPhaseEnd(strikes: number, added: number, max?: number): { strikes: number; giveUp: boolean };
 export interface HudNode { id: string; tagName: string; className?: unknown; dataset?: Record<string, string | undefined>; children: Iterable<HudNode> }
 export function hudPieces<T extends HudNode>(children: Iterable<T>, isFlash?: (el: T) => boolean): [T, string][];
+export type Rect4 = [number, number, number, number];
+export interface TilePoint { x: number; y: number }
+export function inRects(rects: Rect4[], p: TilePoint): boolean;
+export function walkableTilesNear(world: { w: number; h: number; block: ArrayLike<number> }, rects: Rect4[], target: TilePoint): TilePoint[];
 export interface CanvasBox extends Box { id: string }
 export function addCanvasPieces(state: MeasuredState, boxes: CanvasBox[] | null | undefined, fallbackMinimap: Box | null): MeasuredState;
