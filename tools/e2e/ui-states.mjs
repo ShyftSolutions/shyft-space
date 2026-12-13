@@ -172,7 +172,7 @@ export const OPENS = {
     probe: { sel: '#arenaShop' },
     isOpen: (g) => g.shown(g.A, '#arenaShop'),
     async open(g) {
-      need(await g.eval(g.A, `/Buy/.test(document.getElementById('ahPhase')?.textContent ?? '')`), 'the shop only opens in the buy phase');
+      need(await phaseIs(g, /Buy/), 'the shop only opens in the buy phase');
       await g.A.key('KeyB', 'b');
       need(await g.waitFor(g.A, '#arenaShop', 1200), 'the B key did not open the shop');
     },
@@ -213,7 +213,8 @@ async function ensureMatch(g) {
   await g.sleep(500);
 }
 
-const phaseIs = (g, re) => g.eval(g.A, `${re}.test(document.getElementById('ahPhase')?.textContent ?? '')`);
+// The whole score-line sentence: the words (#ahPhase) and the countdown (#ahClock); #ahPhase's title holds both ("Round 1 · Buy 0:09").
+const phaseIs = (g, re) => g.eval(g.A, `${re}.test(document.getElementById('ahPhase')?.title || document.getElementById('ahPhase')?.textContent || '')`);
 
 async function ensurePhase(g, phase) {
   await ensureMatch(g);
@@ -228,7 +229,7 @@ async function ensurePhase(g, phase) {
     need(await phaseIs(g, /Buy/), 'no buy phase came within 150 s');
   } else {
     for (let i = 0; i < 40 && (await phaseIs(g, /Buy|Waiting/)); i++) await g.sleep(500);
-    need(await phaseIs(g, /Round \d+ · \d/), 'the play phase did not start');
+    need(await phaseIs(g, /^Round \d+ \d+:\d\d$/), 'the play phase did not start');
   }
 }
 
@@ -350,7 +351,7 @@ export const WHERES = [
   {
     id: 'match-play', label: 'match, play phase', group: 'match', quick: true, opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets', 'board'],
     async enter(g) { await ensurePhase(g, 'play'); },
-    live: (g) => phaseIs(g, /Round \d+ · \d/),
+    live: (g) => phaseIs(g, /^Round \d+ \d+:\d\d$/),
   },
   {
     id: 'share-large', label: 'your share open large, with ink', opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets'],
