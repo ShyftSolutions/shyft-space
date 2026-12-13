@@ -177,7 +177,7 @@ describe('barLayout (the top bar: two rows by meaning below 1150 px, the one pil
     expect(r.split).toBe(true);
     expect(r.rows).toBe(2);
     expect(r.fits).toBe(true);
-    // row 1: mic + camera + the 2D/3D switch; row 2: Desk, Character, Status (cut at 120), Pets, Arena, Admin
+    // row 1: Desk, Character, Status (cut at 120), Pets, Arena, Admin; row 2: mic + camera + the 2D/3D switch
     expect(input.meW + 8 + input.toggleW).toBeLessThanOrEqual(input.barMaxW);
     expect(input.placesW).toBe(60 + 90 + 120 + 76 + 65 + 68 + 5 * 4 + 12);
     expect(input.placesW).toBeLessThanOrEqual(input.barMaxW);

@@ -73,8 +73,8 @@ export const SIDE_SLOT_MIN_H = 200;
  */
 export const NOTICE_MIN_H = 96;
 /**
- * Below this page width the top bar is two rows sorted by meaning: mic, camera and the 2D/3D switch on top; Desk, Character, Status,
- * Pets, Arena and Admin below. From it the bar looks as it always did (one actions pill, then the 2D/3D switch). src/style.css has the
+ * Below this page width the top bar is two rows sorted by meaning: Desk, Character, Status, Pets, Arena and Admin on top
+ * (the wide row first, so it clears the centred call panel); mic, camera and the 2D/3D switch below. From it the bar looks as it always did (one actions pill, then the 2D/3D switch). src/style.css has the
  * same number in its media query (tests/unit/hud-css.test.ts checks they agree).
  */
 export const BAR_SPLIT_BELOW = 1150;
@@ -147,7 +147,7 @@ export interface BarLayout {
 
 /**
  * The narrow-bar rule, the one place that decides how the top bar is arranged. Below BAR_SPLIT_BELOW it is two rows by meaning (row 1:
- * mic, camera and the 2D/3D switch; row 2: the places and panels), the second always starting a new line; from it, one actions pill
+ * the places and panels; row 2: mic, camera and the 2D/3D switch), the second always starting a new line; from it, one actions pill
  * and the 2D/3D switch that wrap only when they do not fit. Nothing is hidden. Swap this function (and the media query) to change it.
  */
 export function barLayout(input: BarLayoutInput): BarLayout {

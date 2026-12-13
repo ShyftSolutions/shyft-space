@@ -195,12 +195,12 @@ describe('the top bar below 1150 px (two rows by meaning, no menu)', () => {
     expect(r.some((x) => x.selector === '#modes' && /display\s*:\s*contents/.test(x.body))).toBe(true);
     expect(r.some((x) => x.selector === '#meGroup, #placesGroup' && /display\s*:\s*flex/.test(x.body))).toBe(true);
   });
-  it('puts mic and camera first, the 2D/3D switch beside them and the places on a row of their own', () => {
+  it('puts the places on the first row (they are the wide row) and mic, camera and the 2D/3D switch on the second', () => {
     const r = rules(narrow());
     const order = (sel: string) => Number(/order\s*:\s*(\d+)/.exec(r.find((x) => x.selector === sel)?.body ?? '')?.[1]);
+    expect(order('#placesGroup')).toBeLessThan(order('#topright::after'));
+    expect(order('#topright::after')).toBeLessThan(order('#meGroup'));
     expect(order('#meGroup')).toBeLessThan(order('#viewToggle'));
-    expect(order('#viewToggle')).toBeLessThan(order('#topright::after'));
-    expect(order('#topright::after')).toBeLessThan(order('#placesGroup'));
     expect(r.find((x) => x.selector === '#topright::after')?.body).toMatch(/flex\s*:\s*0 0 100%/);
   });
   it('the Status button ends in an ellipsis', () => {
