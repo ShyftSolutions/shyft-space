@@ -20,7 +20,7 @@ import {
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
   officeSnapshot, onOfficeChange,
 } from './office-ui';
-import { WalkTo, turnToward, type WalkCancel, type WalkEndReason } from './walk-to';
+import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { session } from './session';
 import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
@@ -508,7 +508,7 @@ function showPlayerCard(clientX: number | null, clientY: number | null) {
 document.addEventListener('mousemove', (e) => {
   if (mode === '3d' && document.pointerLockElement === canvas) {
     me.a += e.movementX * MOUSE_SENS;
-    lastMouseLookAt = performance.now();
+    if (turnsView(e.movementX, e.movementY)) lastMouseLookAt = performance.now();
     pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS);
     const card = $('playerCard');
     if (!card.hidden && Math.abs(Math.atan2(Math.sin(me.a - card3dAngle), Math.cos(me.a - card3dAngle))) > (5 * Math.PI) / 180) {

@@ -6,7 +6,7 @@ import { ARRIVE_DIST, REPLAN_MS, walkRules, type Point, type WalkOffice } from '
 import { lineOfSight } from '../../shared/proximity';
 import type { Layout } from '../../shared/layout';
 import { compileWorld } from '../../shared/world';
-import { WALK_TIMEOUT_MS, WalkTo, turnToward, type WalkEndReason } from '../../src/walk-to';
+import { WALK_TIMEOUT_MS, WalkTo, turnToward, turnsView, type WalkEndReason } from '../../src/walk-to';
 import { emptyLayout, smallOffice, withRoom, withWall } from './fixtures/layouts';
 
 const load = (l: Layout) => setWorld(compileWorld(l, builtInCatalog()));
@@ -445,5 +445,13 @@ describe('turnToward: first person faces the way it walks', () => {
 
   it('stays put when already facing the heading', () => {
     expect(turnToward(1.2, 1.2, 0.5)).toBe(1.2);
+  });
+});
+
+describe('turnsView', () => {
+  it('is false for a zero-movement mouse event and true when the view really turns', () => {
+    expect(turnsView(0, 0)).toBe(false);
+    expect(turnsView(3, 0)).toBe(true);
+    expect(turnsView(0, -2)).toBe(true);
   });
 });

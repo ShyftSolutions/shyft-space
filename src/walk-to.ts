@@ -48,6 +48,11 @@ export function turnToward(angle: number, heading: number, maxStep: number): num
   return Math.abs(diff) <= maxStep ? angle + diff : angle + Math.sign(diff) * maxStep;
 }
 
+/** True when a pointer-lock mouse move actually turns the view; a move of 0,0 must not pause the walk's auto-turn. */
+export function turnsView(movementX: number, movementY: number): boolean {
+  return movementX !== 0 || movementY !== 0;
+}
+
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class WalkTo {
