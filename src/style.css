@@ -439,6 +439,13 @@ body.building #buildBtn { display: none; }
 #colors { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 #colors .row > span { width: 64px; }
 @media (max-width: 700px) { #picker { flex-direction: column; align-items: stretch; } #previewCol { width: auto; } }
+/* A phone (390x844): the card uses the whole width, never scrolls sideways, and keeps "Enter office" in reach at the bottom of its own scroll. */
+@media (max-width: 480px) {
+  #join { padding: 8px; }
+  #joinForm.card { padding: 16px; gap: 10px; max-height: 100%; overflow-x: hidden; overflow-y: auto; }
+  #options { max-height: 180px; }
+  #joinForm button.primary { position: sticky; bottom: 0; box-shadow: 0 -8px 12px var(--panel); }
+}
 #preview { align-self: center; image-rendering: pixelated; background: #2a2d45; border-radius: var(--radius); }
 .row { display: flex; align-items: center; gap: 10px; }
 .row > span { width: 44px; color: var(--muted); }
