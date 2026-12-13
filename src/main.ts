@@ -1,6 +1,6 @@
 import './style.css';
 import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
-import { walkRules } from '../shared/path';
+import { walkRules, type WalkContext } from '../shared/path';
 import { gainFor } from '../shared/proximity';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
@@ -1297,7 +1297,7 @@ function renderPeople() {
       if (!arena.inMatch() && !arena.teamOf(p.id) && !builder.active) {
         const stopping = walker.targetId === p.id;
         const text = stopping ? 'Stop' : 'Go to';
-        const title = stopping ? `Stop walking to ${p.name}` : `Walk to ${p.name}`;
+        const title = stopping ? `Stop walking to ${p.name}` : `Go to ${p.name}`;
         const b = act(text, title, () => {
           if (stopping) {
             stopWalk('stop');
@@ -1419,10 +1419,11 @@ let walkId = '';
 let walkName = '';
 
 /**
- * Starts walking to someone, or re-aims a walk already going. `goIn` lets the walk enter their room or desk; the server
+ * Starts walking to someone, or re-aims a walk already going. `goIn` names the room or desk the person said Go in for:
+ * the walk enters it only while they are still there (elsewhere private → the door again); the server
  * still decides (Knock, locked). Anything that would end the walk at once is told right away instead.
  */
-function startWalk(p: Player, goIn = false) {
+function startWalk(p: Player, goIn: WalkContext | null = null) {
   if (arena.inMatch() || arena.teamOf(p.id) || builder.active) return;
   walkId = p.id;
   walkName = p.name;
@@ -1471,7 +1472,8 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
     }
     case 'door': {
       const rules = p ? walkRules({ me, target: { x: p.tx, y: p.ty }, meMemberId: me.memberId, office: officeSnapshot() }) : null;
-      const ctx = rules?.targetContext ?? '';
+      const goInCtx = rules?.targetContext ?? null;
+      const ctx = goInCtx ?? '';
       let where = 'in a private space';
       if (ctx.startsWith('area:')) where = `in ${areaById(ctx.slice(5))?.name ?? 'a private room'}`;
       else if (ctx.startsWith('desk:')) {
@@ -1482,7 +1484,7 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
       notice(`${name} is ${where} — Go in`, {
         key: 'walk',
         ttlMs: 8000,
-        buttons: [{ label: 'Go in', onClick: () => { const q = others.get(id); if (q) startWalk(q, true); } }],
+        buttons: [{ label: 'Go in', onClick: () => { const q = others.get(id); if (q && goInCtx) startWalk(q, goInCtx); } }],
       });
       break;
     }

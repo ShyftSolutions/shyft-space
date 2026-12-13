@@ -178,9 +178,9 @@ describe('WalkTo: a plain walk', () => {
     expect(w.targetId).toBe('ana');
     w.start('ben', 100);
     expect(w.targetId).toBe('ben');
-    expect(w.goIn).toBe(false);
-    w.start('ben', 200, { goIn: true });
-    expect(w.goIn).toBe(true);
+    expect(w.goIn).toBeNull();
+    w.start('ben', 200, { goIn: 'area:room' });
+    expect(w.goIn).toBe('area:room');
   });
 });
 
@@ -290,10 +290,40 @@ describe('WalkTo: a moving target and changes in the world', () => {
     expect(tileKey(run.me)).toBe('9,5');
 
     const g = new WalkTo();
-    g.start('ana', 0, { goIn: true });
+    g.start('ana', 0, { goIn: 'area:room' });
     const inRun = drive(g, from, { target: fixed(inRoom) });
     expect(inRun.end?.end).toBe('arrived');
     expect(walkRules({ me: from }).contextAt(inRun.me.x, inRun.me.y)).toBe('area:room');
+  });
+
+  it('Go in for one room ends `door` outside a second room the target moves to, after leaving the first', () => {
+    // Two walled rooms: a inside 4..8 × 4..7 with its doorway at (9, 5); b inside 14..18 × 4..7 with its doorway at (13, 5).
+    let l = emptyLayout(24, 12);
+    l = wallRow(wallRow(l, 3, 3, 9), 8, 3, 9);
+    l = wallColumn(wallColumn(l, 3, 3, 8), 9, 3, 8, [5]);
+    l = wallRow(wallRow(l, 3, 13, 19), 8, 13, 19);
+    l = wallColumn(wallColumn(l, 13, 3, 8, [5]), 19, 3, 8);
+    l = withRoom(withRoom(l, { id: 'a', private: true, rects: [[4, 4, 8, 7]] }), { id: 'b', private: true, rects: [[14, 4, 18, 7]] });
+    load(l);
+    const ctx = (p: Point) => walkRules({ me: p }).contextAt(p.x, p.y);
+    const inA = { x: 5.5, y: 5.5 }, inB = { x: 16.5, y: 5.5 };
+    let entered = false;
+    const w = new WalkTo();
+    w.start('ana', 0, { goIn: 'area:a' });
+    const run = drive(w, { x: 11.5, y: 10.5 }, {
+      office: (_t, me) => {
+        if (ctx(me) === 'area:a') entered = true;
+        return null;
+      },
+      target: () => (entered ? inB : inA),
+    });
+    expect(entered).toBe(true);
+    expect(run.end?.end).toBe('door');
+    expect(run.positions.some((p) => ctx(p) === 'area:b')).toBe(false);
+    const seen: string[] = [];
+    for (const p of run.positions) if (seen.at(-1) !== ctx(p)) seen.push(ctx(p));
+    expect(seen).toEqual(['open', 'area:a', 'open']);
+    expect(tileKey(run.me)).toBe('13,5'); // b's doorway: open, next to the room
   });
 
   it('replan() uses the new grid', () => {

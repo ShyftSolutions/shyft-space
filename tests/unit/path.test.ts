@@ -190,7 +190,7 @@ describe('findPath and private rooms (never through other people\'s rooms)', () 
     for (const p of route) expect(rules.contextAt(p.x, p.y)).toBe('open');
     expectClean(smoothPath(route, rules), rules);
 
-    const inRules = walkRules({ me, target, goIn: true });
+    const inRules = walkRules({ me, target, goIn: 'area:room' });
     expect(inRules.endReason).toBe('arrived');
     const inRoute = findPath(me, inRules)!;
     const end = last(inRoute);
@@ -198,6 +198,38 @@ describe('findPath and private rooms (never through other people\'s rooms)', () 
     expect(Math.hypot(end.x - target.x, end.y - target.y)).toBeLessThanOrEqual(ARRIVE_DIST);
     expect(tileKey(end)).not.toBe(tileKey(target));
     expectClean(smoothPath(inRoute, inRules), inRules);
+  });
+});
+
+describe('Go in names one place', () => {
+  /** Two unwalled private rooms, a (2..5 × 2..5) and b (12..15 × 2..5), on a 20×12 floor. */
+  const twoRooms = () =>
+    withRoom(withRoom(emptyLayout(20, 12), { id: 'a', private: true, rects: [[2, 2, 5, 5]] }), { id: 'b', private: true, rects: [[12, 2, 15, 5]] });
+  const me = { x: 9.5, y: 9.5 };
+
+  it('Go in for room a does not make room b passable, nor a once the target is in b', () => {
+    load(twoRooms());
+    const inB = { x: 13.5, y: 3.5 };
+    const rules = walkRules({ me, target: inB, goIn: 'area:a' });
+    expect(rules.targetContext).toBe('area:b');
+    expect(rules.endReason).toBe('door');
+    expect(rules.passable(13, 3)).toBe(false);
+    expect(rules.passable(3, 3)).toBe(false);
+    expect(rules.allows({ x: 11.5, y: 3.5 }, { x: 12.5, y: 3.5 })).toBe(false);
+    const route = findPath(me, rules)!;
+    for (const p of route) expect(rules.contextAt(p.x, p.y)).toBe('open');
+
+    const forB = walkRules({ me, target: inB, goIn: 'area:b' });
+    expect(forB.endReason).toBe('arrived');
+    expect(forB.passable(13, 3)).toBe(true);
+    expect(forB.passable(3, 3)).toBe(false);
+  });
+
+  it('Go in for a place the target has left gives an ordinary walk when they are in the open', () => {
+    load(twoRooms());
+    const rules = walkRules({ me, target: { x: 9.5, y: 3.5 }, goIn: 'area:a' });
+    expect(rules.endReason).toBe('arrived');
+    expect(rules.passable(3, 3)).toBe(false);
   });
 });
 
@@ -240,7 +272,7 @@ describe('findPath and desks', () => {
     expect(a.has(tileKey(last(route)))).toBe(false);
     expect(route.some((p) => a.has(tileKey(p)))).toBe(false);
 
-    const inRules = walkRules({ me, target: seat, meMemberId: 'm-me', office: locked, goIn: true });
+    const inRules = walkRules({ me, target: seat, meMemberId: 'm-me', office: locked, goIn: 'desk:desk-a' });
     expect(inRules.endReason).toBe('arrived');
     expect(a.has(tileKey(last(findPath(me, inRules)!)))).toBe(true);
   });
@@ -255,7 +287,7 @@ describe('findPath and desks', () => {
     const target = { x: 10.5, y: 7.5 };
     const atB = walkRules({ me, target, meMemberId: 'm-me', office: cub });
     expect(atB.endReason).toBe('door');
-    expect(walkRules({ me, target, meMemberId: 'm-me', office: cub, goIn: true }).endReason).toBe('arrived');
+    expect(walkRules({ me, target, meMemberId: 'm-me', office: cub, goIn: 'desk:desk-b' }).endReason).toBe('arrived');
   });
 
   it('uses the pod mode from the layout when there is no office snapshot yet', () => {
@@ -293,7 +325,7 @@ describe('allows: the step guard', () => {
     expect(walkRules({ me, office: open }).allows(me, { x: 9.5, y: 4.5 })).toBe(true);
     expect(walkRules({ me, office: locked }).allows(me, { x: 9.5, y: 4.5 })).toBe(false);
     expect(walkRules({ me, office: locked }).allows(me, { x: 8.9, y: 4.5 })).toBe(true);
-    expect(walkRules({ me, target: seat, office: locked, goIn: true }).allows(me, { x: 9.5, y: 4.5 })).toBe(true);
+    expect(walkRules({ me, target: seat, office: locked, goIn: 'desk:desk-a' }).allows(me, { x: 9.5, y: 4.5 })).toBe(true);
   });
 
   it('refuses a step into a private room, but lets me move about inside the one I stand in', () => {

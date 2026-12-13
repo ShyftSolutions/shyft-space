@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
 import { SPAWN, areaAt, areaById, compileDefault, setWorld } from '../../shared/map';
 import { RUN_MULT, WALK_SPEED } from '../../shared/movement';
-import { findPath, smoothPath, walkRules, type Point } from '../../shared/path';
+import { findPath, smoothPath, walkRules, type Point, type WalkContext } from '../../shared/path';
 import type { OfficeSnapshot } from '../../shared/protocol';
 import { connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
 
@@ -40,7 +40,7 @@ const office = (c: TestClient): OfficeSnapshot | null => {
 const insideRoom = (p: Point, id: string) => areaAt(p.x, p.y)?.id === id;
 
 /** The route the client walker follows: A*, then smoothed. */
-function plan(c: TestClient, me: Point, target: Point, memberId: string, goIn = false): Point[] {
+function plan(c: TestClient, me: Point, target: Point, memberId: string, goIn: WalkContext | null = null): Point[] {
   const rules = walkRules({ me, target, meMemberId: memberId, office: office(c), goIn });
   const route = findPath(me, rules);
   expect(route).not.toBeNull();
@@ -154,7 +154,7 @@ describe('a planned walk keeps out of private rooms', () => {
     expect(refusalsOf(b)).toEqual({ correct: 0, layout: 0 });
 
     // With Go in the planner leads inside; the server turns B away on the first step in.
-    const goIn = plan(b, end, A_SPOT, idB, true);
+    const goIn = plan(b, end, A_SPOT, idB, 'area:meet-b');
     const inSteps = steps(goIn, WALK_SPEED);
     expect(inSteps.some((p) => insideRoom(p, 'meet-b'))).toBe(true);
     await walk(b, inSteps, (p) => insideRoom(p, 'meet-b'));

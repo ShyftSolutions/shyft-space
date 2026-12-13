@@ -8,6 +8,7 @@ import {
   smoothPath,
   walkRules,
   type Point,
+  type WalkContext,
   type WalkOffice,
   type WalkRules,
 } from '../shared/path';
@@ -57,7 +58,7 @@ const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class WalkTo {
   private id: string | null = null;
-  private goInFlag = false;
+  private goInContext: WalkContext | null = null;
   private memberId: string | undefined;
   private startedAt = 0;
   private route: Point[] = [];
@@ -83,9 +84,9 @@ export class WalkTo {
   get active(): boolean {
     return this.id !== null;
   }
-  /** True after Go in: the target's own room or desk may be entered (the server still decides). */
-  get goIn(): boolean {
-    return this.goInFlag;
+  /** The room or desk Go in was given for, or null: only that one may be entered, while the target is in it. */
+  get goIn(): WalkContext | null {
+    return this.goInContext;
   }
   /** The current smoothed route (for tests). */
   get currentRoute(): readonly Point[] {
@@ -93,9 +94,9 @@ export class WalkTo {
   }
 
   /** Starts (or re-targets) a walk to `targetId`. A second call replaces the first. */
-  start(targetId: string, now: number, opts: { goIn?: boolean; memberId?: string } = {}): void {
+  start(targetId: string, now: number, opts: { goIn?: WalkContext | null; memberId?: string } = {}): void {
     this.id = targetId;
-    this.goInFlag = opts.goIn === true;
+    this.goInContext = opts.goIn ?? null;
     this.memberId = opts.memberId;
     this.startedAt = now;
     this.route = [];
@@ -125,7 +126,7 @@ export class WalkTo {
   }
 
   private rules(me: Point, target: Point | undefined, office: WalkOffice | null | undefined): WalkRules {
-    return walkRules({ me, target, meMemberId: this.memberId, office, goIn: this.goInFlag });
+    return walkRules({ me, target, meMemberId: this.memberId, office, goIn: this.goInContext });
   }
 
   private finish(reason: WalkEndReason): WalkStep {
@@ -187,7 +188,7 @@ export class WalkTo {
 
   /**
    * The step guard (Principle III): may the body go from `me` to `next` under this frame's office? The tile under
-   * the centre after the move must be open, my own, or the target's after Go in. A refusal means the step is not
+   * the centre after the move must be open, my own, or the target's after a Go in given for it. A refusal means the step is not
    * taken and the walk plans again at once; a second refusal in a row ends the walk `stuck`.
    */
   allows(me: Point, next: Point, office?: WalkOffice | null): boolean {

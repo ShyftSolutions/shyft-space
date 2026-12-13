@@ -9,6 +9,8 @@
 //   AMBIENT_DESK_COST = 3  extra cost per tile for walking through someone else's ambient desk space
 //
 //   walkRules({ me, target?, meMemberId?, office?, goIn? }): WalkRules
+//     `goIn` is the context the person said Go in for (the one the door notice named); it is passable only while the
+//     target is in it, so a yes for one room never leads into another.
 //     Rules for one moment (rebuild them when me, the target or the office snapshot changes; cheap: tiles are
 //     looked up lazily). `office` is the server's OfficeSnapshot (only pods[].mode and desks[].locked/owner are read).
 //     .meContext / .targetContext   WalkContext of my position / the target's (targetContext null without a target)
@@ -33,7 +35,7 @@
 //     whole body inside passable tiles, and crosses a costly tile only if the route already did.
 //
 // Passable contexts: open, the context I stand in now (so I can leave it), my own desk, and the target's context only
-// after Go in. Everything else is a wall to the planner and the step guard.
+// after a Go in given for that very context. Everything else is a wall to the planner and the step guard.
 import { MAP_H, MAP_W, areaAt, bodyBlocked, BODY_RADIUS, deskAt, deskById, isBlocking, podById } from './map';
 import { lineOfSight } from './proximity';
 import type { OfficeSnapshot } from './protocol';
@@ -62,8 +64,11 @@ export interface WalkInput {
   target?: Point | null;
   meMemberId?: string;
   office?: WalkOffice | null;
-  /** The person chose Go in: the target's private context may be entered (the server still decides). */
-  goIn?: boolean;
+  /**
+   * The context the person chose Go in for. It may be entered only while the target is in it (the server still
+   * decides); a target that has moved to another private place gets the door again.
+   */
+  goIn?: WalkContext | null;
 }
 
 export interface WalkRules {
@@ -103,7 +108,7 @@ export function walkRules(input: WalkInput): WalkRules {
   const targetContext = target ? contextAt(target.x, target.y) : null;
   const targetDesk = target ? deskAt(target.x, target.y)?.id : undefined;
   const contextOk = (c: WalkContext) =>
-    c === 'open' || c === meContext || (c.startsWith('desk:') && isMine(c.slice(5))) || (goIn === true && c === targetContext);
+    c === 'open' || c === meContext || (c.startsWith('desk:') && isMine(c.slice(5))) || (goIn != null && c === goIn && c === targetContext);
   const endReason: WalkEnd = targetContext === null || contextOk(targetContext) ? 'arrived' : 'door';
 
   // Tile verdicts are looked up lazily: the rules are rebuilt often, a route touches few tiles.
