@@ -58,6 +58,15 @@ other than localhost the browser will not allow the camera, though chat and walk
   of three or more, or are in a private room with someone (turn it off in the Status menu). Nothing ever sets Away by
   itself. **Ctrl+U** (**⌘+U** on a Mac) toggles Do Not Disturb. People can still **ring** you (accept and you land
   next to them) or **wave**: use the buttons next to a name in the people list. They are told when you are away.
+- **Notices while the tab is in the background.** When someone rings you, knocks at your private room or invites you to
+  their desk, and this tab is behind another window or tab, you get a desktop notice and a short two-note chime, and the tab
+  title shows what you missed (waves show in the title and the notice, without a chime). Clicking the notice brings you
+  back to the office; it never accepts anything for you, so the Accept and Decline buttons are still waiting. Do Not
+  Disturb keeps it quiet: only the tab title changes. After you join, a card asks once whether to turn desktop notices
+  on; the switches (desktop notices, sound and volume, hide names, a Test button) are in the **Status** menu and are
+  kept per device. Like the camera, notices need an https or localhost address, and each address asks once. Chrome tip:
+  Energy Saver can freeze a tab that has been in the background for about five minutes; if notices stop, add this site
+  under "Always keep these sites active" (Settings, Performance).
 - **Office Arena.** Press **Arena** and **Start match** for a round-based team game played right in the office, in first
   person. Others press **Join** (from the Arena button or the banner everyone sees). Up to 10 can play, split into the
   Blue and Orange teams. The host presses **Begin** (it needs 2 players) and can **Stop** the match (everyone goes back
