@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeNet, installFakeRtc, makePair, uninstallFakeRtc, type RtcStats } from './fixtures/fake-rtc';
+import { FakeNet, installFakeRtc, makePair, makeStar, uninstallFakeRtc, type RtcStats } from './fixtures/fake-rtc';
 
 let net: FakeNet;
 let stats: RtcStats;
@@ -10,6 +10,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.clearAllTimers();
   vi.useRealTimers();
   uninstallFakeRtc();
@@ -165,5 +166,179 @@ describe('a peer that rebuilt makes us follow', () => {
     expect(now?.getVideoTracks().length).toBeGreaterThan(0);
     expect(h.changes.get(B) ?? 0).toBeGreaterThan(changed);
     expect(a.localScreen()).not.toBeNull();
+  });
+});
+
+describe('a call whose setup was lost connects again by itself', () => {
+  // Worst case for the jitter, so the bounds below are the longest the first retry can take: 6 s x 1.25.
+  const FIRST_RETRY_BOUND_MS = 6000 * 1.25 + 2000;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+  });
+
+  it('(a) a lost first offer', async () => {
+    const { h, A, B } = makePair();
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'offer' || from !== A || dropped) return false;
+      dropped = true;
+      return true;
+    };
+    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it('(b) a lost first answer', async () => {
+    const { h, A, B } = makePair();
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'answer' || from !== B || dropped) return false;
+      dropped = true;
+      return true;
+    };
+    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it('(c) every candidate lost for the first 3 s', async () => {
+    const { h, A, B } = makePair();
+    h.dropRule = (m) => m.kind === 'candidate' && m.at < 3000;
+    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it('(d) a lost offer after the call was up (ICE restart), healed once the path is back', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    let dropUntil = Infinity;
+    h.dropRule = (m) => m.kind === 'offer' && m.at < dropUntil;
+    const since = h.log.length;
+    net.cut();
+    await h.advance(12000); // long enough for the connection to reach `failed`
+    net.restore();
+    dropUntil = h.now() + 2000;
+    expect(await h.until(() => h.connected(A, B), 30000)).not.toBeNull();
+    // one lost restart offer and one rebuild from A, not a storm
+    expect(h.log.slice(since).filter((m) => m.kind === 'offer' && m.from === A).length).toBeLessThanOrEqual(3);
+  });
+
+  it('(f) a relay that loses everything: 4 rebuilds, then silence, and nothing left running after close', async () => {
+    const { h, A, B, a, b } = makePair();
+    h.dropRule = () => true;
+    await h.advance(300000);
+    expect(h.sent('offer', A)).toBe(5); // the first offer and 4 rebuilds
+    const sent = h.log.length;
+    await h.advance(300000);
+    expect(h.log.length).toBe(sent);
+    a.close();
+    b.close();
+    await h.advance(1000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(h.connected(A, B)).toBe(false);
+  });
+
+  it('(f) nothing is sent to a person who is no longer linked, and no timer is left', async () => {
+    const { h, A, B } = makePair();
+    h.dropRule = () => true;
+    await h.advance(3000);
+    h.setLinks(A, []);
+    h.setLinks(B, []);
+    await h.advance(1000);
+    const sent = h.log.length;
+    await h.advance(200000);
+    expect(h.log.length).toBe(sent);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('(g) a healthy pair sends nothing more and rebuilds nothing', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    await h.advance(1000);
+    const counts = () => [h.sent('offer'), h.sent('answer'), h.sent('candidate'), stats.created, stats.restartIce];
+    const before = counts();
+    await h.advance(120000);
+    expect(counts()).toEqual(before);
+    expect(h.connected(A, B)).toBe(true);
+  });
+
+  it('(h) a big room: at most 4 rebuild offers a second, and all 45 pairs end connected', async () => {
+    const { h, centre, others } = makeStar(45);
+    const first = new Set<string>();
+    h.dropRule = (m, from, to) => {
+      if (m.kind !== 'offer' || from !== centre || first.has(to)) return false;
+      first.add(to);
+      return true;
+    };
+    expect(await h.until(() => others.every((o) => h.connected(centre, o)), 60000, 100)).not.toBeNull();
+    const seen = new Set<string>();
+    const rebuilds = h.log.filter((m) => {
+      if (m.kind !== 'offer' || m.from !== centre) return false;
+      if (!seen.has(m.to)) {
+        seen.add(m.to);
+        return false; // the first offer to each person
+      }
+      return true;
+    });
+    expect(rebuilds.length).toBeGreaterThanOrEqual(45);
+    for (const r of rebuilds) {
+      expect(rebuilds.filter((o) => o.at >= r.at && o.at < r.at + 1000).length).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('(l) a short drop heals by restartIce: one offer, no rebuild', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the first look comes after 6 s, inside the 7 s cut
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    const since = h.log.length;
+    const created = stats.created;
+    net.cut();
+    await h.advance(7000);
+    net.restore();
+    expect(await h.until(() => h.connected(A, B), 3000)).not.toBeNull();
+    await h.advance(30000);
+    expect(h.log.slice(since).filter((m) => m.kind === 'offer')).toHaveLength(1);
+    expect(stats.created).toBe(created);
+    expect(stats.restartIce).toBe(1);
+  });
+
+  it('(m1) an old tab mid-call is never rebuilt: a short cut heals by restartIce', async () => {
+    const { h, A, B } = makePair({ legacy: 'B' });
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    const created = stats.created;
+    net.cut();
+    await h.advance(8000);
+    net.restore();
+    expect(await h.until(() => h.connected(A, B), 3000)).not.toBeNull();
+    expect(stats.created).toBe(created);
+  });
+
+  it('(m1b) an old tab mid-call that never comes back gets at most 4 restart offers from the timer', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const { h, A, B } = makePair({ legacy: 'B' });
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    const created = stats.created;
+    const since = h.log.length;
+    const cutAt = h.now();
+    net.cut();
+    await h.advance(120000);
+    const offers = h.log.slice(since).filter((m) => m.kind === 'offer' && m.from === A);
+    // 4 from the timer (6, 18, 42, 66 s) and the one today's restartIce makes when the connection fails; none after 90 s
+    expect(offers.length).toBeLessThanOrEqual(5);
+    expect(offers.every((m) => m.at - cutAt < 90000)).toBe(true);
+    expect(stats.created).toBe(created);
+  });
+
+  it('(m2) an old tab with a lost first offer: the rebuilt offer is taken through the old rollback path', async () => {
+    const { h, A, B } = makePair({ legacy: 'B' });
+    let dropped = false;
+    h.dropRule = (m, from) => {
+      if (m.kind !== 'offer' || from !== A || dropped) return false;
+      dropped = true;
+      return true;
+    };
+    expect(await h.until(() => h.connected(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
+    expect(stats.firstOfferRollbacks).toBe(1); // the old side's own rollback, as today
   });
 });

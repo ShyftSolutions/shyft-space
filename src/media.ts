@@ -1,6 +1,6 @@
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
-import { FollowLimit, acceptSignal, makeGen, tagSignal, type CallSignal, type IncomingSignal } from './call-retry';
+import { FollowLimit, RebuildQueue, acceptSignal, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, rmsLevel } from './voice';
 
@@ -68,6 +68,14 @@ interface Peer {
   legacy: boolean;
   /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
   answering: boolean;
+  /** Restarts and rebuilds tried for this link so far; carried over a rebuild, reset when the call connects. */
+  attempt: number;
+  /** The connection has been up at some point, so a path that comes back may resume with `restartIce`. */
+  wasConnected: boolean;
+  /** `restartIce` was already tried by the watchdog on this connection. */
+  restarted: boolean;
+  /** Checks that the connection came up (offering side only). */
+  retryTimer?: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
   audioTx: RTCRtpTransceiver;
@@ -159,6 +167,9 @@ export class MeshTransport implements MediaTransport {
   private levelsTimer = 0;
   /** Per peer, so a flap does not reset it: how often one linked peer made us rebuild. */
   private follows = new FollowLimit();
+  /** Connections the watchdog wants rebuilt, released a few a second so a big room does not re-offer to everyone at once. */
+  private rebuilds = new RebuildQueue();
+  private drainTimer?: number;
 
   setIceServers(servers: RTCIceServer[]) {
     this.ice = servers;
@@ -343,6 +354,9 @@ export class MeshTransport implements MediaTransport {
 
   close() {
     for (const id of [...this.peers.keys()]) this.drop(id);
+    clearTimeout(this.drainTimer);
+    this.drainTimer = undefined;
+    this.rebuilds.clear();
     clearInterval(this.levelsTimer);
     this.levelsTimer = 0;
     this.stopMeter();
@@ -530,12 +544,12 @@ export class MeshTransport implements MediaTransport {
     const kind = this.kinds.get(id);
     this.drop(id); // forgets the kind, which decides what camera and screen this person gets
     if (kind) this.kinds.set(id, kind);
-    const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged });
+    const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
     this.onChange(); // the panel and the share stage pick up the new streams
     return fresh;
   }
 
-  private open(id: string, polite: boolean, opts: { answering?: boolean; legacy?: boolean; tagged?: boolean } = {}): Peer {
+  private open(id: string, polite: boolean, opts: { answering?: boolean; legacy?: boolean; tagged?: boolean; attempt?: number } = {}): Peer {
     const pc = new RTCPeerConnection({ iceServers: this.ice });
     const peer: Peer = {
       id,
@@ -545,6 +559,9 @@ export class MeshTransport implements MediaTransport {
       tagged: opts.tagged ?? false,
       legacy: opts.legacy ?? false,
       answering: opts.answering ?? false,
+      attempt: opts.attempt ?? 0,
+      wasConnected: false,
+      restarted: false,
       makingOffer: false,
       ignoreOffer: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
@@ -610,7 +627,14 @@ export class MeshTransport implements MediaTransport {
           peer.lost = true;
           this.onChange();
         }, LOST_AFTER_MS);
+        this.armWatchdog(peer);
       } else if (state === 'connected' || state === 'completed') {
+        // It is up: the first check is no longer needed, and a later drop starts its own count.
+        clearTimeout(peer.retryTimer);
+        peer.retryTimer = undefined;
+        peer.wasConnected = true;
+        peer.attempt = 0;
+        peer.restarted = false;
         // Settings made before the connection was negotiated may not have taken: set them again once it is up.
         if (!peer.tuned) {
           peer.tuned = true;
@@ -623,7 +647,58 @@ export class MeshTransport implements MediaTransport {
       }
       this.onChange();
     };
+    this.armWatchdog(peer);
     return peer;
+  }
+
+  /**
+   * Only the offering (impolite) side looks after a call that does not come up; the polite side follows its rebuilds. The
+   * check runs after 6 s, then 12, 24 and 24 s, and stops after 4 tries.
+   */
+  private armWatchdog(peer: Peer) {
+    if (peer.polite || peer.retryTimer !== undefined) return;
+    peer.retryTimer = window.setTimeout(() => this.watchdog(peer), retryDelay(peer.attempt, Math.random()));
+  }
+
+  private watchdog(peer: Peer) {
+    peer.retryTimer = undefined;
+    if (this.peers.get(peer.id) !== peer) return;
+    const step = watchdogStep({
+      ice: peer.pc.iceConnectionState,
+      polite: peer.polite,
+      attempt: peer.attempt,
+      wasConnected: peer.wasConnected,
+      restarted: peer.restarted,
+      hasRemote: !!peer.pc.remoteDescription,
+      legacy: peer.legacy,
+    });
+    if (step === 'ok') {
+      peer.attempt = 0;
+      peer.restarted = false;
+    } else if (step === 'restart') {
+      peer.restarted = true;
+      peer.attempt++;
+      peer.pc.restartIce();
+      this.armWatchdog(peer);
+    } else if (step === 'rebuild') {
+      this.rebuilds.push(peer.id);
+      this.drainRebuilds();
+    }
+  }
+
+  private drainRebuilds() {
+    if (this.drainTimer !== undefined) return;
+    const run = () => {
+      this.drainTimer = undefined;
+      for (const id of this.rebuilds.due(Date.now())) {
+        const peer = this.peers.get(id);
+        if (!peer) continue;
+        peer.attempt++;
+        this.rebuild(id, { answering: false });
+      }
+      if (this.rebuilds.size > 0) this.drainTimer = window.setTimeout(run, 250);
+    };
+    this.drainTimer = window.setTimeout(run, 0);
   }
 
   private attachAudio(peer: Peer) {
@@ -694,6 +769,8 @@ export class MeshTransport implements MediaTransport {
     this.peers.delete(id);
     clearTimeout(peer.lostTimer);
     clearTimeout(peer.offerTimer);
+    clearTimeout(peer.retryTimer);
+    this.rebuilds.remove(id);
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = null;
     peer.pc.close();
     peer.source?.disconnect();
