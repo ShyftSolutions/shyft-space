@@ -333,6 +333,8 @@ export type ServerMsg =
         /** Who took the round that just ended (set from the round-end phase on). */
         lastWinner?: Team | 'draw';
       };
+      /** The office's Arena switch (FR-025). Office-wide, sent to everyone; absent means unknown/keep the last value. */
+      enabled?: boolean;
     }
   /** To everyone: a visual tracer. Non-players draw it silently. */
   | { t: 'arenaShot'; from: string; x0: number; y0: number; x1: number; y1: number; hit?: string }
