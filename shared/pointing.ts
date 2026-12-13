@@ -2,6 +2,8 @@
 // send and how they are checked, turns, host powers, the board and the reducer that applies an op.
 // The server decides with these (server/pointing.ts) and passes the time in; nothing here reads the clock or mints uuids.
 
+import { cleanLine, cleanText } from './pointing-csv';
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Model
 
@@ -210,4 +212,129 @@ export function jiraLink(base: string, key: string): string | null {
   if (u.username || u.password) return null;
   const root = `${u.origin}${u.pathname}`.replace(/\/+$/, '');
   return `${root}/browse/${encodeURIComponent(k)}`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ops: what a browser may ask for
+
+export type MoveTarget = { column: string } | { gap: number } | { queue: true; index?: number };
+
+export type PointingOp =
+  | { op: 'new' }
+  | { op: 'start' }
+  | { op: 'end' }
+  | { op: 'host'; to: Pid }
+  | { op: 'skipPerson'; p: Pid; skipped: boolean }
+  | { op: 'endTurn' }
+  | { op: 'skipTask' }
+  | { op: 'stack'; on: boolean }
+  | { op: 'jira'; url: string }
+  /** Report only: acts on the saved report of the ended session `session`. */
+  | { op: 'scale'; session: string; scale: ScaleId }
+  /** Report only: the host's own points for one column of the ended session `session` (null = back to the scale). */
+  | { op: 'columnPoints'; session: string; column: string; points: number | null }
+  | { op: 'move'; task: string; to: MoveTarget }
+  | { op: 'addTask'; key: string; title: string; description?: string }
+  | { op: 'deleteTask'; task: string }
+  | { op: 'samples' }
+  | { op: 'tag'; task: string; tag: string | null }
+  | { op: 'newTag'; name: string; color: TagColor; task?: string }
+  | { op: 'deleteTag'; tag: string }
+  | { op: 'comment'; task: string; text: string }
+  | { op: 'detail'; task: string }
+  | { op: 'sync' }
+  | { op: 'report'; id: string };
+
+export type OpName = PointingOp['op'];
+
+const ID_RE = /^[a-z0-9-]{1,32}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A task, column, tag or participant id: at most 32 characters of `a-z`, `0-9` and `-`. */
+export const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
+/** A session id: a lowercase uuid. */
+export const isSessionId = (v: unknown): v is string => typeof v === 'string' && v.length === 36 && UUID_RE.test(v);
+
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+const isColor = (v: unknown): v is TagColor => typeof v === 'string' && (TAG_COLORS as readonly string[]).includes(v);
+const isScale = (v: unknown): v is ScaleId => typeof v === 'string' && Object.hasOwn(SCALES, v);
+
+function checkTarget(raw: unknown): MoveTarget | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const t = raw as Record<string, unknown>;
+  const kinds = ['column', 'gap', 'queue'].filter((k) => k in t);
+  if (kinds.length !== 1) return null;
+  if (kinds[0] === 'column') return isId(t.column) ? { column: t.column } : null;
+  if (kinds[0] === 'gap') return isInt(t.gap, 0, LIMITS.gap) ? { gap: t.gap } : null;
+  if (t.queue !== true) return null;
+  if (t.index === undefined) return { queue: true };
+  return isInt(t.index, 0, LIMITS.gap) ? { queue: true, index: t.index } : null;
+}
+
+/** Checks and cleans an op from the wire: a fresh object with only the known fields, or null when it is unusable. */
+export function checkOp(raw: unknown): PointingOp | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  switch (r.op) {
+    case 'new':
+    case 'start':
+    case 'end':
+    case 'endTurn':
+    case 'skipTask':
+    case 'samples':
+    case 'sync':
+      return { op: r.op };
+    case 'host':
+      return isId(r.to) ? { op: 'host', to: r.to } : null;
+    case 'skipPerson':
+      return isId(r.p) && typeof r.skipped === 'boolean' ? { op: 'skipPerson', p: r.p, skipped: r.skipped } : null;
+    case 'stack':
+      return typeof r.on === 'boolean' ? { op: 'stack', on: r.on } : null;
+    case 'jira': {
+      if (typeof r.url !== 'string') return null;
+      const url = r.url.trim();
+      if (url === '') return { op: 'jira', url };
+      return jiraLink(url, 'X') ? { op: 'jira', url } : null;
+    }
+    case 'scale':
+      return isSessionId(r.session) && isScale(r.scale) ? { op: 'scale', session: r.session, scale: r.scale } : null;
+    case 'columnPoints':
+      return isSessionId(r.session) && isId(r.column) && (r.points === null || isInt(r.points, 0, LIMITS.points))
+        ? { op: 'columnPoints', session: r.session, column: r.column, points: r.points }
+        : null;
+    case 'move': {
+      const to = checkTarget(r.to);
+      return isId(r.task) && to ? { op: 'move', task: r.task, to } : null;
+    }
+    case 'addTask': {
+      const key = cleanLine(r.key, LIMITS.key);
+      const title = cleanLine(r.title, LIMITS.title);
+      if (!key || !title) return null;
+      if (r.description === undefined) return { op: 'addTask', key, title };
+      if (typeof r.description !== 'string') return null;
+      return { op: 'addTask', key, title, description: cleanText(r.description, LIMITS.description) };
+    }
+    case 'deleteTask':
+    case 'detail':
+      return isId(r.task) ? { op: r.op, task: r.task } : null;
+    case 'tag':
+      return isId(r.task) && (r.tag === null || isId(r.tag)) ? { op: 'tag', task: r.task, tag: r.tag } : null;
+    case 'newTag': {
+      const name = cleanLine(r.name, LIMITS.tagName);
+      if (!name || !isColor(r.color)) return null;
+      if (r.task === undefined) return { op: 'newTag', name, color: r.color };
+      return isId(r.task) ? { op: 'newTag', name, color: r.color, task: r.task } : null;
+    }
+    case 'deleteTag':
+      return isId(r.tag) ? { op: 'deleteTag', tag: r.tag } : null;
+    case 'comment': {
+      const text = cleanText(r.text, LIMITS.comment);
+      return isId(r.task) && text ? { op: 'comment', task: r.task, text } : null;
+    }
+    case 'report':
+      return isSessionId(r.id) ? { op: 'report', id: r.id } : null;
+    default:
+      return null;
+  }
 }
