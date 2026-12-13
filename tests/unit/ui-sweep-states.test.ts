@@ -36,6 +36,11 @@ describe('the UI sweep state table', () => {
     expect(statesFor(where).map((s) => s.id)).toEqual(['none', 'status', 'status+admin', 'status+pets', 'admin', 'admin+pets', 'pets']);
   });
 
+  it('walks a timed place singles first, so the important states come before the phase ends', () => {
+    const where = { id: 't', label: 't', opens: ['status', 'admin', 'pets'], enter: async () => {}, live: async () => true };
+    expect(statesFor(where).map((s) => s.id)).toEqual(['none', 'status', 'admin', 'pets', 'status+admin', 'status+pets', 'admin+pets']);
+  });
+
   it('does not walk the pair of a share and the call it needs', () => {
     const ids = statesFor({ id: 't', label: 't', opens: ['call', 'share', 'status'], enter: async () => {} }).map((s) => s.id);
     expect(ids).toContain('share');

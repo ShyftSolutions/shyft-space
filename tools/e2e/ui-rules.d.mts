@@ -36,3 +36,5 @@ export function splitKnown(groups: Group[], known: Known | Set<string>): { fresh
 export function knownEntries(groups: Pick<Group, 'key' | 'level'>[]): { key: string; level: Level }[];
 export function failsRun(groups: Pick<Group, 'level'>[]): boolean;
 export function pairsOf<T>(ids: T[]): [T, T][];
+export const MAX_REENTRIES: number;
+export function afterPhaseEnd(strikes: number, added: number, max?: number): { strikes: number; giveUp: boolean };

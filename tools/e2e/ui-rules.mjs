@@ -208,3 +208,15 @@ export function pairsOf(ids) {
   for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) out.push([ids[i], ids[j]]);
   return out;
 }
+
+/** How many times a timed place is entered again after its phase ended without anything new being measured. */
+export const MAX_REENTRIES = 3;
+
+/**
+ * Bookkeeping after a timed phase ended: `strikes` counts the re-entries in a row that added no state; `added` is what the entry
+ * that just ended measured. Gives the new count and whether to stop trying (what is still missing was not looked at).
+ */
+export function afterPhaseEnd(strikes, added, max = MAX_REENTRIES) {
+  const next = added > 0 ? 0 : strikes + 1;
+  return { strikes: next, giveUp: next >= max };
+}

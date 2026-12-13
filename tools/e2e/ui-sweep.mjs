@@ -7,14 +7,14 @@
 // Two real browsers join the office: A is measured (an admin, so Admin and Build exist), B only helps (stands next to A for a call,
 // rings, chats, joins the match). Everything is reached with real clicks and keys. Always point it at a try port that runs a copy
 // of the app with throwaway data: the sweep claims a desk, queues songs and starts a match. It refuses the dev ports.
-// Needs Chrome or Chromium (see cdp.mjs). Exit code 1 when a BLOCKER or MAJOR that is not in the known list turns up (or got worse than the level recorded there), or when a place could not be entered or nothing was measured (the reason is the last line); 2 on bad use.
+// Needs Chrome or Chromium (see cdp.mjs). Exit code 1 when a BLOCKER or MAJOR that is not in the known list turns up (or got worse than the level recorded there), or when a place could not be entered, a state of a timed place could not be reached, or nothing was measured (the reason is the last line); 2 on bad use.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
-import { LEVELS, failsRun, groupFindings, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
+import { LEVELS, MAX_REENTRIES, afterPhaseEnd, failsRun, groupFindings, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
 import { INTENDED, OPENS, OPEN_ORDER, WHERES, reset, selectWheres, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -527,28 +527,48 @@ async function main() {
       }
       await sleep(250);
       const mode = await g.modeOf();
-      const states = statesFor(where, opts.only);
+      let todo = statesFor(where, opts.only);
       const dead = new Set();
-      let count = 0;
-      for (const st of states) {
-        if (where.live && !(await where.live(g))) { unreachable.push({ where: where.id, state: st.id, window: '*', reason: 'the phase ended before this state was reached (the rest of this place is skipped)' }); break; }
-        if (st.opens.some((o) => dead.has(o))) continue;
-        const ts = Date.now();
-        try {
-          const missing = await goto(st.opens);
-          if (missing.length) { exclusive.push({ where: where.id, state: st.id, missing }); continue; }
-          for (const size of sizes) {
-            await sizeTo(size);
-            await record(where.id, st.id, size, mode, st.opens.length <= 1);
+      let count = 0, strikes = 0, entries = 1;
+      while (todo.length) {
+        // A timed place (a match phase) ends on its own clock. When it ends, it is entered again (the next round) and the states
+        // still to do are carried on with; after MAX_REENTRIES entries in a row that add no state, the rest was not looked at.
+        let ended = false, added = 0;
+        for (const st of [...todo]) {
+          if (where.live && !(await where.live(g))) { ended = true; break; }
+          if (st.opens.some((o) => dead.has(o))) { todo = todo.filter((x) => x !== st); continue; }
+          const ts = Date.now(), nStates = stateRecords.length, nRaw = rawFindings.length;
+          try {
+            const missing = await goto(st.opens);
+            if (missing.length) { exclusive.push({ where: where.id, state: st.id, missing }); todo = todo.filter((x) => x !== st); continue; }
+            for (const size of sizes) {
+              await sizeTo(size);
+              await record(where.id, st.id, size, mode, st.opens.length <= 1);
+            }
+            if (where.live && !(await where.live(g))) { stateRecords.length = nStates; rawFindings.length = nRaw; ended = true; break; } // the phase ended during this state: its readings are not the state
+            count++; added++;
+            todo = todo.filter((x) => x !== st);
+          } catch (e) {
+            if (where.live && !(await where.live(g))) { stateRecords.length = nStates; rawFindings.length = nRaw; ended = true; break; }
+            await fail(where.id, st.id, e);
+            if (st.opens.length === 1) dead.add(st.opens[0]);
+            todo = todo.filter((x) => x !== st);
           }
-          count++;
-        } catch (e) {
-          await fail(where.id, st.id, e);
-          if (st.opens.length === 1) dead.add(st.opens[0]);
+          if (DEBUG) console.log(`    ${where.id}--${st.id}: ${Date.now() - ts} ms`);
         }
-        if (DEBUG) console.log(`    ${where.id}--${st.id}: ${Date.now() - ts} ms`);
+        if (!ended) break;
+        const next = afterPhaseEnd(strikes, added);
+        strikes = next.strikes;
+        const lose = (why) => { for (const st of todo) unreachable.push({ where: where.id, state: st.id, window: '*', reason: why, lost: true }); todo = []; };
+        if (next.giveUp) { lose(`the phase ended and ${MAX_REENTRIES} re-entries in a row measured nothing new`); break; }
+        console.log(`  ${where.id}: the phase ended; entering again for the ${todo.length} states left`);
+        try { curSize = null; await where.enter(g); entries++; await sleep(250); } catch (e) {
+          await fail(where.id, 'enter', e);
+          lose(`the phase ended and the place could not be entered again: ${e.message}`);
+          break;
+        }
       }
-      console.log(`  ${where.id}: ${count} states in ${fmt(Date.now() - t0)}`);
+      console.log(`  ${where.id}: ${count} states in ${fmt(Date.now() - t0)}${entries > 1 ? ` (${entries} entries)` : ''}`);
     }
     try { await reset(g); } catch { /* the browsers are closed next anyway */ }
 
@@ -582,8 +602,11 @@ async function main() {
     console.log(`done in ${fmt(elapsed)}: new ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? `; known ${split.known.length}` : ''}; unreachable ${unreachable.length}; findings in ${path.join(opts.out, 'FINDINGS.md')}`);
     // A run that could not look must not pass: a place that could not be entered, or nothing measured at all, is a failure (exit 1).
     // A state skipped because a timed phase ended stays a line in the report only.
-    const notEntered = unreachable.filter((u) => u.state === 'enter').map((u) => u.where);
-    const problem = notEntered.length ? `could not enter ${notEntered.join(', ')}: those places were not checked` : stateRecords.length === 0 ? 'nothing was measured' : null;
+    const notEntered = [...new Set(unreachable.filter((u) => u.state === 'enter').map((u) => u.where))];
+    const lost = unreachable.filter((u) => u.lost);
+    const problem = notEntered.length ? `could not enter ${notEntered.join(', ')}: those places were not checked`
+      : lost.length ? `${lost.length} states of ${[...new Set(lost.map((u) => u.where))].join(', ')} were not checked (the phase kept ending): ${lost.slice(0, 6).map((u) => u.state).join(', ')}${lost.length > 6 ? ', ...' : ''}`
+      : stateRecords.length === 0 ? 'nothing was measured' : null;
     process.exitCode = problem || failsRun(split.fresh) ? 1 : 0;
     if (problem) console.log(`FAILED: ${problem}`);
   } finally {

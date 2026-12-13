@@ -223,7 +223,9 @@ async function ensurePhase(g, phase) {
     await g.sleep(500);
   }
   if (phase === 'buy') {
-    need(await phaseIs(g, /Buy/), 'the buy phase is over (it lasts 15 s) and the next round is far away');
+    // The buy phase lasts 15 s and comes back with every round (a play phase is 120 s): a re-entry waits for the next one.
+    for (let i = 0; i < 300 && !(await phaseIs(g, /Buy/)); i++) await g.sleep(500);
+    need(await phaseIs(g, /Buy/), 'no buy phase came within 150 s');
   } else {
     for (let i = 0; i < 40 && (await phaseIs(g, /Buy|Waiting/)); i++) await g.sleep(500);
     need(await phaseIs(g, /Round \d+ · \d/), 'the play phase did not start');
@@ -368,7 +370,8 @@ export function statesFor(where, only = []) {
       states.push({ id: `${a}+${b}`, opens: [a, b] });
     }
   });
-  return states;
+  // A timed place (a match phase) ends on its own clock: singles first, so the important states land in its first seconds.
+  return where.live ? states.map((st, i) => [st, i]).sort((x, y) => x[0].opens.length - y[0].opens.length || x[1] - y[1]).map((x) => x[0]) : states;
 }
 
 /** The wheres a `--only` list selects: by where id or group; with none of those named, the quick set (or all with `all`). */

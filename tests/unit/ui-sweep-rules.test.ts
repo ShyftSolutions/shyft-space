@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  failsRun, findingKey, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
+  afterPhaseEnd, failsRun, findingKey, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
   type MeasuredState,
 } from '../../tools/e2e/ui-rules.mjs';
 
@@ -147,5 +147,14 @@ describe('pairsOf', () => {
   it('lists each unordered pair once', () => {
     expect(pairsOf(['a', 'b', 'c'])).toEqual([['a', 'b'], ['a', 'c'], ['b', 'c']]);
     expect(pairsOf(['a'])).toEqual([]);
+  });
+});
+
+describe('afterPhaseEnd', () => {
+  it('starts over when an entry measured something, and gives up after three in a row that did not', () => {
+    expect(afterPhaseEnd(2, 4)).toEqual({ strikes: 0, giveUp: false });
+    expect(afterPhaseEnd(0, 0)).toEqual({ strikes: 1, giveUp: false });
+    expect(afterPhaseEnd(1, 0)).toEqual({ strikes: 2, giveUp: false });
+    expect(afterPhaseEnd(2, 0)).toEqual({ strikes: 3, giveUp: true });
   });
 });
