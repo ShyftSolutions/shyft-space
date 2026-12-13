@@ -261,6 +261,17 @@ describe('the top bar below 1150 px (two rows by meaning, no menu)', () => {
     expect(order('#meGroup')).toBeLessThan(order('#viewToggle'));
     expect(r.find((x) => x.selector === '#topright::after')?.body).toMatch(/flex\s*:\s*0 0 100%/);
   });
+  it('pins the row order (2b-6, one flip): places first, then the break, then mic and camera, then the 2D/3D switch', () => {
+    // The other choice is mic, camera and the 2D/3D switch on top: #meGroup 1, #viewToggle 2, #topright::after 3, #placesGroup 4.
+    const r = rules(narrow());
+    const order = (sel: string) => Number(/order\s*:\s*(\d+)/.exec(r.find((x) => x.selector === sel)?.body ?? '')?.[1]);
+    expect([order('#placesGroup'), order('#topright::after'), order('#meGroup'), order('#viewToggle')]).toEqual([1, 2, 3, 4]);
+  });
+  it('the Status button ends in an ellipsis, and its width is capped only where the bar is tight (a window under 1440 px)', () => {
+    const cap = mediaBlocks(css).filter((b) => rules(b).some((x) => x.selector === '#statusBtn' && /max-width\s*:\s*120px/.test(x.body)));
+    expect(cap).toHaveLength(1);
+    expect(rules(css).filter((x) => x.selector === '#statusBtn' && /max-width/.test(x.body))).toHaveLength(1); // the one inside that block
+  });
   it('the Status button ends in an ellipsis', () => {
     const body = rules(css).find((x) => x.selector === '#statusBtn')?.body ?? '';
     expect(body).toMatch(/text-overflow\s*:\s*ellipsis/);

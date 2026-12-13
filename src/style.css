@@ -318,7 +318,10 @@ select {
 /* From 1150 px the bar is one actions pill: its two groups (mic and camera; Desk to Admin) are not boxes, their buttons sit in the pill. */
 #meGroup, #placesGroup { display: contents; }
 /* The Status button gives way first: a long status ends in an ellipsis (the whole text is in its tooltip, the Status panel and the people list). */
-#statusBtn { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#statusBtn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ...but only where the bar is tight (STATUS_CAP_BELOW in src/hudLayout.ts): from 1440 px a long status shows whole. For "always": drop the media
+   wrapper and keep the rule (tests/unit/hud-layout.test.ts checks the number). */
+@media (max-width: 1439px) { #statusBtn { max-width: 120px; } }
 #statusBtn .dot { vertical-align: baseline; }
 /* Below 1150 px (BAR_SPLIT_BELOW in src/hudLayout.ts) the bar is two rows by meaning: Desk, Character, Status, Pets, Arena and Admin on top (the wide row
    first, so it clears the centred call panel); mic, camera and the 2D/3D switch below, right-aligned. The same buttons, the groups only turn into pills; this changes display, order and flex, no offsets. */
@@ -327,6 +330,8 @@ select {
   #modes { display: contents; }
   #modes > .sep { display: none; }
   #meGroup, #placesGroup { display: flex; }
+  /* Row order (the users confirm it): Desk ... Admin on top, mic and camera and the 2D/3D switch below. The other choice puts #meGroup and
+     #viewToggle on top: give them orders 1 and 2, #topright::after 3 and #placesGroup 4 (and change the pinned numbers in tests/unit/hud-css.test.ts). */
   #placesGroup { order: 1; }
   /* A zero-height line break between the rows (the gap below comes from the margin, so it is one gap, not two). */
   #topright::after { content: ''; order: 2; flex: 0 0 100%; height: 0; }

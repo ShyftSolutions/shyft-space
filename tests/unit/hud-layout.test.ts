@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -246,7 +246,9 @@ describe('barLayout (the top bar: two rows by meaning below 1150 px, the one pil
   });
   it('the Status cap and the split width are the numbers the style sheet uses', () => {
     const css = fs.readFileSync(path.join(__dirname, '../../src/style.css'), 'utf8');
-    expect(css).toMatch(new RegExp(`#statusBtn\\s*\\{[^}]*max-width:\\s*${STATUS_BTN_MAX_W}px`));
+    // The cap sits in one media block (only where the bar is tight), not in the plain #statusBtn rule.
+    expect(css).toMatch(new RegExp(`@media \\(max-width: ${STATUS_CAP_BELOW - 1}px\\)\\s*\\{\\s*#statusBtn\\s*\\{[^}]*max-width:\\s*${STATUS_BTN_MAX_W}px`));
+    expect(css).not.toMatch(new RegExp(`\\n#statusBtn\\s*\\{[^}]*max-width`));
     expect(css).toContain(`@media (max-width: ${BAR_SPLIT_BELOW - 1}px)`);
   });
 });

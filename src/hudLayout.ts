@@ -81,6 +81,8 @@ export const NOTICE_MIN_H = 96;
 export const BAR_SPLIT_BELOW = 1150;
 /** The Status button gives way first: its width (border box, in CSS pixels) never goes past this, the label ends in an ellipsis. Same number in src/style.css. */
 export const STATUS_BTN_MAX_W = 120;
+/** ...but only on windows narrower than this, where the bar is tight; from it a long status shows whole. Same number (minus one) in src/style.css. */
+export const STATUS_CAP_BELOW = 1440;
 
 /** The page-edge box of the first-person minimap, exactly what drawMinimap paints (frame included): x4 scale, 16 px from the right and top, 3 px frame. */
 export function minimapBox(viewW: number, mapW: number, mapH: number): Box {
