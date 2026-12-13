@@ -1,0 +1,246 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LinkTiming } from '../../src/call-timings';
+import { FakeNet, FakePc, installFakeRtc, makePair, uninstallFakeRtc } from './fixtures/fake-rtc';
+
+// Call timings on the real MeshTransport over the fake RTC harness (media mode): the "Connecting…" state of a remote
+// person's tile, and the per-link connect steps that ?calldebug shows. Fake time only.
+
+let net: FakeNet;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  ({ net } = installFakeRtc({ media: true }));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  uninstallFakeRtc();
+});
+
+const now = () => performance.now();
+
+describe('a tile for a person whose voice has not arrived', () => {
+  // (a) Both microphones on, the voice takes 600 ms after the connection is up.
+  it('(a) is connecting until their voice unmutes, and shows the text only after 400 ms', async () => {
+    FakePc.mediaDelayMs = 600;
+    const { h, A, B, a } = makePair();
+    await h.devices(A, { mic: true, cam: false });
+    await h.devices(B, { mic: true, cam: false });
+    const linked = now();
+
+    const first = a.tileState(B, true, now());
+    expect(first).toMatchObject({ connecting: true, showText: false });
+    expect(first?.textAt).toBeCloseTo(linked + 400, -1);
+
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    const upAt = now();
+    expect(a.tileState(B, true, now())?.connecting).toBe(true);
+    await h.advance(100);
+    expect(now() - upAt).toBeGreaterThanOrEqual(100);
+    const later = a.tileState(B, true, now());
+    expect(later?.connecting).toBe(true); // still no voice at connected + 100 ms
+    expect(later?.showText).toBe(now() - linked >= 400);
+
+    await h.advance(700); // the voice unmutes at connected + 600 ms
+    expect(a.tileState(B, true, now())).toMatchObject({ connecting: false, showText: false });
+
+    const link = a.callTimings().links[0];
+    expect(link.id).toBe(B);
+    expect(link.path).toBeDefined();
+    expect(link.sound).toBeDefined();
+    expect((link.sound ?? 0) - (link.path ?? 0)).toBeGreaterThanOrEqual(600);
+    expect(link.live).toBeDefined();
+  });
+
+  // (b) The other side's microphone is off: its voice slot carries nothing, so it never unmutes.
+  it('(b) is live as soon as the connection is up when their microphone is off, with no voice step', async () => {
+    const { h, A, B, a } = makePair();
+    await h.devices(A, { mic: true, cam: false });
+    expect(a.tileState(B, false, now())?.connecting).toBe(true); // not connected yet
+    expect(await h.until(() => a.tileState(B, false, now())?.connecting === false, 3000, 5)).not.toBeNull();
+    expect(h.up(A, B)).toBe(true);
+    await h.advance(2000);
+    expect(a.tileState(B, false, now())?.connecting).toBe(false);
+    const link = a.callTimings().links[0];
+    expect(link.path).toBeDefined();
+    expect(link.sound).toBeUndefined();
+  });
+
+  it('(b) their voice arrives on the other side: B hears A, so B records a voice step', async () => {
+    const { h, A, B, b } = makePair();
+    await h.devices(A, { mic: true, cam: false });
+    expect(await h.until(() => b.callTimings().links[0]?.sound !== undefined, 3000, 5)).not.toBeNull();
+    expect(b.tileState(A, true, now())?.connecting).toBe(false);
+  });
+
+  // (c) The path goes away mid-call and comes back.
+  it('(c) shows the text at once when they are lost, and is live again after the path is back', async () => {
+    const { h, A, B, a } = makePair();
+    await h.devices(A, { mic: true, cam: false });
+    await h.devices(B, { mic: true, cam: false });
+    expect(await h.until(() => a.tileState(B, true, now())?.connecting === false, 3000, 5)).not.toBeNull();
+
+    net.cut();
+    await h.advance(4000);
+    expect(a.tileState(B, true, now())?.connecting).toBe(false); // a short wobble changes nothing
+    await h.advance(1100); // down for more than 5 s: lost
+    const lost = a.tileState(B, true, now());
+    expect(lost).toMatchObject({ connecting: true, showText: true, textAt: null });
+
+    net.restore();
+    expect(await h.until(() => a.tileState(B, true, now())?.connecting === false, 2000, 25)).not.toBeNull();
+    expect(a.tileState(B, true, now())?.showText).toBe(false);
+  });
+
+  // (d) A relay that loses every first offer: the offering side rebuilds after its first check.
+  it('(d) keeps the link time over a rebuild and counts it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { h, A, B, a } = makePair();
+    const linked = now();
+    h.dropRule = (m) => m.kind === 'offer' && m.at < 5500;
+    expect(await h.until(() => h.up(A, B), 20000, 50)).not.toBeNull();
+    const link = a.callTimings().links[0];
+    expect(link.linkedAt).toBeCloseTo(linked, -1);
+    expect(link.rebuilds).toBeGreaterThanOrEqual(1);
+    expect((link.path ?? 0) - link.linkedAt).toBeGreaterThanOrEqual(6000);
+    expect(a.callTimings().links).toHaveLength(1); // a rebuild is not a new link
+  });
+
+  // (e) The one timer that brings the text up on its own.
+  it('(e) re-renders once at the 400 ms moment even when nothing else happens', async () => {
+    const { h, A, B, a } = makePair();
+    h.dropRule = () => true; // nothing is ever set up: no events at all
+    const linked = now();
+    a.tileState(B, true, now());
+    await h.advance(350 - (now() - linked));
+    const before = h.changes.get(A) ?? 0;
+    await h.advance(100);
+    expect((h.changes.get(A) ?? 0) - before).toBe(1);
+    expect(a.tileState(B, true, now())?.showText).toBe(true);
+    await h.advance(1000);
+    expect((h.changes.get(A) ?? 0) - before).toBe(1); // one shot, not a loop
+  });
+});
+
+describe('microphone ready time', () => {
+  // (f)
+  it('(f) is how long the device took to answer', async () => {
+    FakePc.deviceDelayMs = 120;
+    const { h, A, a } = makePair();
+    expect(a.callTimings().micMs).toBeNull();
+    const done = h.devices(A, { mic: true, cam: false });
+    await h.advance(150);
+    await done;
+    const ms = a.callTimings().micMs;
+    expect(ms).not.toBeNull();
+    expect(ms ?? 0).toBeGreaterThanOrEqual(120);
+    expect(ms ?? 0).toBeLessThan(130);
+  });
+});
+
+describe('links that end', () => {
+  // (g)
+  it('(g) an unlinked person gets an ended record, reports it once, and a new link is a new record', async () => {
+    const { h, A, B, a } = makePair();
+    const due: (LinkTiming | null)[] = [];
+    a.onTimings = (d) => due.push(d);
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+
+    h.setLinks(A, []);
+    expect(a.tileState(B, true, now())).toBeNull(); // no connection, no state
+    const ended = a.callTimings().links;
+    expect(ended).toHaveLength(1);
+    expect(ended[0].ended).toBeDefined();
+    expect(due.filter((d): d is LinkTiming => d !== null).map((d) => d.id)).toEqual([B]);
+
+    h.setLinks(A, [B]);
+    const links = a.callTimings().links;
+    expect(links).toHaveLength(2);
+    expect(links[0].ended).toBeUndefined(); // newest first
+    expect(links[1].ended).toBeDefined();
+    expect(links[0].linkedAt).toBeGreaterThanOrEqual(links[1].linkedAt);
+  });
+});
+
+describe('quiet by default', () => {
+  // (h)
+  it('(h) leaves no timer after close, and never writes to the console without the debug flag', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { h, B, a, b } = makePair();
+    h.dropRule = () => true;
+    a.tileState(B, true, now()); // arms the one text timer
+    await h.advance(100);
+    a.close();
+    b.close();
+    await h.advance(1000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(a.callTimings().links).toEqual([]); // close forgets the records
+    expect(info).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    expect(a.debugTimings).toBe(false);
+  });
+
+  it('(h) reads the route only with the debug flag, and a connection with no stats gives unknown', async () => {
+    const { h, A, B, a, b } = makePair();
+    a.debugTimings = true;
+    expect(await h.until(() => h.up(A, B), 2000)).not.toBeNull();
+    await h.advance(200);
+    expect(a.callTimings().links[0].route).toBe('unknown'); // the fake has no getStats
+    expect(a.callTimings().links[0].up).toBeDefined();
+    expect(b.callTimings().links[0].route).toBeNull(); // b has the flag off
+  });
+});
+
+describe('the first picture', () => {
+  // (i)
+  it('(i) is recorded when their camera is on', async () => {
+    const { h, A, B, a } = makePair();
+    await h.devices(B, { mic: false, cam: true });
+    await h.advance(1500);
+    expect(h.up(A, B)).toBe(true);
+    expect(a.callTimings().links[0].picture).toBeDefined();
+  });
+
+  it('(i) is not recorded when their camera is off', async () => {
+    const { h, A, B, a } = makePair();
+    await h.devices(B, { mic: true, cam: false });
+    await h.advance(1500);
+    expect(h.up(A, B)).toBe(true);
+    expect(a.callTimings().links[0].picture).toBeUndefined();
+    expect(a.callTimings().links[0].sound).toBeDefined();
+  });
+
+  it('(i) reports a link once, when the picture comes after the tile went live', async () => {
+    // Their microphone is off, so the tile is live as soon as the path is up; the picture follows 300 ms later.
+    FakePc.mediaDelayMs = 300;
+    const { h, A, B, a } = makePair();
+    const got: LinkTiming[] = [];
+    a.onTimings = (d) => d && got.push(d);
+    await h.devices(B, { mic: false, cam: true });
+    expect(await h.until(() => a.tileState(B, false, now())?.connecting === false, 3000, 5)).not.toBeNull();
+    expect(h.up(A, B)).toBe(true);
+    expect(got).toHaveLength(0); // live, but no picture yet
+    await h.advance(600);
+    expect(got).toHaveLength(1); // the picture step made it due
+    expect(got[0].picture).toBeDefined();
+    expect(got[0].live).toBeDefined();
+    a.tileState(B, false, now());
+    expect(got).toHaveLength(1); // once
+  });
+
+  it('(i) reports a link once, when the tile is asked about after the picture came', async () => {
+    const { h, B, a } = makePair();
+    const got: LinkTiming[] = [];
+    a.onTimings = (d) => d && got.push(d);
+    await h.devices(B, { mic: true, cam: true });
+    await h.advance(1500);
+    expect(got).toHaveLength(0); // nobody asked about the tile yet
+    a.tileState(B, true, now()); // asking latches live and the report is due
+    expect(got).toHaveLength(1);
+    a.tileState(B, true, now());
+    expect(got).toHaveLength(1);
+  });
+});
