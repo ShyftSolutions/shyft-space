@@ -51,7 +51,7 @@ describe('the 2b pass settles in one step (topBand then centreZone, outputs fed 
       const first = topBand(base);
       const second = topBand({ ...base, callW: Math.min(466, first.callMaxW), pillsW: Math.min(260, first.pillsW || 260) });
       expect(second).toEqual(first);
-      const c = (r: typeof first) => centreZone({ ...sides, viewH: 768, row2Top: r.row2Top, bottomReserve: r.bottomReserve, bottomCentreH: 40, callH: Math.min(240, r.callMaxH) });
+      const c = (r: typeof first) => centreZone({ ...sides, viewH: 768, row2Top: r.row2Top, bottomReserve: r.bottomReserve, chatH: 130, bottomCentreH: 40, bottomRightH: 120, callH: Math.min(240, r.callMaxH) });
       expect(c(second)).toEqual(c(first));
       expect(first.row2Top).toBeGreaterThan(0);
     });

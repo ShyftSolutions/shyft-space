@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -486,9 +486,14 @@ describe('bottomReserveOf and hudReserves: one bottom reserve, card excluded (re
     expect(bottomReserveOf({ ...cells, chatH: CHAT_H.tall })).toBe(16 + CHAT_H.tall + 8);
     expect(bottomReserveOf({ ...cells, bottomCentreH: 300 })).toBe(16 + 300 + 8);
   });
-  it('keeps the hint\'s one line (LOCK_HINT_LINE_H) and a gap above the bottom-centre column while the hint shows, counted once', () => {
-    expect(bottomReserveOf({ ...cells, bottomCentreH: 100, hintShows: true })).toBe(16 + 100 + LOCK_HINT_LINE_H + 8 + 8);
-    expect(bottomReserveOf({ ...cells, bottomCentreH: 0, hintShows: true })).toBe(16 + Math.max(CHAT_H.plain, LOCK_HINT_LINE_H + 8, BOTTOM_RIGHT_H) + 8);
+  it('keeps the hint\'s line (LOCK_HINT_RESERVE_H = LOCK_HINT_LINE_H + a gap) above the whole bottom band while the hint shows, counted once', () => {
+    const cells = { chatH: CHAT_H.plain, bottomCentreH: 0, bottomRightH: 90 }; // a bottom-right column shorter than the 100 px centre column
+    expect(LOCK_HINT_RESERVE_H).toBe(LOCK_HINT_LINE_H + 8);
+    expect(bottomReserveOf({ ...cells, bottomCentreH: 200, hintShows: true })).toBe(16 + 200 + 8 + LOCK_HINT_RESERVE_H);
+    // with the centre column empty the line is still on top of chat or help, not swallowed by the max
+    expect(bottomReserveOf({ ...cells, bottomCentreH: 0, hintShows: true })).toBe(16 + CHAT_H.plain + 8 + LOCK_HINT_RESERVE_H);
+    expect(bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0, hintShows: true })).toBe(16 + 262 + 8 + LOCK_HINT_RESERVE_H);
+    expect(bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0, hintShows: true }) - bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0 })).toBe(LOCK_HINT_RESERVE_H);
   });
   it('hudReserves uses the same rule and ignores the music card and the notices', () => {
     const none = scenario(1024, 768, 'admin', '3d', null, 0).out.bottomReserve;
@@ -642,7 +647,7 @@ function centreScenario(viewW: number, viewH: number, role: Role, view: '2d' | '
   const b = bandScenario(viewW, viewH, role, view, { ...o, over: { bottomCentreH: o.bottomCentreH ?? 0, ...o.over } });
   const input: CentreZoneInput = {
     viewW, viewH, peopleW: b.input.peopleW, peopleH: b.input.peopleH, card: b.input.card, sidePanelLeft: b.input.sidePanelLeft,
-    row2Top: b.out.row2Top, bottomReserve: b.out.bottomReserve, bottomCentreH: b.input.bottomCentreH, callH: o.callH ?? 0,
+    row2Top: b.out.row2Top, bottomReserve: b.out.bottomReserve, chatH: b.input.chatH, bottomCentreH: b.input.bottomCentreH, bottomRightH: b.input.bottomRightH, callH: o.callH ?? 0,
   };
   return { band: b, input, out: centreZone(input) };
 }
@@ -722,8 +727,29 @@ describe('centreZone: the lock hint (review E10, E2)', () => {
     expect(roomy.out.hintTop + LOCK_HINT_CENTRE_H).toBeLessThanOrEqual(900 - roomy.band.out.bottomReserve);
     const tight = centreScenario(1280, 720, 'plain', '2d', { callH: 400, bottomCentreH: 60 });
     expect(tight.out.hintIn).toBe('bottom');
-    // the line sits above the bottom-centre column (60 px high at the 16 px inset) with a gap
-    expect(tight.out.hintTop + LOCK_HINT_LINE_H + 8).toBe(720 - 16 - 60);
+    // the line sits above the tallest bottom cell (here the bottom-right column) with a gap
+    expect(tight.out.hintTop + LOCK_HINT_LINE_H + 8).toBe(720 - 16 - Math.max(CHAT_H.plain, 60, BOTTOM_RIGHT_H));
+  });
+  it('the centred form at 1280x800 with a 266 px call (share): clear of the call and inside the free area (never the dialog zone\'s over-the-call top)', () => {
+    const s = centreScenario(1280, 800, 'plain', '3d', { callH: 265.8, over: { hintShows: true } });
+    expect(s.out.hintIn).toBe('centre');
+    expect(s.out.over).toBe(true); // the dialog zone does sit over the call here; the hint must not follow it
+    expect(s.out.hintTop).toBeGreaterThanOrEqual(s.band.out.row2Top + 265.8 + 8);
+    expect(s.out.hintTop + LOCK_HINT_CENTRE_H).toBeLessThanOrEqual(800 - s.band.out.bottomReserve);
+    expect(s.out.hintTop).toBeGreaterThan(s.out.top);
+  });
+  it('1024x768, chat 262, help 80.5, empty centre column: the one line is above the chat (the tallest cell) and below the call; the reserve is the same in both forms', () => {
+    const over = { chatH: 262, bottomRightH: BUILD_H + 8 + HELP_H, hintShows: true };
+    const callH = 170; // what the page gives the call at this size (callMaxH)
+    const s = centreScenario(1024, 768, 'plain', '3d', { callH, over });
+    expect(s.band.out.callMaxH).toBeGreaterThanOrEqual(callH);
+    expect(s.out.hintIn).toBe('bottom');
+    expect(s.out.hintTop + LOCK_HINT_LINE_H + 8).toBe(768 - 16 - 262);
+    expect(s.out.hintTop).toBeGreaterThanOrEqual(s.band.out.row2Top + callH + 8);
+    const roomy = centreScenario(1024, 768, 'plain', '3d', { callH: 40, over });
+    expect(roomy.out.hintIn).toBe('centre');
+    expect(roomy.band.out.bottomReserve).toBe(s.band.out.bottomReserve);
+    expect(s.band.out.bottomReserve).toBe(16 + 262 + 8 + LOCK_HINT_RESERVE_H);
   });
   it('flips only with the call\'s height: a taller call moves it to the bottom, and nothing else about the hint changes the reserve', () => {
     const forms = [100, 200, 300, 400, 500].map((callH) => centreScenario(1280, 800, 'plain', '2d', { callH }).out.hintIn);
@@ -756,8 +782,8 @@ describe('topBand and centreZone: a fixed point after one pass (review E8)', () 
       expect(second).toEqual(first.out);
       expect(topBand({ ...nextIn, callW: Math.min(CALL_W, second.callMaxW) })).toEqual(second);
       const callH = Math.min(260, second.callMaxH);
-      const c1 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: second.bottomReserve, bottomCentreH: 60, callH });
-      const c2 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: topBand(nextIn).bottomReserve, bottomCentreH: 60, callH });
+      const c1 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: second.bottomReserve, chatH: first.input.chatH, bottomCentreH: 60, bottomRightH: first.input.bottomRightH, callH });
+      const c2 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: topBand(nextIn).bottomReserve, chatH: first.input.chatH, bottomCentreH: 60, bottomRightH: first.input.bottomRightH, callH });
       expect(c2).toEqual(c1);
     });
   }

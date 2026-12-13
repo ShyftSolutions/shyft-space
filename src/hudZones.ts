@@ -120,7 +120,7 @@ function pass() {
     pillsW: pillsNatural, pillsH: size(pillsZone).height, callW: size(byId('callPanel')).width,
     chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH, hintShows,
   });
-  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, bottomCentreH: measured.bottomCentreH, callH });
+  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, chatH: measured.chatH, bottomCentreH: measured.bottomCentreH, bottomRightH: measured.bottomRightH, callH });
 
   // 3. Write, each value only when it changed.
   const props = changedEntries(written, {

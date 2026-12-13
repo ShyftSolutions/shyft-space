@@ -174,8 +174,10 @@ export function barLayout(input: BarLayoutInput): BarLayout {
   };
 }
 
-/** The one-line form of the lock hint (the text and the "Invert mouse up/down" checkbox on one row), the height the reserve keeps for it. The style sheet sizes the bottom form to this. */
+/** The one-line form of the lock hint (the text and the "Invert mouse up/down" checkbox on one row). The style sheet sizes the bottom form to this. */
 export const LOCK_HINT_LINE_H = 40;
+/** The room the bottom reserve keeps for the lock hint while it shows, the same for both forms: one line and a gap, counted once. */
+export const LOCK_HINT_RESERVE_H = LOCK_HINT_LINE_H + HUD_GAP;
 /** The centred form (two lines: the text, then the checkbox). */
 export const LOCK_HINT_CENTRE_H = 72;
 /** A centre dialog (desk card, shop, board) is given at least this much height; under it the dialog sits over the call panel instead. */
@@ -190,11 +192,17 @@ export const noticesWidth = (viewW: number) => Math.max(0, Math.min(NOTICES_MAX_
  */
 const PEOPLE_COUNT_ONLY_WHERE_IT_REACHES_TOP = true;
 
-/** --hud-bottom-reserve: the tallest of chat, the bottom-centre column (without the hint) plus the hint's one line while it shows, and the bottom-right column. The music card and the notices are not in it. */
+/** The tallest of the three bottom cells: chat, the bottom-centre column (without the lock hint) and the bottom-right column. */
+export function bottomBandH(i: { chatH: number; bottomCentreH: number; bottomRightH: number }): number {
+  return Math.max(0, i.chatH, i.bottomCentreH, i.bottomRightH);
+}
+
+/**
+ * --hud-bottom-reserve: the tallest bottom cell, plus the hint's line (LOCK_HINT_RESERVE_H) above the whole band while the hint shows,
+ * whichever form is drawn. The music card and the notices are not in it.
+ */
 export function bottomReserveOf(i: { chatH: number; bottomCentreH: number; bottomRightH: number; hintShows?: boolean }): number {
-  const pos = (n: number) => Math.max(0, n);
-  const centre = pos(i.bottomCentreH) + (i.hintShows ? LOCK_HINT_LINE_H + HUD_GAP : 0);
-  return HUD_INSET + Math.max(pos(i.chatH), centre, pos(i.bottomRightH)) + HUD_GAP;
+  return HUD_INSET + bottomBandH(i) + HUD_GAP + (i.hintShows ? LOCK_HINT_RESERVE_H : 0);
 }
 
 /** The bar and the space it takes: shared by hudReserves (where the side slot starts) and topBand (where row 2 starts). */
@@ -413,8 +421,10 @@ export interface CentreZoneInput extends HudSides {
   /** From topBand. */
   row2Top: number;
   bottomReserve: number;
-  /** The bottom-centre column's height without the lock hint. */
+  /** The three bottom cells' heights (the lock hint is not in the bottom-centre column): the one-line hint sits above the tallest. */
+  chatH: number;
   bottomCentreH: number;
+  bottomRightH: number;
   /** The call panel's height; 0 when it is not shown. */
   callH: number;
 }
@@ -429,7 +439,7 @@ export interface CentreZone {
   height: number;
   /** The dialog sits over the call panel (body[data-centre-over]). */
   over: boolean;
-  /** Where the lock hint is drawn: centred in the free area under the call, or as a line above the bottom-centre column when that area is too short. Follows the call's height only. */
+  /** Where the lock hint is drawn: centred in the free area under the call, or as one line above the whole bottom band (the tallest of chat, bottom-centre, bottom-right) when that area is too short. Follows the call's height only. */
   hintIn: 'centre' | 'bottom';
   /** The hint's top edge in either form. */
   hintTop: number;
@@ -453,6 +463,6 @@ export function centreZone(i: CentreZoneInput): CentreZone {
   const hintIn = free >= LOCK_HINT_CENTRE_H + 2 * HUD_INSET ? 'centre' : 'bottom';
   const hintTop = hintIn === 'centre'
     ? underCall + (free - LOCK_HINT_CENTRE_H) / 2
-    : pos(i.viewH - HUD_INSET - pos(i.bottomCentreH) - HUD_GAP - LOCK_HINT_LINE_H);
+    : pos(i.viewH - HUD_INSET - bottomBandH(i) - HUD_GAP - LOCK_HINT_LINE_H);
   return { top, left: b.left, right, width: right - b.left, height: pos(floor - top), over, hintIn, hintTop };
 }

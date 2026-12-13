@@ -399,10 +399,15 @@ body.building #buildBtn { display: none; }
 }
 #help b { color: var(--text); font-weight: 800; }
 
-/* In the free middle (two lines: the text, then the checkbox), or, when the call leaves no room, one line above the bottom-centre column
-   (body[data-hint-in=bottom], set by src/hudZones.ts; the node never moves). The one-line form is exactly LOCK_HINT_LINE_H high (40px,
-   src/hudLayout.ts): the bottom reserve keeps that line whichever form is drawn. The checkbox stays on the row, so it stays reachable. */
+/* Placed by --hud-hint-top in both forms (src/hudLayout.ts computes it; src/hudZones.ts writes it; the node never moves), so it never
+   takes the dialog zone's "over the call" top. Centred form: two lines (the text, then the checkbox) in the free middle under the call,
+   between the centre zone's left and right edges. One-line form (body[data-hint-in=bottom]): one line above the whole bottom band (chat,
+   bottom-centre, bottom-right), LOCK_HINT_LINE_H (40px) high, centred on the page; the bottom reserve keeps that line whichever form is
+   drawn. The checkbox stays on the row, so it stays reachable. */
 #lockHint {
+  position: fixed; top: var(--hud-hint-top, auto);
+  left: var(--hud-centre-left, 16px); right: var(--hud-centre-right, 16px);
+  width: fit-content; max-width: calc(100vw - var(--hud-centre-left, 16px) - var(--hud-centre-right, 16px)); margin: 0 auto;
   font: 800 14px/1.2 var(--font);
   background: var(--panel);
   border-radius: var(--radius-pill);
@@ -411,7 +416,7 @@ body.building #buildBtn { display: none; }
   text-align: center;
 }
 body[data-hint-in="bottom"] #lockHint {
-  position: fixed; top: var(--hud-hint-top, auto); left: 50%; transform: translateX(-50%);
+  left: 50%; right: auto; margin: 0; transform: translateX(-50%);
   display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 18px; white-space: nowrap; max-width: calc(100vw - 32px);
 }
 body[data-hint-in="bottom"] #lockHint > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

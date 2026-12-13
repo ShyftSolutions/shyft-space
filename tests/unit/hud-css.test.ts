@@ -220,6 +220,14 @@ describe('the overlay markup (index.html)', () => {
     expect(one).toMatch(/white-space\s*:\s*nowrap/);
   });
 
+  it('the lock hint is placed by --hud-hint-top in both forms (the base rule), never by the dialog zone\'s top', () => {
+    const base = rules(css).find((x) => x.selector === '#lockHint')?.body ?? '';
+    expect(base).toMatch(/position\s*:\s*fixed/);
+    expect(base).toMatch(/top\s*:\s*var\(--hud-hint-top/);
+    expect(base).toMatch(/--hud-centre-left/);
+    expect(base).toMatch(/--hud-centre-right/);
+  });
+
   it('the music card picks its column by a class only', () => {
     const r = rules(css);
     expect(r.some((x) => x.selector === '#jamCard.right' && /grid-area:\s*jamR/.test(x.body))).toBe(true);
