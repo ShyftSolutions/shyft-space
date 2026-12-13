@@ -29,7 +29,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 - **Private areas** (the meeting rooms) hold one meeting for everyone inside, however far apart they stand. Nobody
   outside can hear, see or read it. A room can have a size limit, or be restricted: others can **knock** and anyone
   inside can let them in.
-- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button). **G** walks you back to your desk. You can
+- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button). **G** takes you back to your desk. You can
   **lock** your desk (only people you invite can join) and **invite** someone. By default you faintly overhear
   neighbours at nearby desks; an admin can switch a pod to *cubicle* mode, where each desk is private.
 - **At your desk.** Step onto a desk space (a 3×3 block: the 3-tile desk, the chair in the middle of the next row, and the floor behind it) and it lights up with a
@@ -58,6 +58,9 @@ other than localhost the browser will not allow the camera, though chat and walk
   of three or more, or are in a private room with someone (turn it off in the Status menu). Nothing ever sets Away by
   itself. **Ctrl+U** (**⌘+U** on a Mac) toggles Do Not Disturb. People can still **ring** you (accept and you land
   next to them) or **wave**: use the buttons next to a name in the people list. They are told when you are away.
+  **Go to** in the same list walks you to that person (hold Shift to run; any move key or Esc stops you). It goes
+  round other meeting rooms and private desks, and stops at the door of the room or desk they are in: **Go in** then
+  walks you in, and the server decides as usual (invited people only, locked desks). It works in both views.
 - **Office Arena.** Press **Arena** and **Start match** for a round-based team game played right in the office, in first
   person. Others press **Join** (from the Arena button or the banner everyone sees). Up to 10 can play, split into the
   Blue and Orange teams. The host presses **Begin** (it needs 2 players) and can **Stop** the match (everyone goes back
@@ -105,7 +108,8 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Switch view | Tab or V | Tab or V |
 | Chat | Enter (to *Nearby* or the whole office) | Enter |
 | Mic / camera | M / C | M / C |
-| Desk | click a desk · G walks to yours | F opens the desk in front of you · G |
+| Desk | click a desk · G takes you to yours | F opens the desk in front of you · G |
+| Walk to a person | people list: Go to (Stop, any move key or Esc ends it) | people list: Go to; the view turns to face the way |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
 | Zoom | +/- or scroll | n/a |
