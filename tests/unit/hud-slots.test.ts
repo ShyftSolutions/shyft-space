@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_POLICY,
+  EMPTY_SLOTS,
+  closeCentre,
+  closeSide,
+  escTarget,
+  focusTarget,
+  matchEntry,
+  openCentre,
+  openSide,
+  visibleCentre,
+  type EscContext,
+  type SideId,
+  type SlotState,
+} from '../../src/hudSlots';
+
+const PLAIN: SideId[] = ['status', 'admin', 'arena', 'pets'];
+const NO_CTX: EscContext = { typing: false, penDown: false, largeShare: false, petMenu: false };
+
+function withSide(side: SideId | null): SlotState {
+  return { ...EMPTY_SLOTS, side };
+}
+
+describe('side slot', () => {
+  it('Status then Arena: Arena owns, Status is closed', () => {
+    const a = openSide(EMPTY_SLOTS, 'status');
+    expect(a.ok).toBe(true);
+    expect(a.state.side).toBe('status');
+    expect(a.close).toEqual([]);
+    const b = openSide(a.state, 'arena');
+    expect(b.ok).toBe(true);
+    expect(b.state.side).toBe('arena');
+    expect(b.close).toEqual(['status']);
+  });
+
+  it('any of the four plain panels replaces any other', () => {
+    for (const from of PLAIN) {
+      for (const to of PLAIN) {
+        if (from === to) continue;
+        const r = openSide(withSide(from), to);
+        expect(r.ok).toBe(true);
+        expect(r.state.side).toBe(to);
+        expect(r.close).toEqual([from]);
+      }
+    }
+  });
+
+  it('opening the owner again changes nothing', () => {
+    const r = openSide(withSide('pets'), 'pets');
+    expect(r.ok).toBe(true);
+    expect(r.state.side).toBe('pets');
+    expect(r.close).toEqual([]);
+  });
+
+  it('builder entering closes the open plain panel', () => {
+    for (const from of PLAIN) {
+      const r = openSide(withSide(from), 'builder');
+      expect(r.ok).toBe(true);
+      expect(r.state.side).toBe('builder');
+      expect(r.close).toEqual([from]);
+    }
+  });
+
+  it('a held owner refuses another panel with a reason', () => {
+    for (const to of [...PLAIN, 'builder'] as SideId[]) {
+      const r = openSide(withSide('deskLook'), to);
+      expect(r.ok).toBe(false);
+      expect(r.state.side).toBe('deskLook');
+      expect(r.close).toEqual([]);
+      if (!r.ok) expect(r.reason).toBe('Close Customize desk first');
+    }
+    for (const to of [...PLAIN, 'deskLook'] as SideId[]) {
+      const r = openSide(withSide('builder'), to);
+      expect(r.ok).toBe(false);
+      expect(r.state.side).toBe('builder');
+      if (!r.ok) expect(r.reason).toBe('Leave build mode first (B)');
+    }
+  });
+
+  it('the hold policy is configurable: without holds the new panel replaces them', () => {
+    const r = openSide(withSide('deskLook'), 'status', { holds: [] });
+    expect(r.ok).toBe(true);
+    expect(r.state.side).toBe('status');
+    expect(r.close).toEqual(['deskLook']);
+    const b = openSide(withSide('builder'), 'pets', { holds: ['deskLook'] });
+    expect(b.ok).toBe(true);
+    expect(b.close).toEqual(['builder']);
+  });
+
+  it('defaults to both held', () => {
+    expect([...DEFAULT_POLICY.holds].sort()).toEqual(['builder', 'deskLook']);
+  });
+
+  it('closeSide clears only the owner', () => {
+    expect(closeSide(withSide('arena'), 'arena').side).toBeNull();
+    expect(closeSide(withSide('arena'), 'status').side).toBe('arena');
+  });
+});
+
+describe('centre slot', () => {
+  it('shop then board: board visible, shop hidden but not closed, back when the board closes', () => {
+    let s = openCentre(EMPTY_SLOTS, 'shop');
+    expect(visibleCentre(s)).toBe('shop');
+    s = openCentre(s, 'board');
+    expect(visibleCentre(s)).toBe('board');
+    expect(s.centre).toContain('shop');
+    s = closeCentre(s, 'board');
+    expect(visibleCentre(s)).toBe('shop');
+    s = closeCentre(s, 'shop');
+    expect(visibleCentre(s)).toBeNull();
+  });
+
+  it('newest on top; re-opening moves it to the top', () => {
+    let s = openCentre(EMPTY_SLOTS, 'deskCard');
+    s = openCentre(s, 'shop');
+    s = openCentre(s, 'deskCard');
+    expect(s.centre).toEqual(['shop', 'deskCard']);
+    expect(visibleCentre(s)).toBe('deskCard');
+  });
+
+  it('closing one that is not open changes nothing', () => {
+    const s = openCentre(EMPTY_SLOTS, 'shop');
+    expect(closeCentre(s, 'board')).toEqual(s);
+  });
+});
+
+describe('escTarget', () => {
+  const full: SlotState = { side: 'status', centre: ['deskCard', 'shop'] };
+
+  it('follows the order: typing, pen, large share, pet menu, centre, side', () => {
+    expect(escTarget(full, { typing: true, penDown: true, largeShare: true, petMenu: true })).toEqual({ kind: 'blur' });
+    expect(escTarget(full, { ...NO_CTX, penDown: true, largeShare: true, petMenu: true })).toEqual({ kind: 'pen' });
+    expect(escTarget(full, { ...NO_CTX, largeShare: true, petMenu: true })).toEqual({ kind: 'share' });
+    expect(escTarget(full, { ...NO_CTX, petMenu: true })).toEqual({ kind: 'petMenu' });
+    expect(escTarget(full, NO_CTX)).toEqual({ kind: 'centre', id: 'shop' });
+    expect(escTarget({ side: 'status', centre: [] }, NO_CTX)).toEqual({ kind: 'side', id: 'status' });
+    expect(escTarget(EMPTY_SLOTS, NO_CTX)).toBeNull();
+  });
+
+  it('closes each plain side panel', () => {
+    for (const id of PLAIN) expect(escTarget(withSide(id), NO_CTX)).toEqual({ kind: 'side', id });
+  });
+
+  it('never targets builder or Customize desk', () => {
+    expect(escTarget(withSide('builder'), NO_CTX)).toBeNull();
+    expect(escTarget(withSide('deskLook'), NO_CTX)).toBeNull();
+  });
+
+  it('skips the held scoreboard and closes the shop under it', () => {
+    expect(escTarget({ side: null, centre: ['shop', 'board'] }, NO_CTX)).toEqual({ kind: 'centre', id: 'shop' });
+    expect(escTarget({ side: 'pets', centre: ['board'] }, NO_CTX)).toEqual({ kind: 'side', id: 'pets' });
+  });
+});
+
+describe('focusTarget', () => {
+  it('names the opener button of each plain side panel', () => {
+    expect(focusTarget('status')).toBe('statusBtn');
+    expect(focusTarget('admin')).toBe('adminBtn');
+    expect(focusTarget('arena')).toBe('arenaBtn');
+    expect(focusTarget('pets')).toBe('petsBtn');
+    expect(focusTarget('builder')).toBe('buildBtn');
+    expect(focusTarget('deskLook')).toBeNull();
+  });
+});
+
+describe('matchEntry', () => {
+  it('refuses Start match / Join while Customize desk holds the slot', () => {
+    const r = matchEntry(withSide('deskLook'));
+    expect(r).toEqual({ ok: false, reason: 'Close Customize desk first' });
+  });
+
+  it('lets build mode and plain panels through (build mode ends on its own)', () => {
+    expect(matchEntry(withSide('builder'))).toEqual({ ok: true });
+    for (const id of PLAIN) expect(matchEntry(withSide(id))).toEqual({ ok: true });
+    expect(matchEntry(EMPTY_SLOTS)).toEqual({ ok: true });
+  });
+
+  it('lets Customize desk through when it does not hold', () => {
+    expect(matchEntry(withSide('deskLook'), { holds: [] })).toEqual({ ok: true });
+  });
+});
