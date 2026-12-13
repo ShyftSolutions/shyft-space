@@ -195,6 +195,15 @@ describe('hud pieces without an id inside a zone', () => {
   });
 });
 
+describe('hud pieces: the minimap spacer', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[] };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
+  it('is not a piece, whether it sits in #topright or directly in a zone', () => {
+    const kids = [el('', [el('topright', [el('modes'), el('minimapRoom')]), el('minimapRoom')], { dataset: { hudZone: 'top-right' } })];
+    expect(hudPieces(kids, () => false).map(([, id]) => id)).toEqual(['#modes']);
+  });
+});
+
 describe('room targets', () => {
   // a 6x4 world; the room is x 1..5, y 1..3; a table blocks the middle tiles (3,1) and (3,2)
   const world = { w: 6, h: 4, block: new Uint8Array(24) };

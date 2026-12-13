@@ -231,7 +231,8 @@ export function hudPieces(children, isFlash) {
   const walk = (kids, inZone) => {
     for (const c of kids) {
       if (c.dataset && c.dataset.hudZone !== undefined) { walk(c.children, true); continue; }
-      if (c.id === 'topright') for (const k of c.children) out.push([k, '#' + k.id]);
+      if (c.id === 'minimapRoom') continue; // an empty spacer that only reserves room for the canvas-drawn minimap, which is added as its own piece
+      if (c.id === 'topright') for (const k of c.children) { if (k.id !== 'minimapRoom') out.push([k, '#' + k.id]); }
       else if (c.id === 'notices') { let i = 0; for (const k of c.children) out.push([k, 'notice#' + (++i)]); }
       else if (c.id === 'arenaHud') {
         for (const k of c.children) {
