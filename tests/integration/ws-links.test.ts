@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
 import { areaById } from '../../shared/map';
 import { connectClient, startTestServer, type TestClient } from './helpers';
@@ -94,6 +95,57 @@ describe('proximity links', () => {
     await b.quiet('rtc', 400);
     expect(b.all('rtc').length).toBeGreaterThan(0);
     expect(b.all('rtc').length).toBeLessThanOrEqual(1000);
+  });
+
+  it('logs a call-setup flood once, not once per dropped message', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const a = await join('A3f');
+      const b = await join('B3f', 17.5);
+      await a.untilLinks((l) => l.some((x) => x.peer === b.id));
+      for (let i = 0; i < 2000; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
+      await b.quiet('rtc', 400);
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((s) => s.startsWith('rate limit') && s.includes(`(${a.id})`));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"rtc"');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a call-setup message that fails once a minute, and keeps relaying for others', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let ws: WebSocket | undefined;
+    try {
+      const b = await join('B3x', 17.5);
+      const c = await join('C3x', 18.5);
+      // A raw socket: the test client cannot even encode a payload this deep.
+      const sock = new WebSocket(`ws://localhost:${server.port}/ws`);
+      ws = sock;
+      sock.on('error', () => {});
+      await new Promise<void>((resolve) => sock.once('open', () => resolve()));
+      const welcome = new Promise<string>((resolve) =>
+        sock.on('message', (raw) => {
+          const m = JSON.parse(String(raw));
+          if (m.t === 'welcome') resolve(m.id);
+        }));
+      sock.send(JSON.stringify({ t: 'join', name: 'Deep', look: {} }));
+      const id = await welcome;
+      sock.send(JSON.stringify({ t: 'state', x: 15.5, y: Y, a: 0, mode: '2d', moving: false }));
+      await b.untilLinks((l) => l.some((x) => x.peer === id));
+      // Nested 20,000 levels deep: the server reads it, but cannot write it out again to pass it on.
+      const deep = `{"t":"rtc","to":${JSON.stringify(b.id)},"data":${'['.repeat(20_000)}${']'.repeat(20_000)}}`;
+      for (let i = 0; i < 50; i++) sock.send(deep);
+      await b.quiet('rtc', 400);
+      const failed = warn.mock.calls.map((x) => String(x[0])).filter((s) => s.startsWith('message rtc failed'));
+      expect(failed).toHaveLength(1);
+
+      c.send({ t: 'rtc', to: b.id, data: { sdp: 'still here' } });
+      expect((await b.next('rtc', (m) => m.from === c.id)).data).toEqual({ sdp: 'still here' });
+    } finally {
+      ws?.close();
+      warn.mockRestore();
+    }
   });
 
   it('puts a third player who walks into range of either participant in the same conversation', async () => {

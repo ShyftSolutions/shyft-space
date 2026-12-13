@@ -378,6 +378,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const inviteCooldown = new Cooldown(opts.inviteCooldownMs ?? 5_000);
   /** A connection that goes over a limit is logged at most once a minute per kind. */
   const floodLog = new Cooldown(60_000);
+  /** A message kind whose handling throws is logged at most once a minute per connection, so one sender cannot flood the log. */
+  const failLog = new Cooldown(60_000);
+  /** Numbers each socket, for keys that must hold before a connection has joined. */
+  let socketCount = 0;
 
   function broadcast(msg: ServerMsg, except?: WebSocket) {
     const data = JSON.stringify(msg);
@@ -701,6 +705,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 
   wss.on('connection', (ws) => {
+    const socketNo = ++socketCount;
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     // ws closes the socket itself after an error (an oversized or malformed frame); without a listener
@@ -719,7 +724,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       try {
         handle(ws, msg, frameBytes(raw));
       } catch (err) {
-        console.warn(`message ${String((msg as { t?: unknown }).t)} failed:`, (err as Error).message);
+        const t = String((msg as { t?: unknown }).t).slice(0, 40);
+        if (failLog.ready(`${socketNo}:${t}`)) console.warn(`message ${t} failed:`, (err as Error).message);
       }
     });
 
@@ -1311,7 +1317,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       });
     } else if (msg.t === 'rtc') {
       // Call setup only travels between people who are currently linked.
-      if (rawLength > MAX_RTC_BYTES || !within('rtc', me.id, rawLength)) return;
+      if (rawLength > MAX_RTC_BYTES) return;
+      if (!within('rtc', me.id, rawLength)) {
+        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "rtc" messages; extra ones are dropped`);
+        return;
+      }
       if (typeof msg.to !== 'string' || !links.hasLink(me.id, msg.to)) return;
       sendTo(msg.to, { t: 'rtc', from: me.id, data: msg.data });
     }
