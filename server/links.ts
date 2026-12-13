@@ -1,6 +1,6 @@
 import type { ConversationInfo, Link, PlayerState, ServerMsg, ShareInfo } from '../shared/protocol';
 import { assignInkSlots } from '../shared/ink';
-import { computeLinks, pairKey, prevFrom, type LinkResult, type OfficeInput } from '../shared/proximity';
+import { computeLinks, nextRecent, pairKey, prevFrom, type LinkResult, type OfficeInput, type WaitEntry } from '../shared/proximity';
 
 const EMPTY = JSON.stringify({ links: [], conversation: null, full: false });
 
@@ -55,6 +55,11 @@ export class LinkEngine {
   private lastRunAt = -Infinity;
   private pending: NodeJS.Timeout | undefined;
   private coalesceMs: number;
+  /** The wait before a new open-floor pair links (0: none), its clock, and the state it keeps between recomputes. */
+  private dwellMs: number;
+  private now: () => number;
+  private waiting: ReadonlyMap<string, WaitEntry> = new Map();
+  private recent: ReadonlyMap<string, number> = new Map();
 
   private opts: { maxOpen?: number };
   private office: () => OfficeInput;
@@ -72,10 +77,19 @@ export class LinkEngine {
       shares?: (members: string[]) => ShareInfo[];
       /** See `markDirty`. 0 recomputes on every change. */
       coalesceMs?: number;
+      /** How long a new open-floor pair waits before it links (shared/proximity.ts `DwellInput`). Default 0: at once. */
+      dwellMs?: number;
+      /**
+       * The wait's clock, in ms. Default `performance.now`: a wall-clock step must neither link a pair at once nor stall
+       * a wait. `markDirty`'s window stays on the real clock.
+       */
+      now?: () => number;
     } = {},
   ) {
     this.opts = { maxOpen: inputs.maxOpen };
     this.coalesceMs = inputs.coalesceMs ?? 0;
+    this.dwellMs = inputs.dwellMs ?? 0;
+    this.now = inputs.now ?? (() => performance.now());
     this.office = inputs.office ?? (() => ({}));
     this.shares = inputs.shares ?? (() => []);
   }
@@ -168,7 +182,23 @@ export class LinkEngine {
     const t0 = performance.now();
     this.beforeUpdate();
     const players = this.players();
-    this.result = computeLinks(players, this.prev, this.opts, this.office());
+    if (this.dwellMs > 0) {
+      const now = this.now();
+      this.result = computeLinks(players, this.prev, this.opts, this.office(), {
+        now, dwellMs: this.dwellMs, waiting: this.waiting, recent: this.recent,
+      });
+      // `waiting` only ever holds pairs of players here now; `recent` is kept to them too, so a departed player is gone.
+      this.waiting = this.result.waiting;
+      const here = new Set(players.map((p) => p.id));
+      const recent = nextRecent(this.recent, this.result.conversations, now);
+      for (const key of recent.keys()) {
+        const bar = key.indexOf('|');
+        if (!here.has(key.slice(0, bar)) || !here.has(key.slice(bar + 1))) recent.delete(key);
+      }
+      this.recent = recent;
+    } else {
+      this.result = computeLinks(players, this.prev, this.opts, this.office());
+    }
     this.prev = prevFrom(this.result.links);
     this.pairs = new Set(this.result.links.map((l) => pairKey(l.a, l.b)));
 

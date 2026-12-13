@@ -10,7 +10,9 @@ export async function startTestServer(opts: Partial<ServerOptions> = {}): Promis
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-test-'));
   // The speed check is off here: most tests stand people where they need them with `at()`, a jump. The wall check stays on.
   // tests/integration/ws-move-checks.test.ts runs with it on, as production does.
-  return startServer({ port: 0, dataDir, tickMs: 50, moveSpeedCheck: false, ...opts });
+  // New open-floor pairs link at once here, as most tests expect; tests/integration/ws-link-dwell.test.ts runs with the
+  // production wait.
+  return startServer({ port: 0, dataDir, tickMs: 50, moveSpeedCheck: false, linkDwellMs: 0, ...opts });
 }
 
 export interface TestClient {
