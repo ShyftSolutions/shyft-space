@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { INTENDED, OPENS, OPEN_ORDER, WHERES, selectWheres, statesFor } from '../../tools/e2e/ui-states.mjs';
 
@@ -25,10 +27,23 @@ describe('the UI sweep state table', () => {
     }
   });
 
-  it('lists intended overlaps with a reason each', () => {
+  it('lists intended overlaps with a reason each, between two pieces the sweep knows', () => {
+    const root = path.resolve(__dirname, '../..');
+    const ids = (file: string) => new Set([...fs.readFileSync(path.join(root, file), 'utf8').matchAll(/id="([A-Za-z][\w-]*)"/g)].map((m) => m[1]));
+    const page = ids('index.html');
+    const arena = ids('src/arena/hud.ts');
+    const known = (id: string) =>
+      id.startsWith('#arenaHud>#') ? arena.has(id.slice('#arenaHud>#'.length)) : id.startsWith('#') ? page.has(id.slice(1)) : /^notice#\d+$|^minimap$|^mapLabel$/.test(id);
+    expect(INTENDED.length).toBeGreaterThanOrEqual(2);
     for (const [a, b, why] of INTENDED) {
-      expect(a && b && why).toBeTruthy();
+      expect(known(a), a).toBe(true);
+      expect(known(b), b).toBe(true);
+      expect(a).not.toBe(b);
+      expect(typeof why === 'string' && why.length > 10, `${a}|${b} reason`).toBe(true);
     }
+    const pairs = INTENDED.map(([a, b]) => [a, b].sort().join('|'));
+    expect(pairs).toContain('#arenaHud>#ahCross|#lockHint');
+    expect(pairs).toContain('#arenaBoard|#arenaHud>#ahCross');
   });
 
   it('walks a place alone, then each open, then each pair, in order', () => {

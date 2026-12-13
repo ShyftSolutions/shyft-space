@@ -349,9 +349,12 @@ export const WHERES = [
 
 /**
  * The pieces that are meant to overlap, with a reason each (`[a, b, why]`). Ids are the sweep's piece ids.
- * Empty on purpose until a person has decided an overlap is right.
+ * Only overlaps a person has decided are right go here.
  */
-export const INTENDED = [];
+export const INTENDED = [
+  ['#arenaHud>#ahCross', '#lockHint', 'until the mouse is captured the hint replaces aiming'],
+  ['#arenaHud>#ahCross', '#arenaBoard', 'the scoreboard is held open with K on purpose; aiming waits while it is held'],
+];
 
 /**
  * The states to walk in one where: it alone, each open alone, then each pair (in table order, so the walk toggles as little as it can).
