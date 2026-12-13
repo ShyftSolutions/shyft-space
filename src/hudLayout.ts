@@ -243,3 +243,15 @@ export function hudReserves(input: HudReservesInput): HudReserves {
 
   return { barMaxW, minimapRoomH, barRows: rows, slotTop, slotH, blReserve, brReserve, noticeBottom, bottomReserve, noticesMaxH, noticesH };
 }
+
+/** The people list keeps at least one row (about 40 px) above the music card. */
+export const JAM_PEOPLE_MIN_H = 40;
+
+/**
+ * The tallest the music card may be: the page minus the top and bottom insets, the chat, the people list's minimum, and the two gaps
+ * the left column's reserve puts around the card. Inputs are the page and the chat only, never the card's own size (so a pass that
+ * writes this finds the same numbers next time). Never negative; the card scrolls inside it.
+ */
+export function jamMaxH(viewH: number, chatH: number, peopleMinH = JAM_PEOPLE_MIN_H): number {
+  return Math.max(0, viewH - 2 * HUD_INSET - Math.max(0, chatH) - 2 * HUD_GAP - Math.max(0, peopleMinH));
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_MORE_BELOW, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, minimapBox, placeMapLabel, zoneLeft,
+  BAR_MORE_BELOW, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, placeMapLabel, zoneLeft,
   type BarOverflowInput, type HudReservesInput,
 } from '../../src/hudLayout';
 
@@ -382,4 +382,26 @@ describe('hudReserves: a fixed point after one pass (review E8)', () => {
       expect(third).toEqual(second);
     });
   }
+});
+
+const HUD_INSET_TOP = 16;
+describe('jamMaxH (the music card never taller than the room above the chat)', () => {
+  it('1280x720 with a 249 px chat leaves the people list its minimum row', () => {
+    const h = jamMaxH(720, 249);
+    // 720 - 16 (top) - 16 (bottom) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 40 (people) = 383
+    expect(h).toBe(383);
+    const r = hudReserves({
+      viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, pillW: 600, viewToggleW: 80, barRowH: 40,
+      chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0,
+    });
+    // the left column's zone (people) is 720 - 16 - blReserve tall: exactly the minimum
+    expect(720 - HUD_INSET_TOP - r.blReserve).toBe(JAM_PEOPLE_MIN_H);
+  });
+  it('1024x768', () => {
+    expect(jamMaxH(768, 200)).toBe(768 - 48 - 200 - JAM_PEOPLE_MIN_H);
+  });
+  it('is never negative', () => {
+    expect(jamMaxH(300, 400)).toBe(0);
+    expect(jamMaxH(0, 0)).toBe(0);
+  });
 });

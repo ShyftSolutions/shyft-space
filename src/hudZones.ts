@@ -20,7 +20,7 @@
 //   #notices         its content height pushes the side panels up
 // Not watched, because its size follows what this file writes: #minimapRoom (its height is computed, not measured), #topright and
 // the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { HUD_GAP, barMaxWidth, barOverflow, hudReserves } from './hudLayout';
+import { HUD_GAP, barMaxWidth, barOverflow, hudReserves, jamMaxH } from './hudLayout';
 import { hudPanels } from './hudPanels';
 import { MoreMenu } from './hudMore';
 
@@ -100,6 +100,7 @@ function pass() {
     '--hud-notices-max-h': px(r.noticesMaxH),
     '--hud-minimap-h': px(r.minimapRoomH),
     '--hud-minimap-gap': px(r.minimapRoomH > 0 ? HUD_GAP : 0),
+    '--hud-jam-max-h': px(jamMaxH(viewH, measured.chatH)),
   });
   for (const [k, v] of props) root.style.setProperty(k, v);
   // Newest notice stays in view when the box is capped and scrolls.

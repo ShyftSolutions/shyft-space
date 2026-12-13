@@ -181,4 +181,8 @@ describe('the --hud-* values src/hudZones.ts writes', () => {
     expect(body).toMatch(/height\s*:\s*var\(--hud-minimap-h/);
     expect(body).toMatch(/margin-bottom\s*:\s*var\(--hud-minimap-gap/);
   });
+  it('the music card is capped by --hud-jam-max-h', () => {
+    const body = rules(css).find((r) => r.selector === '#jamCard')?.body ?? '';
+    expect(body).toMatch(/max-height\s*:[^;]*var\(--hud-jam-max-h/);
+  });
 });
