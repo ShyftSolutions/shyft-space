@@ -384,6 +384,7 @@ export class MeshTransport implements MediaTransport {
     // The debug panel redraws only from `onTimings`, so the call that sets `live` tells it too (once, not on every call).
     if (due || (!hadLive && this.timings.hasLive(peer))) this.timingsChanged(due);
     this.armTextTimer(state.textAt, now);
+    if (state.connecting && micOn && p.wasConnected && !p.lost) this.armVoicePoll(p);
     return state;
   }
 
@@ -487,9 +488,10 @@ export class MeshTransport implements MediaTransport {
   }
 
   /**
-   * Fallback for the first voice: some browsers never fire `unmute` on a remote voice track, so once the connection is up
-   * and the voice slot's track has arrived, its receiver's received bytes are read about once a second until the link has
-   * heard a voice (or been live). One self re-arming timer per connection, never two reads at once, no time limit.
+   * Fallback for the first voice: some browsers never fire `unmute` on a remote voice track. It starts when a tile waits
+   * for that voice (`tileState`), and then, once the connection is up and the voice slot's track has arrived, reads the
+   * receiver's received bytes about once a second until the link has heard a voice (or been live). A person with no tile is
+   * never read. One self re-arming timer per connection, never two reads at once, no time limit.
    */
   private armVoicePoll(peer: Peer) {
     if (peer.voiceTimer !== undefined || peer.voiceReading || !peer.voiceRx) return;
@@ -786,7 +788,6 @@ export class MeshTransport implements MediaTransport {
       if (slot === 0) {
         // `unmute` is the fast signal; the received bytes are the fallback for a browser that never fires it.
         peer.voiceRx = transceiver.receiver;
-        this.armVoicePoll(peer);
       }
       this.onChange();
     };
@@ -830,7 +831,6 @@ export class MeshTransport implements MediaTransport {
         const ice = pc.iceConnectionState;
         if (ice === 'connected' || ice === 'completed') {
           this.stamp(peer, 'path');
-          this.armVoicePoll(peer);
         }
       } catch (err) {
         console.warn('call timing step failed', err);
