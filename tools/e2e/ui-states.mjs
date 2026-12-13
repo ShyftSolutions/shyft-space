@@ -241,12 +241,28 @@ async function leaveMatch(g) {
   }
 }
 
+/**
+ * Leaves build mode the way a person does: the B key, then the builder's own Close button (Escape never leaves it: build mode
+ * holds the side slot). Throws if it is still on afterwards, so a place never starts with the builder in the way.
+ */
+export async function leaveBuild(g) {
+  const on = () => g.shown(g.A, '#builderPanel');
+  if (!(await on())) return;
+  await g.eval(g.A, `document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+  await g.A.key('KeyB', 'b');
+  if (await g.waitGone(g.A, '#builderPanel', 900)) return;
+  if (await g.click(g.A, '#builderPanel button', 'Close')) { await g.away(g.A); if (await g.waitGone(g.A, '#builderPanel', 900)) return; }
+  need(!(await on()), 'build mode would not turn off (neither the B key nor the builder Close button worked)');
+}
+
 /** Every where is entered from anywhere: this undoes whatever the last one left. */
 export async function reset(g) {
   await g.B.key('Escape', 'Escape');
-  if (await g.shown(g.A, '#studio')) { await g.A.key('Escape', 'Escape'); await g.sleep(300); }
+  // The studio's first Escape only leaves a field that has focus, so Escape is pressed again, then its own Close button is used.
+  for (let i = 0; i < 2 && (await g.shown(g.A, '#studio')); i++) { await g.A.key('Escape', 'Escape'); await g.sleep(300); }
+  if (await g.shown(g.A, '#studio')) { await g.click(g.A, '#studio button', 'Close'); await g.away(g.A); await g.sleep(300); }
   if (await g.shown(g.A, '#join')) { await g.click(g.A, '#joinCancel'); await g.sleep(300); }
-  if (await g.shown(g.A, '#builderPanel')) { await g.click(g.A, '#buildBtn'); await g.sleep(250); }
+  await leaveBuild(g);
   await leaveMatch(g);
   for (const id of [...OPEN_ORDER].reverse()) {
     const o = OPENS[id];
@@ -264,6 +280,9 @@ const inRoom = (id) => async (g, mode = '2d') => {
   await g.goA(r.x, r.y);
   if (mode === '3d') await g.setMode('3d');
 };
+
+/** The side panels: the panel manager shows one at a time, and build mode holds the side slot, so these refuse to open while building. */
+export const SIDE_PANELS = ['status', 'admin', 'arena', 'pets'];
 
 const COMMON = ['notice', 'call', 'share', 'chat', 'status', 'admin', 'arena', 'pets'];
 
@@ -289,7 +308,7 @@ export const WHERES = [
   { id: 'fp-office', label: 'first person, open office', quick: true, opens: COMMON, async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); await g.setMode('3d'); } },
   { id: 'fp-private', label: 'first person, in a private room', opens: COMMON, async enter(g) { await reset(g); await inRoom('meet-a')(g, '3d'); } },
   {
-    id: 'build', label: 'build mode', opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets'],
+    id: 'build', label: 'build mode', opens: ['notice', 'chat', ...SIDE_PANELS], refuses: SIDE_PANELS,
     async enter(g) {
       await reset(g);
       await g.parkB();
@@ -356,6 +375,49 @@ export const INTENDED = [
   ['#arenaHud>#ahCross', '#arenaBoard', 'the scoreboard is held open with K on purpose; aiming waits while it is held'],
 ];
 
+/** Of these opens, the ones this place does not let open (build mode holds the side slot, so the side panels refuse). */
+export function refusedOpens(where, ids) {
+  return ids.filter((id) => (where.refuses ?? []).includes(id));
+}
+
+const sameTile = (t, p) => t.x === Math.floor(p.x) && t.y === Math.floor(p.y);
+
+/** The desk whose tiles include the tile of this position, or null. */
+export function deskUnder(world, p) {
+  return world.desks.find((d) => d.tiles.some((t) => sameTile(t, p))) ?? null;
+}
+
+/**
+ * Whether the server would put B in one conversation with A (shared/proximity.ts, read-only): inside a cubicle pod's desk only the
+ * same desk shares a conversation; on the open floor B must be within talking range and not seated in the same ambient pod as A
+ * (neighbours seated in one pod only overhear each other).
+ */
+export function inSameTalk(world, p, q, range = 2.6) {
+  const da = deskUnder(world, p), db = deskUnder(world, q);
+  const cubicle = (d) => d && world.pods.find((x) => x.id === d.podId)?.mode === 'cubicle';
+  if (cubicle(da) || cubicle(db)) return !!da && da === db;
+  if (da && db && da.podId === db.podId) return false;
+  return Math.hypot(p.x - q.x, p.y - q.y) <= range;
+}
+
+/**
+ * Tiles (x+.5, y+.5, nearest first) where B can stand to be in A's conversation: at a desk of a cubicle pod, another tile of the
+ * same desk; at a desk of an ambient pod, the open floor within talking range (never a desk tile of that pod); elsewhere, near A.
+ */
+export function spotsNear(world, p, range = 2.6) {
+  const here = { x: Math.floor(p.x), y: Math.floor(p.y) };
+  const walkable = (t) => t.x >= 0 && t.y >= 0 && t.x < world.w && t.y < world.h && !world.block[t.y * world.w + t.x];
+  const out = [];
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const t = { x: here.x + dx, y: here.y + dy };
+    if (!(dx || dy) || !walkable(t)) continue;
+    const c = { x: t.x + 0.5, y: t.y + 0.5 };
+    if (!inSameTalk(world, p, c, range)) continue;
+    out.push({ ...c, d: Math.hypot(c.x - p.x, c.y - p.y) });
+  }
+  return out.sort((m, n) => m.d - n.d);
+}
+
 /**
  * The states to walk in one where: it alone, each open alone, then each pair (in table order, so the walk toggles as little as it can).
  * An open that needs another (the share needs the call) brings it along, so that pair is the single state already.
@@ -364,7 +426,9 @@ export function statesFor(where, only = []) {
   const ids = OPEN_ORDER.filter((id) => where.opens.includes(id));
   const named = only.filter((id) => OPENS[id]);
   const wanted = (id) => !named.length || named.includes(id);
-  const redundant = (a, b) => (OPENS[b].needs ?? []).includes(a) || (OPENS[a].needs ?? []).includes(b);
+  const redundant = (a, b) => (OPENS[b].needs ?? []).includes(a) || (OPENS[a].needs ?? []).includes(b)
+    // Two things the place refuses are listed once each under "Cannot be open together"; their pair adds nothing.
+    || (refusedOpens(where, [a, b]).length === 2);
   const states = [{ id: 'none', opens: [] }];
   ids.forEach((a, i) => {
     if (wanted(a)) states.push({ id: a, opens: [a] });

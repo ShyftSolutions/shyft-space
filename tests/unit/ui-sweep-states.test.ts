@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { INTENDED, OPENS, OPEN_ORDER, WHERES, selectWheres, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { INTENDED, OPENS, OPEN_ORDER, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
 
 describe('the UI sweep state table', () => {
   it('lists every open in the walking order, once', () => {
@@ -78,5 +78,93 @@ describe('the UI sweep state table', () => {
   it('covers the places the sweep is for: top-down, first person, a match, the studio and the Character screen', () => {
     const ids = WHERES.map((w) => w.id);
     for (const id of ['office', 'desk', 'private', 'music', 'fp-office', 'fp-private', 'build', 'studio', 'character', 'match-lobby', 'match-buy', 'match-play', 'share-large']) expect(ids).toContain(id);
+  });
+});
+
+describe('the UI sweep and panels that cannot open together', () => {
+  it('build mode holds the side slot: the side panels are listed as refused there, not as unreachable', () => {
+    const build = WHERES.find((w) => w.id === 'build')!;
+    expect(refusedOpens(build, ['notice', 'status', 'admin', 'arena', 'pets', 'chat'])).toEqual(['status', 'admin', 'arena', 'pets']);
+    expect(refusedOpens(WHERES.find((w) => w.id === 'office')!, ['status', 'pets'])).toEqual([]);
+    for (const id of SIDE_PANELS) expect(build.opens).toContain(id);
+  });
+
+  it('does not walk the pair of two refused opens, but keeps each alone and each with something else', () => {
+    const build = WHERES.find((w) => w.id === 'build')!;
+    const ids = statesFor(build).map((s) => s.id);
+    expect(ids).toContain('status');
+    expect(ids).toContain('notice+status');
+    expect(ids).not.toContain('status+admin');
+    expect(ids).not.toContain('arena+pets');
+  });
+
+  it('turns build mode off before the next place (reset calls leaveBuild)', async () => {
+    const calls: string[] = [];
+    let builder = true;
+    const g: any = {
+      A: { key: async (code: string) => { calls.push(code); if (code === 'KeyB') builder = false; } },
+      B: { key: async () => {} },
+      shown: async (_p: unknown, sel: string) => sel === '#builderPanel' && builder,
+      waitGone: async () => !builder,
+      click: async () => false, eval: async () => undefined, away: async () => {}, sleep: async () => {},
+    };
+    await leaveBuild(g);
+    expect(calls).toEqual(['KeyB']);
+    expect(builder).toBe(false);
+  });
+
+  it('falls back to the builder Close button, and says so if build mode stays on', async () => {
+    let builder = true;
+    const clicked: string[] = [];
+    const base: any = {
+      A: { key: async () => {} },
+      shown: async () => builder,
+      waitGone: async () => !builder,
+      eval: async () => undefined, away: async () => {},
+    };
+    await leaveBuild({ ...base, click: async (_p: unknown, sel: string, text?: string) => { clicked.push(`${sel}|${text}`); builder = false; return true; } });
+    expect(clicked).toEqual(['#builderPanel button|Close']);
+    builder = true;
+    await expect(leaveBuild({ ...base, click: async () => false })).rejects.toThrow(/build mode would not turn off/);
+  });
+});
+
+describe('the UI sweep puts B in the same conversation as A at a desk', () => {
+  const tiles = (x0: number, y0: number) => [0, 1, 2].flatMap((dy) => [0, 1, 2].map((dx) => ({ x: x0 + dx, y: y0 + dy })));
+  const world = (mode: 'ambient' | 'cubicle') => ({
+    w: 20, h: 12, block: new Uint8Array(20 * 12),
+    pods: [{ id: 'p1', mode }],
+    desks: [{ id: 'd1', podId: 'p1', seat: { x: 3, y: 3 }, tiles: tiles(2, 2) }, { id: 'd2', podId: 'p1', seat: { x: 7, y: 3 }, tiles: tiles(6, 2) }],
+  });
+  const seatA = { x: 3.5, y: 3.5 };
+
+  it('does not count a neighbour seated in the same ambient pod, but counts someone on the floor nearby', () => {
+    const w = world('ambient');
+    expect(inSameTalk(w, seatA, { x: 7.5, y: 3.5 })).toBe(false);
+    expect(inSameTalk(w, seatA, { x: 3.5, y: 6.5 })).toBe(false); // too far (3 tiles)
+    expect(inSameTalk(w, seatA, { x: 3.5, y: 5.5 })).toBe(true);
+  });
+
+  it('picks spots off the desk tiles around an ambient desk, nearest first', () => {
+    const w = world('ambient');
+    const spots = spotsNear(w, seatA);
+    expect(spots.length).toBeGreaterThan(0);
+    for (const s of spots) expect(deskUnder(w, s), `${s.x},${s.y}`).toBeNull();
+    expect(spots.every((s, i) => i === 0 || spots[i - 1].d <= s.d)).toBe(true);
+  });
+
+  it('picks another tile of the same desk in a cubicle pod, never the next desk', () => {
+    const w = world('cubicle');
+    const spots = spotsNear(w, seatA);
+    expect(spots.length).toBeGreaterThan(0);
+    for (const s of spots) expect(deskUnder(w, s)?.id).toBe('d1');
+    expect(inSameTalk(w, seatA, { x: 7.5, y: 3.5 })).toBe(false);
+  });
+
+  it('keeps the plain distance rule away from desks', () => {
+    const w = world('ambient');
+    expect(inSameTalk(w, { x: 12.5, y: 8.5 }, { x: 14.5, y: 8.5 })).toBe(true);
+    expect(inSameTalk(w, { x: 12.5, y: 8.5 }, { x: 16.5, y: 8.5 })).toBe(false);
+    expect(spotsNear(w, { x: 12.5, y: 8.5 })[0].d).toBeLessThan(1.5);
   });
 });

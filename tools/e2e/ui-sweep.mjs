@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
 import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
-import { INTENDED, OPENS, OPEN_ORDER, WHERES, reset, selectWheres, statesFor } from './ui-states.mjs';
+import { INTENDED, OPENS, OPEN_ORDER, WHERES, inSameTalk, refusedOpens, reset, selectWheres, spotsNear, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WALK_SPEED = 3.6;
@@ -341,7 +341,7 @@ async function main() {
       },
       posA: () => posOf(b, wa.id),
       posB: () => posOf(a, wb.id),
-      bIsNear() { const p = g.posA(), q = g.posB(); return !!p && !!q && Math.hypot(p.x - q.x, p.y - q.y) <= 2.6; },
+      bIsNear() { const p = g.posA(), q = g.posB(); return !!p && !!q && inSameTalk(world, p, q); },
       async walk(mover, observer, id, to) {
         for (let attempt = 0; attempt < 14; attempt++) {
           const at = posOf(observer, id);
@@ -371,18 +371,11 @@ async function main() {
       },
       async goA(x, y) { if (!(await g.walk(a, b, wa.id, { x, y }))) throw new Error(`A could not walk to ${x},${y}`); },
       async goB(x, y) { if (!(await g.walk(b, a, wb.id, { x, y }))) throw new Error(`B could not walk to ${x},${y}`); },
-      /** B next to A. */
+      /** B next to A, where the server puts both in one conversation (at a desk: not seated in A's pod, or at A's own desk in a cubicle pod). */
       async nearB() {
         const p = g.posA();
         if (g.bIsNear()) return;
-        const here = tile(p);
-        const spots = [];
-        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-          const t = { x: here.x + dx, y: here.y + dy };
-          if ((dx || dy) && t.x >= 0 && t.y >= 0 && t.x < world.w && t.y < world.h && !world.block[t.y * world.w + t.x]) spots.push({ ...t, d: Math.hypot(dx, dy) });
-        }
-        spots.sort((m, n) => m.d - n.d);
-        for (const s of spots.slice(0, 4)) { if (await g.walk(b, a, wb.id, { x: s.x + 0.5, y: s.y + 0.5 }) && g.bIsNear()) return; }
+        for (const s of spotsNear(world, p).slice(0, 6)) { if (await g.walk(b, a, wb.id, { x: s.x, y: s.y }) && g.bIsNear()) return; }
         throw new Error('B could not get next to A');
       },
       /** B far from A (more than 9 tiles, and not in a private room A is in). Optional `keepOut`: a spot B must stay away from too. */
@@ -480,6 +473,7 @@ async function main() {
     const PROBE_JS = `(() => { const out = []; for (const [id, sel, min] of ${JSON.stringify(PROBES)}) { let n = 0; for (const e of document.querySelectorAll(sel)) { const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0) n++; } if (n >= min) out.push(id); } return out; })()`;
     const openNow = () => a.eval(PROBE_JS);
     let curSize = null;
+    let curWhere = { opens: [] };
     async function sizeTo(size) {
       if (curSize && curSize[0] === size[0] && curSize[1] === size[1]) return;
       await a.resize(size[0], size[1]);
@@ -490,7 +484,8 @@ async function main() {
     /** Opens what `target` names (and what those need), closes everything else, and says which wanted ones would not stay open. */
     async function goto(target) {
       await sizeTo(sizes[0]); // states are opened at the first size, then measured at each
-      const want = closure(target);
+      const refused = refusedOpens(curWhere, closure(target));
+      const want = closure(target).filter((id) => !refused.includes(id));
       let open = await openNow();
       for (const id of [...OPEN_ORDER].reverse()) if (!want.includes(id) && open.includes(id)) await OPENS[id].close(g);
       for (const id of want) if (!open.includes(id)) await OPENS[id].open(g);
@@ -499,7 +494,7 @@ async function main() {
       if (stray.length) { for (const id of stray.reverse()) await OPENS[id].close(g); open = await openNow(); }
       await sleep(40);
       changedAt = Date.now();
-      return want.filter((id) => !open.includes(id));
+      return [...refused, ...want.filter((id) => !open.includes(id))];
     }
 
     /** Closes every panel the last place left open (an open Pets panel covers the Arena button the next place needs). */
@@ -518,6 +513,7 @@ async function main() {
       const t0 = Date.now();
       curSize = null;
       await closeAllOpen();
+      curWhere = where;
       try { await where.enter(g); } catch (e) {
         await fail(where.id, 'enter', e);
         console.log(`  ${where.id}: cannot get there: ${e.message}`);
@@ -585,7 +581,7 @@ async function main() {
     }
     if (!split.fresh.length) md += 'Nothing new.\n\n';
     if (unreachable.length) md += `## Could not be reached (${unreachable.length})\n\n${unreachable.map((u) => `- ${u.where} / ${u.state}: ${u.reason}${u.picture ? ` · ${u.picture}` : ''}`).join('\n')}\n\n`;
-    if (exclusive.length) md += `## Cannot be open together (${exclusive.length})\n\n${exclusive.map((u) => `- ${u.where} / ${u.state}: ${u.missing.join(', ')} closed when the other opened`).join('\n')}\n\n`;
+    if (exclusive.length) md += `## Cannot be open together (${exclusive.length})\n\n${exclusive.map((u) => { const held = refusedOpens(WHERES.find((w) => w.id === u.where) ?? {}, u.missing); return `- ${u.where} / ${u.state}: ${held.length ? `${held.join(', ')} refuses to open here (build mode holds the side slot)` : `${u.missing.join(', ')} closed when the other opened`}`; }).join('\n')}\n\n`;
     fs.writeFileSync(path.join(opts.out, 'FINDINGS.md'), md);
     fs.writeFileSync(path.join(opts.out, 'report.json'), JSON.stringify({
       run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: sizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },

@@ -13,6 +13,8 @@ export interface WhereDef {
   group?: string;
   quick?: boolean;
   opens: string[];
+  /** Opens the place does not let open (build mode holds the side slot). */
+  refuses?: string[];
   enter(g: any): Promise<void>;
   live?(g: any): Promise<boolean>;
 }
@@ -23,3 +25,9 @@ export const INTENDED: [string, string, string][];
 export function reset(g: any): Promise<void>;
 export function statesFor(where: Pick<WhereDef, 'opens'> & Partial<WhereDef>, only?: string[]): { id: string; opens: string[] }[];
 export function selectWheres(only: string[], all: boolean): WhereDef[];
+export const SIDE_PANELS: string[];
+export function leaveBuild(g: any): Promise<void>;
+export function refusedOpens(where: { refuses?: string[] }, ids: string[]): string[];
+export function deskUnder(world: any, p: { x: number; y: number }): any;
+export function inSameTalk(world: any, p: { x: number; y: number }, q: { x: number; y: number }, range?: number): boolean;
+export function spotsNear(world: any, p: { x: number; y: number }, range?: number): { x: number; y: number; d: number }[];
