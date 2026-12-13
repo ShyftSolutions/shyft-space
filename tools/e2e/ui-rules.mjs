@@ -220,3 +220,45 @@ export function afterPhaseEnd(strikes, added, max = MAX_REENTRIES) {
   const next = added > 0 ? 0 : strikes + 1;
   return { strikes: next, giveUp: next >= max };
 }
+
+/**
+ * The overlay's pieces as `[element, id]`, from `#hud`'s children. A `[data-hud-zone]` wrapper is not a piece: its children are
+ * (zones may nest), with the same ids as before zones existed, so before/after keys compare one to one. `isFlash(el)` drops the
+ * arena's full-screen flash layers. Self-contained on purpose: the sweep sends its source into the page (`hudPieces.toString()`).
+ */
+export function hudPieces(children, isFlash) {
+  const out = [];
+  const walk = (kids) => {
+    for (const c of kids) {
+      if (c.dataset && c.dataset.hudZone !== undefined) { walk(c.children); continue; }
+      if (c.id === 'topright') for (const k of c.children) out.push([k, '#' + k.id]);
+      else if (c.id === 'notices') { let i = 0; for (const k of c.children) out.push([k, 'notice#' + (++i)]); }
+      else if (c.id === 'arenaHud') {
+        for (const k of c.children) {
+          if (isFlash && isFlash(k)) continue;
+          out.push([k, '#arenaHud>' + (k.id ? '#' + k.id : '.' + String(k.className).split(' ')[0])]);
+        }
+      } else out.push([c, c.id ? '#' + c.id : c.tagName.toLowerCase()]);
+    }
+  };
+  walk(children);
+  return out;
+}
+
+/**
+ * Adds what is drawn on the canvas as pieces (always under the page). `boxes` are the page's own (`window.__shyftUi.canvasBoxes()`
+ * with `?uicheck`); without them, `fallbackMinimap` (the sweep's estimate in first person, else null) stands in. Changes `state`.
+ */
+export function addCanvasPieces(state, boxes, fallbackMinimap) {
+  const add = (id, box, source) => {
+    state.pieces.push({ id, box, fullScreen: false, beneath: false, source });
+    state.pairTop = state.pairTop ?? {};
+    for (const p of state.pieces) {
+      if (p.id === id || p.beneath || p.source) continue;
+      if (intersect(p.box, box)) state.pairTop[pairKey(p.id, id)] = p.id; // drawn on the canvas: always under the page
+    }
+  };
+  if (Array.isArray(boxes)) for (const b of boxes) add(b.id, { x: b.x, y: b.y, w: b.w, h: b.h }, 'uicheck');
+  else if (fallbackMinimap) add('minimap', fallbackMinimap, 'estimate');
+  return state;
+}

@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
-import { LEVELS, MAX_REENTRIES, afterPhaseEnd, failsRun, groupFindings, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
+import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
 import { INTENDED, OPENS, OPEN_ORDER, WHERES, reset, selectWheres, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -96,6 +96,7 @@ const CENTRE = (sel, text) => `(() => {
 
 /** Measures every piece of the overlay and the controls in them. See ui-rules.mjs for what is done with it. */
 const MEASURE = `(() => {
+  const hudPieces = ${hudPieces.toString()};
   const vw = innerWidth, vh = innerHeight;
   const cs = (el) => getComputedStyle(el);
   const shown = (el) => { const s = cs(el); if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -104,17 +105,9 @@ const MEASURE = `(() => {
   const add = (el, id, extra) => { if (el && shown(el)) list.push({ el, id, ...extra }); };
   const hud = document.getElementById('hud');
   if (hud && !hud.hidden) {
-    for (const c of hud.children) {
-      if (c.id === 'topright') for (const k of c.children) add(k, '#' + k.id);
-      else if (c.id === 'notices') { let i = 0; for (const k of c.children) add(k, 'notice#' + (++i)); }
-      else if (c.id === 'arenaHud') {
-        for (const k of c.children) {
-          const r = k.getBoundingClientRect();
-          if (r.width * r.height >= 0.9 * vw * vh) continue; // a full-screen flash layer, not a piece
-          add(k, '#arenaHud>' + (k.id ? '#' + k.id : '.' + String(k.className).split(' ')[0]));
-        }
-      } else add(c, c.id ? '#' + c.id : c.tagName.toLowerCase());
-    }
+    // a full-screen flash layer of the arena is not a piece; zones are not pieces, their children are
+    const flash = (k) => { const r = k.getBoundingClientRect(); return r.width * r.height >= 0.9 * vw * vh; };
+    for (const [el, id] of hudPieces(hud.children, flash)) add(el, id);
   }
   add(document.getElementById('studio'), '#studio', { fullScreen: true });
   add(document.getElementById('join'), '#join', { fullScreen: true });
@@ -286,7 +279,7 @@ async function main() {
     browsers.push(A);
     const B = await launch({ port: await freePort(), width: 1280, height: 720, args: ['--no-sandbox', ...FAKE_MEDIA_ARGS] });
     browsers.push(B);
-    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}`);
+    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}&uicheck`); // ?uicheck: the page publishes its canvas boxes
     const b = await B.page(`${opts.url}/`);
     a.dialogs = []; b.dialogs = [];
     await a.join('Sweep A');
@@ -441,12 +434,14 @@ async function main() {
     async function measure(whereId, stateId, size, mode) {
       const label = `${size[0]}x${size[1]}`;
       const state = await settled();
+      // What the canvas draws (the 3D minimap, the 2D room label) comes from the page with ?uicheck; older builds get the estimate.
+      const boxes = await a.eval(`(() => { const u = window.__shyftUi; return u && typeof u.canvasBoxes === 'function' ? u.canvasBoxes() : null; })()`);
+      let estimate = null;
       if (mode === '3d') {
         const mw = world.w * 4 + 6, mh = world.h * 4 + 6;
-        const box = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
-        state.pieces.push({ id: 'minimap', box, fullScreen: false, beneath: false });
-        for (const p of state.pieces) if (p.id !== 'minimap' && !p.beneath && Math.max(p.box.x, box.x) < Math.min(p.box.x + p.box.w, box.x + box.w) && Math.max(p.box.y, box.y) < Math.min(p.box.y + p.box.h, box.y + box.h)) state.pairTop[[p.id, 'minimap'].sort().join('|')] = p.id; // drawn on the canvas: always under the page
+        estimate = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
       }
+      addCanvasPieces(state, boxes, estimate);
       state.errors = a.consoleLines.slice(errorsSeen).filter((l) => l.startsWith('exception:')).map((l) => l.slice(11).trim().split('\n')[0]);
       errorsSeen = a.consoleLines.length;
       const findings = judge(state, INTENDED).map((f) => ({ ...f, window: label, state: `${whereId}--${stateId}` }));

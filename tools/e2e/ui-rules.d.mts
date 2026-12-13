@@ -1,6 +1,6 @@
 export type Level = 'BLOCKER' | 'MAJOR' | 'MINOR' | 'NOTE';
 export interface Box { x: number; y: number; w: number; h: number }
-export interface Piece { id: string; box: Box; fullScreen?: boolean; beneath?: boolean }
+export interface Piece { id: string; box: Box; fullScreen?: boolean; beneath?: boolean; source?: 'uicheck' | 'estimate' }
 export interface Control { id: string; piece: string; box: Box; centreCovered?: boolean; partCovered?: boolean; coveredBy?: string }
 export interface MeasuredState {
   viewport: { w: number; h: number };
@@ -38,3 +38,7 @@ export function failsRun(groups: Pick<Group, 'level'>[]): boolean;
 export function pairsOf<T>(ids: T[]): [T, T][];
 export const MAX_REENTRIES: number;
 export function afterPhaseEnd(strikes: number, added: number, max?: number): { strikes: number; giveUp: boolean };
+export interface HudNode { id: string; tagName: string; className?: unknown; dataset?: Record<string, string | undefined>; children: Iterable<HudNode> }
+export function hudPieces<T extends HudNode>(children: Iterable<T>, isFlash?: (el: T) => boolean): [T, string][];
+export interface CanvasBox extends Box { id: string }
+export function addCanvasPieces(state: MeasuredState, boxes: CanvasBox[] | null | undefined, fallbackMinimap: Box | null): MeasuredState;

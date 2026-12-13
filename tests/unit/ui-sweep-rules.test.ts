@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  afterPhaseEnd, failsRun, findingKey, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
+  addCanvasPieces, afterPhaseEnd, failsRun, findingKey, hudPieces, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
   type MeasuredState,
 } from '../../tools/e2e/ui-rules.mjs';
 
@@ -156,5 +156,66 @@ describe('afterPhaseEnd', () => {
     expect(afterPhaseEnd(0, 0)).toEqual({ strikes: 1, giveUp: false });
     expect(afterPhaseEnd(1, 0)).toEqual({ strikes: 2, giveUp: false });
     expect(afterPhaseEnd(2, 0)).toEqual({ strikes: 3, giveUp: true });
+  });
+});
+
+describe('hud pieces (zones are not pieces)', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[]; flash?: boolean };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
+  const zone = (name: string, children: N[]): N => el('', children, { dataset: { hudZone: name } });
+  const ids = (kids: N[]) => hudPieces(kids, (k: N) => !!k.flash).map(([, id]) => id);
+
+  it('lists today\'s flat overlay with today\'s ids', () => {
+    const kids = [
+      el('people'),
+      el('topright', [el('modes'), el('viewToggle')]),
+      el('notices', [el(''), el('')]),
+      el('arenaHud', [el('ahCross'), el('', [], { className: 'ahTop big' }), el('flash', [], { flash: true })]),
+      el('', [], { tagName: 'SECTION' }),
+    ];
+    expect(ids(kids)).toEqual(['#people', '#modes', '#viewToggle', 'notice#1', 'notice#2', '#arenaHud>#ahCross', '#arenaHud>.ahTop', 'section']);
+  });
+
+  it('looks inside zones, nested ones too, and keeps the same ids', () => {
+    const kids = [
+      zone('top', [zone('top-left', [el('people')]), zone('top-right', [el('topright', [el('modes')]), el('statusPanel')])]),
+      zone('bottom', [zone('bottom-right', [el('notices', [el('')]), el('buildBtn')])]),
+      el('arenaHud', [el('ahCross')]),
+    ];
+    expect(ids(kids)).toEqual(['#people', '#modes', '#statusPanel', 'notice#1', '#buildBtn', '#arenaHud>#ahCross']);
+  });
+});
+
+describe('canvas boxes', () => {
+  const page = () => state({ pieces: [{ id: '#modes', box: box(800, 10, 150, 40) }, { id: '#chat', box: box(10, 500, 300, 90) }], pairTop: {} });
+
+  it('uses the page\'s own boxes when it publishes them, always under the page', () => {
+    const s = page();
+    addCanvasPieces(s, [{ id: 'minimap', x: 780, y: 13, w: 200, h: 120 }, { id: 'mapLabel', x: 400, y: 300, w: 80, h: 20 }], box(0, 0, 10, 10));
+    expect(s.pieces.slice(2)).toEqual([
+      { id: 'minimap', box: box(780, 13, 200, 120), fullScreen: false, beneath: false, source: 'uicheck' },
+      { id: 'mapLabel', box: box(400, 300, 80, 20), fullScreen: false, beneath: false, source: 'uicheck' },
+    ]);
+    expect(s.pairTop).toEqual({ '#modes|minimap': '#modes' });
+  });
+
+  it('falls back to its own minimap estimate without them', () => {
+    const s = page();
+    addCanvasPieces(s, null, box(780, 13, 200, 120));
+    expect(s.pieces.slice(2)).toEqual([{ id: 'minimap', box: box(780, 13, 200, 120), fullScreen: false, beneath: false, source: 'estimate' }]);
+    expect(s.pairTop).toEqual({ '#modes|minimap': '#modes' });
+  });
+
+  it('adds nothing in 2D without boxes', () => {
+    const s = page();
+    addCanvasPieces(s, null, null);
+    expect(s.pieces).toHaveLength(2);
+    expect(s.pairTop).toEqual({});
+  });
+
+  it('ignores pieces under a full-screen screen', () => {
+    const s = state({ pieces: [{ id: '#modes', box: box(800, 10, 150, 40), beneath: true }], pairTop: {} });
+    addCanvasPieces(s, null, box(780, 13, 200, 120));
+    expect(s.pairTop).toEqual({});
   });
 });
