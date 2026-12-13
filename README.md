@@ -250,7 +250,7 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
   `links.ts` (link engine), `office.ts` (rooms, desks, knocks), `store.ts` (saved state), `sprites.ts` (sheets),
   `api.ts` (the builder's HTTP API), `layout-store.ts` (published layouts and drafts), `objects.ts` (custom objects),
   `items.ts` (studio items and their versions), `helper.ts` (the optional AI helper).
-- `src/media.ts`: calls, one direct WebRTC connection per linked person, with per-person volume.
+- `src/media.ts`: calls, one direct WebRTC connection per linked person, with per-person volume; a call that does not connect is rebuilt by itself, a few times (rules in `src/call-retry.ts`).
 - `src/art.ts`, `src/palette.ts`: built-in pixel art, 32 pixels per tile and per character, is generated in code with one shared
   palette; custom characters come from sheets. `src/scale.ts` keeps zoom to whole device pixels so the art stays crisp.
 - `src/render2d.ts`, `src/render3d.ts`: the two views. They share one avatar interface. First person draws furniture as solid
