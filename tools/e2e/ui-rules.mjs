@@ -1,0 +1,222 @@
+// The rules of the UI sweep as pure functions: boxes in, findings out. No browser here, so the unit tests can check them.
+// A "piece" is one visible block of the page overlay (a panel, a pill, a notice); a "control" is a button, field or link inside one.
+
+export const LEVELS = ['BLOCKER', 'MAJOR', 'MINOR', 'NOTE'];
+const rank = (l) => LEVELS.indexOf(l);
+/** The worse of two levels. */
+export const worse = (a, b) => (rank(a) <= rank(b) ? a : b);
+/** Levels that fail a run when they are new. */
+export const FAILING = ['BLOCKER', 'MAJOR'];
+
+/** Pieces closer than this (CSS pixels) are a MINOR finding. */
+export const MIN_GAP = 8;
+/** An overlap of at least this share of the smaller piece is a MAJOR finding. */
+export const MAJOR_SHARE = 0.1;
+/** Controls smaller than this (CSS pixels) in either direction are a NOTE. */
+export const MIN_TARGET = 24;
+
+export const area = (b) => Math.max(0, b.w) * Math.max(0, b.h);
+
+/** The overlap of two boxes, or null. */
+export function intersect(a, b) {
+  const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y);
+  const x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+/** Overlap area as a share of the smaller box (0 to 1). */
+export function overlapShare(a, b) {
+  const i = intersect(a, b);
+  const smaller = Math.min(area(a), area(b));
+  return i && smaller > 0 ? area(i) / smaller : 0;
+}
+
+/** The empty distance between two boxes (0 when they touch or overlap). */
+export function gapBetween(a, b) {
+  const dx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
+  const dy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+  return Math.hypot(dx, dy);
+}
+
+/** How much of a box lies outside the page: 0 (inside), up to 1 (all outside), and whether its middle is outside. */
+export function offscreen(b, vw, vh) {
+  const inside = intersect(b, { x: 0, y: 0, w: vw, h: vh });
+  const total = area(b);
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  return { share: total > 0 ? 1 - (inside ? area(inside) : 0) / total : 0, centre: cx < 0 || cy < 0 || cx > vw || cy > vh };
+}
+
+const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/** True when the pair is listed as an intended overlap (order does not matter). `intended` is `[a, b, reason][]`. */
+export function isIntended(intended, a, b) {
+  const k = pairKey(a, b);
+  return (intended ?? []).some(([x, y]) => pairKey(x, y) === k);
+}
+
+const px = (n) => `${Math.round(n)} px`;
+
+/**
+ * Findings for one measured state.
+ * `state`: `{ viewport: {w, h}, pieces: [{id, box, fullScreen?, beneath?}], pairTop?: {"a|b": id}, controls: [{id, piece, box, centreCovered?, coveredBy?, partCovered?}],
+ *  errors?: string[], cut?: {id, piece}[], unknownFixed?: string[] }`; `intended`: `[a, b, reason][]`.
+ * A finding is `{ level, rule, a, b?, px?, text }`.
+ */
+export function judge(state, intended = []) {
+  const out = [];
+  const { w: vw, h: vh } = state.viewport;
+  const add = (level, rule, a, b, text, size) => out.push({ level, rule, a, ...(b ? { b } : {}), ...(size === undefined ? {} : { px: Math.round(size) }), text });
+  // What a person sees: pieces that a full-screen screen (Character, studio) hides underneath are not part of the picture.
+  const pieces = state.pieces.filter((p) => !p.beneath);
+
+  for (let i = 0; i < pieces.length; i++) {
+    for (let j = i + 1; j < pieces.length; j++) {
+      const p = pieces[i], q = pieces[j];
+      if (isIntended(intended, p.id, q.id)) continue;
+      const k = pairKey(p.id, q.id);
+      const top = state.pairTop?.[k];
+      if (p.fullScreen || q.fullScreen) {
+        // A full-screen screen with something drawn over it.
+        const screen = p.fullScreen ? p : q, other = p.fullScreen ? q : p;
+        const inter = intersect(screen.box, other.box);
+        if (inter && top !== screen.id) add('MAJOR', 'over-fullscreen', other.id, screen.id, `${other.id} is drawn over the full-screen ${screen.id}`, Math.sqrt(area(inter)));
+        continue;
+      }
+      const inter = intersect(p.box, q.box);
+      const over = top === q.id ? q : p, under = over === p ? q : p;
+      if (inter) {
+        const share = overlapShare(p.box, q.box);
+        const level = share >= MAJOR_SHARE ? 'MAJOR' : 'MINOR';
+        add(level, 'overlap', over.id, under.id, `${over.id} covers ${under.id} (${Math.round(share * 100)}% of the smaller)`, Math.sqrt(area(inter)));
+      } else {
+        const gap = gapBetween(p.box, q.box);
+        if (gap < MIN_GAP) add('MINOR', 'close', p.id, q.id, `${p.id} and ${q.id} are ${px(gap)} apart`, gap);
+      }
+    }
+  }
+
+  for (const p of pieces) {
+    if (p.fullScreen) continue;
+    const off = offscreen(p.box, vw, vh);
+    if (off.share >= MAJOR_SHARE) add('MAJOR', 'offscreen-piece', p.id, undefined, `${p.id} is ${Math.round(off.share * 100)}% off the page`, off.share * area(p.box));
+    else if (off.share > 0) add('MINOR', 'offscreen-piece', p.id, undefined, `${p.id} sticks out of the page a little`, off.share * area(p.box));
+  }
+
+  // Controls: one finding per (rule, piece, what covers it), however many controls it touches.
+  const byControl = new Map();
+  const tally = (level, rule, a, b, c, size) => {
+    const key = `${rule}|${a}|${b ?? ''}`;
+    const t = byControl.get(key);
+    const label = c.id.includes(' > ') ? c.id.slice(c.id.indexOf(' > ') + 3) : c.id;
+    if (t) { t.n++; t.size = Math.max(t.size, size ?? 0); }
+    else byControl.set(key, { level, rule, a, b, n: 1, first: label, size: size ?? 0 });
+  };
+  for (const c of state.controls ?? []) {
+    if (!pieces.some((p) => p.id === c.piece)) continue; // its piece is hidden under a full-screen screen
+    const off = offscreen(c.box, vw, vh);
+    const by = c.coveredBy && c.coveredBy !== c.piece ? c.coveredBy : null; // something inside the same piece is its own layout, not a clash between pieces
+    if (off.centre) tally('BLOCKER', 'offscreen-center', c.piece, undefined, c);
+    else if (c.centreCovered && by) tally('BLOCKER', 'covered-center', by, c.piece, c, Math.min(c.box.w, c.box.h));
+    else if (off.share > 0.02) tally('MAJOR', 'offscreen-part', c.piece, undefined, c, off.share * area(c.box));
+    else if (c.partCovered && by) tally('MAJOR', 'covered-part', by, c.piece, c, Math.min(c.box.w, c.box.h));
+    if (c.box.w < MIN_TARGET || c.box.h < MIN_TARGET) tally('NOTE', 'small-target', c.piece, undefined, c);
+  }
+  const plural = (n, one, many) => (n === 1 ? one : many);
+  for (const t of byControl.values()) {
+    const what = `${t.n} ${plural(t.n, 'control', 'controls')} in ${t.b ?? t.a} (for example "${t.first}")`;
+    const text = {
+      'offscreen-center': `${what} ${plural(t.n, 'is', 'are')} off the page`,
+      'covered-center': `${t.a} covers the middle of ${t.n} ${plural(t.n, 'control', 'controls')} in ${t.b} (for example "${t.first}")`,
+      'offscreen-part': `${what} ${plural(t.n, 'is', 'are')} partly off the page`,
+      'covered-part': `${t.a} covers part of ${t.n} ${plural(t.n, 'control', 'controls')} in ${t.b} (for example "${t.first}")`,
+      'small-target': `${what} ${plural(t.n, 'is', 'are')} smaller than ${MIN_TARGET} px`,
+    }[t.rule];
+    add(t.level, t.rule, t.a, t.b, text, t.size);
+  }
+
+  for (const c of state.cut ?? []) add('NOTE', 'cut-text', c.id, undefined, `text in ${c.id} is cut off`);
+  for (const id of state.unknownFixed ?? []) add('NOTE', 'unknown-fixed', id, undefined, `${id} is a fixed element the state table does not know`);
+  for (const e of state.errors ?? []) add('BLOCKER', 'page-error', String(e).slice(0, 80), undefined, `page error: ${String(e).slice(0, 160)}`);
+  return out;
+}
+
+/** The identity of a finding for the known list: the rule, the window, and the two pieces (the pair in a fixed order). */
+export function findingKey(f, windowName) {
+  const [a, b] = f.b ? [f.a, f.b].sort() : [f.a, ''];
+  return `${f.rule}|${windowName}|${a}|${b}`;
+}
+
+/**
+ * Groups the findings of many states by their key: one entry per (rule, window, pieces), with the worst level, the largest
+ * size and every state it appeared in.
+ */
+export function groupFindings(list) {
+  const groups = new Map();
+  for (const f of list) {
+    const key = findingKey(f, f.window);
+    const g = groups.get(key);
+    if (!g) groups.set(key, { key, ...f, states: [f.state], pictures: f.picture ? [f.picture] : [] });
+    else {
+      g.level = worse(g.level, f.level);
+      if ((f.px ?? 0) > (g.px ?? 0)) { g.px = f.px; g.text = f.text; }
+      g.states.push(f.state);
+      if (f.picture) g.pictures.push(f.picture);
+    }
+  }
+  return [...groups.values()].sort((x, y) => rank(x.level) - rank(y.level) || x.key.localeCompare(y.key));
+}
+
+/**
+ * A known-list file's contents as a Map from key to the level recorded with it (null for a plain key: any level counts as known).
+ * The file is an array or `{ keys: [...] }` whose entries are keys (strings) or `{ key, level }`.
+ */
+export function parseKnown(text) {
+  const data = JSON.parse(text);
+  const list = Array.isArray(data) ? data : data?.keys;
+  const bad = () => new Error('the known list must be a JSON array of finding keys or { "key": ..., "level": ... } entries (or { "keys": [...] })');
+  if (!Array.isArray(list)) throw bad();
+  const known = new Map();
+  for (const e of list) {
+    if (typeof e === 'string') known.set(e, null);
+    else if (e && typeof e.key === 'string' && (e.level === undefined || LEVELS.includes(e.level))) known.set(e.key, e.level ?? null);
+    else throw bad();
+  }
+  return known;
+}
+
+/** True when the group is on the known list and not worse than the level recorded there. `known` is a Map from `parseKnown` (or a Set of keys). */
+export function isKnown(group, known) {
+  if (!known.has(group.key)) return false;
+  const recorded = known instanceof Map ? known.get(group.key) : null;
+  return !recorded || rank(group.level) >= rank(recorded);
+}
+
+/** Splits groups into new ones and known ones (a known one that got worse is new). */
+export function splitKnown(groups, known) {
+  return { fresh: groups.filter((g) => !isKnown(g, known)), known: groups.filter((g) => isKnown(g, known)) };
+}
+
+/** What a run writes as its known-keys file: every group's key with its level. */
+export const knownEntries = (groups) => groups.map((g) => ({ key: g.key, level: g.level }));
+
+/** True when any group fails a run (BLOCKER or MAJOR). */
+export const failsRun = (groups) => groups.some((g) => FAILING.includes(g.level));
+
+/** The unordered pairs of `ids` (in order, never an id with itself). */
+export function pairsOf(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) out.push([ids[i], ids[j]]);
+  return out;
+}
+
+/** How many times a timed place is entered again after its phase ended without anything new being measured. */
+export const MAX_REENTRIES = 3;
+
+/**
+ * Bookkeeping after a timed phase ended: `strikes` counts the re-entries in a row that added no state; `added` is what the entry
+ * that just ended measured. Gives the new count and whether to stop trying (what is still missing was not looked at).
+ */
+export function afterPhaseEnd(strikes, added, max = MAX_REENTRIES) {
+  const next = added > 0 ? 0 : strikes + 1;
+  return { strikes: next, giveUp: next >= max };
+}

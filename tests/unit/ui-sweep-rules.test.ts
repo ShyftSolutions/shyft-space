@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import {
+  afterPhaseEnd, failsRun, findingKey, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
+  type MeasuredState,
+} from '../../tools/e2e/ui-rules.mjs';
+
+const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+const state = (over: Partial<MeasuredState>): MeasuredState => ({ viewport: { w: 1000, h: 600 }, pieces: [], controls: [], ...over });
+
+describe('boxes', () => {
+  it('finds the overlap of two boxes, or none', () => {
+    expect(intersect(box(0, 0, 100, 100), box(50, 50, 100, 100))).toEqual(box(50, 50, 50, 50));
+    expect(intersect(box(0, 0, 10, 10), box(10, 0, 10, 10))).toBeNull();
+  });
+  it('measures the overlap against the smaller box', () => {
+    expect(overlapShare(box(0, 0, 100, 100), box(90, 0, 100, 10))).toBeCloseTo(0.1);
+    expect(overlapShare(box(0, 0, 10, 10), box(20, 20, 10, 10))).toBe(0);
+  });
+  it('measures the empty gap, also diagonally', () => {
+    expect(gapBetween(box(0, 0, 10, 10), box(15, 0, 10, 10))).toBe(5);
+    expect(gapBetween(box(0, 0, 10, 10), box(13, 14, 10, 10))).toBe(5);
+    expect(gapBetween(box(0, 0, 10, 10), box(5, 5, 10, 10))).toBe(0);
+  });
+  it('says how much of a box is off the page, and whether its middle is', () => {
+    expect(offscreen(box(0, 0, 50, 50), 100, 100)).toEqual({ share: 0, centre: false });
+    expect(offscreen(box(75, 0, 50, 50), 100, 100)).toEqual({ share: 0.5, centre: false });
+    expect(offscreen(box(110, 0, 50, 50), 100, 100)).toEqual({ share: 1, centre: true });
+  });
+});
+
+describe('judge: pieces', () => {
+  const a = { id: '#a', box: box(0, 0, 100, 100) };
+  it('is quiet for pieces that are well apart', () => {
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(200, 0, 100, 100) }] }))).toEqual([]);
+  });
+  it('reports a big overlap as MAJOR and says which piece is on top', () => {
+    const f = judge(state({ pieces: [a, { id: '#b', box: box(50, 0, 100, 100) }], pairTop: { '#a|#b': '#b' } }));
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ level: 'MAJOR', rule: 'overlap', a: '#b', b: '#a' });
+  });
+  it('reports a small overlap as MINOR', () => {
+    const f = judge(state({ pieces: [a, { id: '#b', box: box(95, 0, 100, 100) }] }));
+    expect(f.map((x) => x.level)).toEqual(['MINOR']);
+  });
+  it('reports pieces closer than 8 px as MINOR and 8 px or more as fine', () => {
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(105, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(108, 0, 100, 100) }] }))).toEqual([]);
+  });
+  it('lets a listed intended overlap through, in either order', () => {
+    const s = state({ pieces: [a, { id: '#b', box: box(50, 0, 100, 100) }] });
+    expect(judge(s, [['#b', '#a', 'the card sits on the panel on purpose']])).toEqual([]);
+    expect(isIntended([['#b', '#a', 'why']], '#a', '#b')).toBe(true);
+  });
+  it('reports a piece that sticks out of the page', () => {
+    const f = judge(state({ pieces: [{ id: '#a', box: box(950, 0, 100, 100) }] }));
+    expect(f[0]).toMatchObject({ level: 'MAJOR', rule: 'offscreen-piece' });
+  });
+});
+
+describe('judge: full-screen screens', () => {
+  const screen = { id: '#studio', box: box(0, 0, 1000, 600), fullScreen: true };
+  it('reports a piece drawn over a full-screen screen as MAJOR', () => {
+    const f = judge(state({ pieces: [screen, { id: '.notice#1', box: box(10, 10, 100, 30) }], pairTop: { '#studio|.notice#1': '.notice#1' } }));
+    expect(f).toMatchObject([{ level: 'MAJOR', rule: 'over-fullscreen', a: '.notice#1', b: '#studio' }]);
+  });
+  it('ignores pieces that lie under the screen', () => {
+    const f = judge(state({ pieces: [screen, { id: '#hud', box: box(10, 10, 100, 30), beneath: true }], controls: [{ id: 'x', piece: '#hud', box: box(10, 10, 20, 20), centreCovered: true, coveredBy: '#studio' }] }));
+    expect(f).toEqual([]);
+  });
+});
+
+describe('judge: controls', () => {
+  const piece = { id: '#p', box: box(100, 100, 200, 100) };
+  const ctl = (extra: object) => ({ id: '#p > Go', piece: '#p', box: box(120, 120, 60, 30), ...extra });
+  it('is a BLOCKER when the middle of a control is covered', () => {
+    const f = judge(state({ pieces: [piece], controls: [ctl({ centreCovered: true, coveredBy: '#q' })] }));
+    expect(f[0]).toMatchObject({ level: 'BLOCKER', rule: 'covered-center', a: '#q', b: '#p' });
+  });
+  it('is a MAJOR when only part of a control is covered', () => {
+    expect(judge(state({ pieces: [piece], controls: [ctl({ partCovered: true, coveredBy: '#q' })] }))[0]).toMatchObject({ level: 'MAJOR', rule: 'covered-part' });
+  });
+  it('is a BLOCKER when a control is off the page and a MAJOR when partly off', () => {
+    expect(judge(state({ pieces: [piece], controls: [ctl({ box: box(1100, 100, 60, 30) })] })).some((x) => x.level === 'BLOCKER' && x.rule === 'offscreen-center')).toBe(true);
+    expect(judge(state({ pieces: [piece], controls: [ctl({ box: box(960, 100, 60, 30) })] })).some((x) => x.level === 'MAJOR' && x.rule === 'offscreen-part')).toBe(true);
+  });
+  it('reports one finding for many controls covered by the same piece', () => {
+    const f = judge(state({ pieces: [piece], controls: [ctl({ centreCovered: true, coveredBy: '#q' }), ctl({ id: '#p > Stop', centreCovered: true, coveredBy: '#q' }), ctl({ id: '#p > Pause', partCovered: true, coveredBy: '#q' })] }));
+    expect(f.filter((x) => x.rule === 'covered-center')).toHaveLength(1);
+    expect(f[0].text).toContain('2 controls');
+    expect(f.filter((x) => x.rule === 'covered-part')).toHaveLength(1);
+  });
+  it('does not call something inside the same piece a clash between pieces', () => {
+    expect(judge(state({ pieces: [piece], controls: [ctl({ centreCovered: true, coveredBy: '#p' })] }))).toEqual([]);
+  });
+  it('notes small click targets', () => {
+    expect(judge(state({ pieces: [piece], controls: [ctl({ box: box(120, 120, 16, 16) })] })).map((x) => x.rule)).toEqual(['small-target']);
+  });
+  it('reports page errors as BLOCKER, cut text and unknown fixed elements as NOTE', () => {
+    const f = judge(state({ errors: ['TypeError: x is not a function'], cut: [{ id: '#p span' }], unknownFixed: ['div.toast'] }));
+    expect(f.map((x) => [x.level, x.rule])).toEqual([['NOTE', 'cut-text'], ['NOTE', 'unknown-fixed'], ['BLOCKER', 'page-error']]);
+  });
+});
+
+describe('the known list', () => {
+  const f = (over: object) => ({ level: 'MAJOR' as const, rule: 'overlap', a: '#a', b: '#b', text: 't', window: '1280x720', state: 's1', ...over });
+  it('keys a finding by rule, window and the two pieces, in either order', () => {
+    expect(findingKey({ rule: 'overlap', a: '#b', b: '#a' }, '1280x720')).toBe(findingKey({ rule: 'overlap', a: '#a', b: '#b' }, '1280x720'));
+    expect(findingKey({ rule: 'overlap', a: '#a', b: '#b' }, '1280x720')).not.toBe(findingKey({ rule: 'overlap', a: '#a', b: '#b' }, '1024x768'));
+  });
+  it('groups the same finding from several states and keeps the worst level', () => {
+    const g = groupFindings([f({}), f({ state: 's2', level: 'MINOR' }), f({ state: 's3', a: '#c' })]);
+    expect(g).toHaveLength(2);
+    expect(g.find((x) => x.a === '#a')?.states).toEqual(['s1', 's2']);
+  });
+  it('reports only findings that are not in the known list', () => {
+    const groups = groupFindings([f({}), f({ a: '#c' })]);
+    const known = parseKnown(JSON.stringify([groups[0].key]));
+    const { fresh, known: old } = splitKnown(groups, known);
+    expect(fresh).toHaveLength(1);
+    expect(old).toHaveLength(1);
+    expect(failsRun(splitKnown(groups, parseKnown(JSON.stringify(groups.map((g) => g.key)))).fresh)).toBe(false);
+    expect(failsRun(fresh)).toBe(true);
+  });
+  it('reads a list or an object with keys, and refuses anything else', () => {
+    expect([...parseKnown('["a","b"]').keys()]).toEqual(['a', 'b']);
+    expect([...parseKnown('{"keys":["a"]}').keys()]).toEqual(['a']);
+    expect(() => parseKnown('{"x":1}')).toThrow();
+  });
+  it('reads keys with their level, next to plain keys', () => {
+    const known = parseKnown('[{"key":"a","level":"MINOR"},"b"]');
+    expect(known.get('a')).toBe('MINOR');
+    expect(known.get('b')).toBeNull();
+    expect(() => parseKnown('[{"key":"a","level":"HUGE"}]')).toThrow();
+    expect(() => parseKnown('[{"level":"MINOR"}]')).toThrow();
+  });
+  it('a known MINOR that is now MAJOR is new; the same or a lower level stays known', () => {
+    const groups = groupFindings([f({ level: 'MAJOR' })]);
+    const key = groups[0].key;
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'MINOR' }]))).fresh).toHaveLength(1);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'MAJOR' }]))).fresh).toHaveLength(0);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([{ key, level: 'BLOCKER' }]))).fresh).toHaveLength(0);
+    expect(splitKnown(groups, parseKnown(JSON.stringify([key]))).fresh).toHaveLength(0); // a plain key: any level
+  });
+});
+
+describe('pairsOf', () => {
+  it('lists each unordered pair once', () => {
+    expect(pairsOf(['a', 'b', 'c'])).toEqual([['a', 'b'], ['a', 'c'], ['b', 'c']]);
+    expect(pairsOf(['a'])).toEqual([]);
+  });
+});
+
+describe('afterPhaseEnd', () => {
+  it('starts over when an entry measured something, and gives up after three in a row that did not', () => {
+    expect(afterPhaseEnd(2, 4)).toEqual({ strikes: 0, giveUp: false });
+    expect(afterPhaseEnd(0, 0)).toEqual({ strikes: 1, giveUp: false });
+    expect(afterPhaseEnd(1, 0)).toEqual({ strikes: 2, giveUp: false });
+    expect(afterPhaseEnd(2, 0)).toEqual({ strikes: 3, giveUp: true });
+  });
+});

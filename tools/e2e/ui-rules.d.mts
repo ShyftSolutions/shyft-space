@@ -1,0 +1,40 @@
+export type Level = 'BLOCKER' | 'MAJOR' | 'MINOR' | 'NOTE';
+export interface Box { x: number; y: number; w: number; h: number }
+export interface Piece { id: string; box: Box; fullScreen?: boolean; beneath?: boolean }
+export interface Control { id: string; piece: string; box: Box; centreCovered?: boolean; partCovered?: boolean; coveredBy?: string }
+export interface MeasuredState {
+  viewport: { w: number; h: number };
+  pieces: Piece[];
+  pairTop?: Record<string, string>;
+  controls?: Control[];
+  errors?: string[];
+  cut?: { id: string; piece?: string }[];
+  unknownFixed?: string[];
+}
+export interface Finding { level: Level; rule: string; a: string; b?: string; px?: number; text: string }
+export interface Group extends Finding { key: string; window?: string; state?: string; states: string[]; pictures: string[]; picture?: string }
+
+export const LEVELS: Level[];
+export const FAILING: Level[];
+export const MIN_GAP: number;
+export const MAJOR_SHARE: number;
+export const MIN_TARGET: number;
+export function worse(a: Level, b: Level): Level;
+export function area(b: Box): number;
+export function intersect(a: Box, b: Box): Box | null;
+export function overlapShare(a: Box, b: Box): number;
+export function gapBetween(a: Box, b: Box): number;
+export function offscreen(b: Box, vw: number, vh: number): { share: number; centre: boolean };
+export function isIntended(intended: [string, string, string?][] | undefined, a: string, b: string): boolean;
+export function judge(state: MeasuredState, intended?: [string, string, string?][]): Finding[];
+export function findingKey(f: Pick<Finding, 'rule' | 'a' | 'b'>, windowName: string | undefined): string;
+export function groupFindings(list: (Finding & { window?: string; state?: string; picture?: string })[]): Group[];
+export type Known = Map<string, Level | null>;
+export function parseKnown(text: string): Known;
+export function isKnown(group: Pick<Group, 'key' | 'level'>, known: Known | Set<string>): boolean;
+export function splitKnown(groups: Group[], known: Known | Set<string>): { fresh: Group[]; known: Group[] };
+export function knownEntries(groups: Pick<Group, 'key' | 'level'>[]): { key: string; level: Level }[];
+export function failsRun(groups: Pick<Group, 'level'>[]): boolean;
+export function pairsOf<T>(ids: T[]): [T, T][];
+export const MAX_REENTRIES: number;
+export function afterPhaseEnd(strikes: number, added: number, max?: number): { strikes: number; giveUp: boolean };
