@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateItem } from '../../shared/items';
 import {
-  SHAPES, addPart, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
+  SHAPES, addPart, copyName, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
   setFootprint, setGroup, setHang, setKind, setPart, setSeason,
 } from '../../src/studio/model';
 
@@ -166,5 +166,19 @@ describe('starting from existing furniture', () => {
     expect(problemsOf(d)).toEqual([]);
     expect(d.parts).toHaveLength(1);
     expect(d.parts[0]).toMatchObject({ w: 2, d: 1, h: 1 });
+  });
+});
+
+describe('naming a copy', () => {
+  it('adds (copy) so the catalog never shows two cards with one name', () => {
+    expect(copyName('Tall shelf')).toBe('Tall shelf (copy)');
+  });
+  it('does not stack the suffix on a copy of a copy', () => {
+    expect(copyName('Tall shelf (copy)')).toBe('Tall shelf (copy)');
+  });
+  it('fits the 32 letters a name may have, keeping the suffix', () => {
+    const n = copyName('A very long item name that goes on and on');
+    expect(n.length).toBeLessThanOrEqual(32);
+    expect(n.endsWith(' (copy)')).toBe(true);
   });
 });

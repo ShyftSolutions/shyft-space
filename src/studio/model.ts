@@ -2,7 +2,7 @@
 // pure functions that change it. Every function returns a new design; the old one is never touched, so undo can keep it.
 import type { CatalogItem } from '../../shared/catalog';
 import {
-  GROUP_IDS, KINDS, STEP, clampItem, heightLimit, validateItem,
+  GROUP_IDS, KINDS, NAME_MAX, STEP, clampItem, heightLimit, validateItem,
   type Group, type ItemDefinition, type Kind, type Part, type Pattern, type Season,
 } from '../../shared/items';
 
@@ -175,6 +175,13 @@ export function setFootprint(d: Design, footprint: [number, number]): Design {
   const next = fixed({ ...d, footprint });
   next.parts = next.parts.map((p) => fitPart(next, p));
   return next;
+}
+
+/** The name a saved copy gets, so the catalog never shows two cards with the same name. */
+export function copyName(name: string): string {
+  const suffix = ' (copy)';
+  if (name.endsWith(suffix)) return name;
+  return name.trim().slice(0, NAME_MAX - suffix.length).trimEnd() + suffix;
 }
 
 export const setName = (d: Design, name: string): Design => ({ ...d, name });

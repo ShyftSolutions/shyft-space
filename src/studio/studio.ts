@@ -214,12 +214,16 @@ export class Studio {
     if (codes.length || this.busy) return;
     this.busy = true;
     this.render();
+    // A copy is a new card in the catalog: it gets its own name, so there are never two of the same.
+    const copy = asCopy && this.itemId !== undefined;
+    const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name)) : this.design;
     const r = await api<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>('/api/items', 'POST', {
-      def: this.design as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
+      def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
     });
     this.busy = false;
     if (r.status === 200 || r.status === 201) {
       this.itemId = r.body.item.id;
+      this.design = sent;
       this.fromHelper = false;
       await api('/api/studio/draft', 'DELETE');
       this.saveText = 'Saved';
@@ -227,8 +231,10 @@ export class Studio {
       this.deps.notice(r.status === 201 ? 'Item saved' : 'Item changed');
       this.deps.onItemChanged(`item:${r.body.item.id}`);
     } else if (r.body?.error === 'not-yours') {
+      // Only the maker can change it: what is here becomes a new item of the member's own, named as a copy.
       this.itemId = undefined;
-      this.notes = ['That item belongs to someone else. Press Save as copy to keep your version.'];
+      this.design = m.setName(this.design, m.copyName(this.design.name));
+      this.notes = [`That item belongs to someone else. Press Save to keep your own version, named “${this.design.name}”.`];
     } else if (r.body?.error === 'too-many') this.notes = [describeItemError('too-many')];
     else if (r.body?.error === 'slow-down') this.notes = ['Saving too fast. Wait a moment.'];
     else if (r.body?.errors) this.notes = r.body.errors.map(describeItemError);
