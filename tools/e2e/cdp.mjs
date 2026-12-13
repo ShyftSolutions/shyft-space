@@ -49,6 +49,7 @@ export async function launch({ port = 9341, dpr = 1, width = 1280, height = 800,
       if (m.id && waiting.has(m.id)) { const { resolve, reject } = waiting.get(m.id); waiting.delete(m.id); m.error ? reject(new Error(m.error.message)) : resolve(m.result); }
       else if (m.method === 'Network.webSocketFrameReceived') { try { frames.push(JSON.parse(m.params.response.payloadData)); } catch {} }
       else if (m.method === 'Runtime.consoleAPICalled') consoleLines.push(`${m.params.type}: ${m.params.args.map((a) => a.value ?? a.description).join(' ')}`);
+      else if (m.method === 'Page.javascriptDialogOpening' && p.dialogs) { p.dialogs.push(m.params.message); send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); }
       else if (m.method === 'Runtime.exceptionThrown') consoleLines.push(`exception: ${m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text}`);
     });
     const send = (method, params = {}) => new Promise((resolve, reject) => { const i = ++id; waiting.set(i, { resolve, reject }); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -56,6 +57,8 @@ export async function launch({ port = 9341, dpr = 1, width = 1280, height = 800,
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
     const p = {
       send, frames, consoleLines, width, height, dpr,
+      /** Set to an array to accept every alert/confirm automatically (the messages are pushed onto it); null leaves dialogs open. */
+      dialogs: null,
       async eval(expr) {
         const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
