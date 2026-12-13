@@ -1,6 +1,7 @@
 // The studio controller: holds the design being made, changes it through the pure model, keeps an unfinished design as
 // the member's draft on the server, and saves it as an item. It draws nothing itself (see panel.ts).
 import { describeItemError, type ItemDefinition, type Kind, type Part } from '../../shared/items';
+import { studioDefinitions } from '../items-client';
 import { api } from '../world-client';
 import * as m from './model';
 import { StudioPanel, type StudioState } from './panel';
@@ -225,6 +226,9 @@ export class Studio {
     if (this.opened) this.render();
   }
 
+  /** The names the catalog already shows, so a copy never repeats one. */
+  private takenNames = (): string[] => studioDefinitions().map((r) => r.def.name);
+
   private async save(asCopy: boolean) {
     const codes = m.problemsOf(this.design);
     if (codes.length || this.busy) return;
@@ -232,7 +236,7 @@ export class Studio {
     this.render();
     // A copy is a new card in the catalog: it gets its own name, so there are never two of the same.
     const copy = asCopy && this.itemId !== undefined;
-    const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name)) : this.design;
+    const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name, this.takenNames())) : this.design;
     const r = await api<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>('/api/items', 'POST', {
       def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
     });
@@ -249,7 +253,7 @@ export class Studio {
     } else if (r.body?.error === 'not-yours') {
       // Only the maker can change it: what is here becomes a new item of the member's own, named as a copy.
       this.itemId = undefined;
-      this.design = m.setName(this.design, m.copyName(this.design.name));
+      this.design = m.setName(this.design, m.copyName(this.design.name, this.takenNames()));
       this.notes = [`That item belongs to someone else. Press Save to keep your own version, named “${this.design.name}”.`];
     } else if (r.body?.error === 'too-many') this.notes = [describeItemError('too-many')];
     else if (r.body?.error === 'slow-down') this.notes = ['Saving too fast. Wait a moment.'];

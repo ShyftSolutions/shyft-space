@@ -171,15 +171,23 @@ describe('starting from existing furniture', () => {
 
 describe('naming a copy', () => {
   it('adds (copy) so the catalog never shows two cards with one name', () => {
-    expect(copyName('Tall shelf')).toBe('Tall shelf (copy)');
+    expect(copyName('Tall shelf', [])).toBe('Tall shelf (copy)');
   });
-  it('does not stack the suffix on a copy of a copy', () => {
-    expect(copyName('Tall shelf (copy)')).toBe('Tall shelf (copy)');
+  it('numbers a copy of a copy against the names already taken', () => {
+    expect(copyName('X', [])).toBe('X (copy)');
+    expect(copyName('X (copy)', ['X (copy)'])).toBe('X (copy 2)');
+    expect(copyName('X (copy)', ['X (copy)', 'X (copy 2)'])).toBe('X (copy 3)');
+    expect(copyName('X (copy 2)', ['X', 'X (copy)', 'X (copy 2)'])).toBe('X (copy 3)');
   });
   it('fits the 32 letters a name may have, keeping the suffix', () => {
-    const n = copyName('A very long item name that goes on and on');
+    const long = 'A very long item name that goes on and on';
+    const n = copyName(long, []);
     expect(n.length).toBeLessThanOrEqual(32);
     expect(n.endsWith(' (copy)')).toBe(true);
+    const n2 = copyName(long, [n]);
+    expect(n2.length).toBeLessThanOrEqual(32);
+    expect(n2.endsWith(' (copy 2)')).toBe(true);
+    expect(n2).not.toBe(n);
   });
 });
 

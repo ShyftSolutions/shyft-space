@@ -187,11 +187,15 @@ export function heightClampNote(d: Design, asked: { z: number; h: number }): str
   return asked.h > limit + 1e-6 || asked.z + asked.h > limit + 1e-6 ? `Height kept at ${limit}` : '';
 }
 
-/** The name a saved copy gets, so the catalog never shows two cards with the same name. */
-export function copyName(name: string): string {
-  const suffix = ' (copy)';
-  if (name.endsWith(suffix)) return name;
-  return name.trim().slice(0, NAME_MAX - suffix.length).trimEnd() + suffix;
+/** The name a saved copy gets: "<name> (copy)", then "(copy 2)", "(copy 3)"… the first not in `taken`, so the catalog never shows two cards with one name. */
+export function copyName(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const base = name.trim().replace(/ \(copy(?: \d+)?\)$/, '');
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' (copy)' : ` (copy ${n})`;
+    const candidate = base.slice(0, NAME_MAX - suffix.length).trimEnd() + suffix;
+    if (!used.has(candidate)) return candidate;
+  }
 }
 
 export const setName = (d: Design, name: string): Design => ({ ...d, name });
