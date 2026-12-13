@@ -67,6 +67,11 @@ export const HUD_INSET = 16;
 export const PILLS_MIN_W = 200;
 /** The side panels' slot keeps at least this much height; the notices give way first. */
 export const SIDE_SLOT_MIN_H = 200;
+/**
+ * The least height the notices box always gets (about one notice with its two buttons: a knock, a ring, a wave). When the notice and
+ * an open side panel cannot both fit, the notice wins and the panel scrolls in what is left.
+ */
+export const NOTICE_MIN_H = 96;
 /** Below this page width the top bar moves buttons into a "More" menu; from it, nothing moves. */
 export const BAR_MORE_BELOW = 1100;
 
@@ -195,6 +200,8 @@ export interface HudReservesInput {
   bottomCentreH: number;
   /** The notices stack as measured (it may already be clipped at the last max height). */
   noticesH: number;
+  /** A side panel is open (hudPanels.sideOwner() !== null): only then the side slot keeps SIDE_SLOT_MIN_H. */
+  sideOpen: boolean;
 }
 export interface HudReserves {
   /** --hud-bar-max-w */
@@ -217,7 +224,9 @@ export interface HudReserves {
 
 /**
  * The sizes the right column and the bottom band take from each other. A notice pushes the side panel up instead of covering or
- * being covered, but the side slot keeps SIDE_SLOT_MIN_H: the notices box is capped (and scrolls) before the panel gets smaller.
+ * being covered. While a side panel is open its slot keeps SIDE_SLOT_MIN_H and the notices box is capped (and scrolls) before the
+ * panel gets smaller; with no panel open nothing is kept. One notice always fits: the box is never smaller than NOTICE_MIN_H, and
+ * when that does not fit above the music card (on the right) the notices stop counting the card and draw over it.
  */
 export function hudReserves(input: HudReservesInput): HudReserves {
   const gap = HUD_GAP;
@@ -232,11 +241,15 @@ export function hudReserves(input: HudReservesInput): HudReserves {
   const cardLeft = input.card?.side === 'left' && cardH > 0;
   const cardRight = input.card?.side === 'right' && cardH > 0;
   const blReserve = HUD_INSET + pos(input.chatH) + (cardLeft ? gap + cardH : 0) + gap;
-  const noticeBottom = HUD_INSET + pos(input.bottomRightH) + (cardRight ? gap + cardH : 0) + gap;
+  // What the side panel keeps (and the gap under it) before the notices get anything.
+  const kept = input.sideOpen ? SIDE_SLOT_MIN_H + gap : 0;
+  const roomAbove = (bottom: number) => pos(input.viewH - bottom - slotTop - kept);
+  const noticeBottomBase = HUD_INSET + pos(input.bottomRightH) + gap;
+  const noticeBottomCard = noticeBottomBase + gap + cardH;
+  const noticeBottom = cardRight && roomAbove(noticeBottomCard) >= NOTICE_MIN_H ? noticeBottomCard : noticeBottomBase;
   const bottomReserve = Math.max(blReserve, noticeBottom, HUD_INSET + pos(input.bottomCentreH) + gap);
 
-  const roomWithoutNotices = pos(input.viewH - noticeBottom - slotTop);
-  const noticesMaxH = pos(roomWithoutNotices - SIDE_SLOT_MIN_H - gap);
+  const noticesMaxH = Math.max(NOTICE_MIN_H, roomAbove(noticeBottom));
   const noticesH = Math.min(pos(input.noticesH), noticesMaxH);
   const brReserve = noticeBottom + (noticesH > 0 ? noticesH + gap : 0);
   const slotH = pos(input.viewH - brReserve - slotTop);

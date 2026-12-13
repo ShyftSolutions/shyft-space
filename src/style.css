@@ -783,7 +783,7 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
 #jamCard[hidden] { display: none; }
 /* On the right when the left side would cover desks you can click (see placeJamCard): the class only picks the grid column. */
 #jamCard.right { grid-area: jamR; justify-self: end; }
-/* Toasts draw over the music card when both sit on the right. */
+/* Notices stand above the music card when it is on the right and there is room (see hudReserves); in a short window they draw over it. */
 #jamCard .jamHead { display: flex; align-items: center; gap: 8px; }
 #jamCard .jamTitle { font: 800 14px/1.2 var(--font); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #jamCard .jamListeners { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

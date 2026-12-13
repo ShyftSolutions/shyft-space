@@ -26,7 +26,7 @@ describe('a layout pass settles in one step (the outputs fed back in give the sa
     const over = barOverflow(bar);
     const input: HudReservesInput = {
       viewW, viewH: 768, view: '3d', mapW: 40, mapH: 30, peopleW, pillW: over.pillW, viewToggleW: 110, barRowH: 38,
-      chatH: 130, card: { side: 'right', h: 160 }, bottomRightH: 120, bottomCentreH: 0, noticesH: 200,
+      chatH: 130, card: { side: 'right', h: 160 }, bottomRightH: 120, bottomCentreH: 0, noticesH: 200, sideOpen: true,
     };
     return { over, reserves: hudReserves(input) };
   };

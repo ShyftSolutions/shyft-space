@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_MORE_BELOW, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, placeMapLabel, zoneLeft,
+  BAR_MORE_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, barMaxWidth, barOverflow, barRows, canvasBoxes, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, placeMapLabel, zoneLeft,
   type BarOverflowInput, type HudReservesInput,
 } from '../../src/hudLayout';
 
@@ -93,8 +93,9 @@ const PEOPLE_W = { admin: 261, plain2d: 206, plain3d: 224, max: 240 /* review N8
 const CHAT_H = { plain: 123, admin: 143.3, tall: 260 };
 const HELP_H = 80.5, BUILD_H = 36.9;
 const BOTTOM_RIGHT_H = BUILD_H + 8 + HELP_H;
-// Not in the fixtures (estimates for tests only): the More button ("More" is a little wider than "Desk"), the music card, one notice.
-const MORE_W = 62, CARD_H = 130, NOTICE_H = 56;
+// The More button was measured at 77 px on 2026-12-13 (review N5; the first estimate was 62). Not in the fixtures (estimates for tests
+// only): the music card and one notice.
+const MORE_W = 77, CARD_H = 130, NOTICE_H = 56;
 const MAP = { w: 40, h: 30 }; // a 160 x 120 minimap
 const stack = (n: number) => (n ? n * NOTICE_H + (n - 1) * 6 : 0);
 
@@ -155,18 +156,18 @@ describe('barOverflow (the narrow-bar More menu: the one place that decides)', (
     const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin)); // bar room 515
     expect(r.moved).toEqual(['admin', 'arena', 'pets']);
     expect(r.fits).toBe(true);
-    // mic 38 + cam 38 + sep 5 + Desk 60 + Character 90 + Status 144 + More 62 = 437, 6 gaps of 4, 12 of padding
-    expect(r.pillW).toBe(473);
+    // mic 38 + cam 38 + sep 5 + Desk 60 + Character 90 + Status 144 + More 77 = 452, 6 gaps of 4, 12 of padding
+    expect(r.pillW).toBe(488);
     expect(r.pillW).toBeLessThanOrEqual(515);
   });
   it('moves the same three for an admin whose people list is at its 240 px maximum', () => {
     // room 536: with only Admin moved the pill is 622, with Admin and Arena 553: both still too wide
     expect(barOverflow(overflowInput(1024, 'admin', PEOPLE_W.max)).moved).toEqual(['admin', 'arena', 'pets']);
   });
-  it('moves only Admin and Arena for an admin with the short 206 px list (room 570, the pill is 553 after two)', () => {
+  it('moves only Admin and Arena for an admin with the short 206 px list (room 570, the pill is 568 after two)', () => {
     const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.plain2d));
     expect(r.moved).toEqual(['admin', 'arena']);
-    expect(r.pillW).toBe(553);
+    expect(r.pillW).toBe(568);
     expect(r.fits).toBe(true);
   });
   it('moves nothing for a plain user at 1024 with a 206 px people list: the 556 px pill fits the 570 px room', () => {
@@ -213,13 +214,13 @@ describe('barOverflow (the narrow-bar More menu: the one place that decides)', (
     const r = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin, { widths: { ...BTN, status: 260 } }));
     expect(r.moved).toEqual(['admin', 'arena', 'pets']);
     expect(r.fits).toBe(false);
-    // 38 + 38 + 5 + 60 + 90 + 260 + 62 = 553, 6 gaps of 4, 12 padding
-    expect(r.pillW).toBe(589);
+    // 38 + 38 + 5 + 60 + 90 + 260 + 77 = 568, 6 gaps of 4, 12 padding
+    expect(r.pillW).toBe(604);
     for (const kept of ['mic', 'cam', 'desk', 'character', 'status']) expect(r.moved).not.toContain(kept);
   });
   it('stops moving as soon as the pill fits: a medium Status label moves fewer buttons than a long one', () => {
-    const a = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin, { widths: { ...BTN, status: 100 } }));
-    expect(a.moved).toEqual(['admin', 'arena']); // 622 - 44 = 578 too wide; 553 - 44 = 509 fits 515
+    const a = barOverflow(overflowInput(1024, 'admin', PEOPLE_W.admin, { widths: { ...BTN, status: 80 } }));
+    expect(a.moved).toEqual(['admin', 'arena']); // 637 - 64 = 573 too wide; 568 - 64 = 504 fits 515
     expect(a.fits).toBe(true);
   });
   it('ignores the Admin button for a plain user even if a width is measured for it', () => {
@@ -249,7 +250,9 @@ type Role = 'admin' | 'plain';
 type Card = 'left' | 'right' | null;
 const peopleFor = (role: Role, view: '2d' | '3d') => (role === 'admin' ? PEOPLE_W.admin : view === '3d' ? PEOPLE_W.plain3d : PEOPLE_W.plain2d);
 
-function scenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', card: Card, notices: number, chatH?: number, peopleW?: number) {
+// A side panel and the music card on the right exclude each other in the app (the card moves left while a panel is open); the pure rule
+// handles every mix, so `sideOpen` can be given.
+function scenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', card: Card, notices: number, chatH?: number, peopleW?: number, sideOpen = card !== 'right') {
   const people = peopleW ?? peopleFor(role, view);
   const bar = barOverflow(overflowInput(viewW, role, people));
   const input: HudReservesInput = {
@@ -258,7 +261,7 @@ function scenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', c
     chatH: chatH ?? (role === 'admin' ? CHAT_H.admin : CHAT_H.plain),
     card: card ? { side: card, h: CARD_H } : null,
     bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 0,
-    noticesH: stack(notices),
+    noticesH: stack(notices), sideOpen,
   };
   return { input, out: hudReserves(input), bar };
 }
@@ -283,8 +286,10 @@ describe('hudReserves: the matrix', () => {
       else expect(out.barRows).toBe(1);
       // the bottom-left reserve covers the chat (and the card when it is on the left), plus the 16 px edge and an 8 px gap
       expect(out.blReserve).toBe(16 + input.chatH + (card === 'left' ? 8 + CARD_H : 0) + 8);
-      // the notices sit above the bottom-right column (and the card when it is on the right)
-      expect(out.noticeBottom).toBe(16 + BOTTOM_RIGHT_H + (card === 'right' ? 8 + CARD_H : 0) + 8);
+      // the notices sit above the bottom-right column and, when the card is on the right and one notice still fits above it, above the card
+      const base = 16 + BOTTOM_RIGHT_H + 8;
+      if (card === 'right' && out.noticeBottom !== base) expect(out.noticeBottom).toBe(base + 8 + CARD_H);
+      else expect(out.noticeBottom).toBe(base);
       // the right-side reserve grows by the notices that fit, plus the 8 px gap above them
       const used = out.noticesH;
       expect(out.brReserve).toBeCloseTo(out.noticeBottom + (used > 0 ? used + 8 : 0), 6);
@@ -295,12 +300,13 @@ describe('hudReserves: the matrix', () => {
       expect(out.bottomReserve).toBeGreaterThanOrEqual(out.noticeBottom);
       // the minimap room: 0 in 2D, the frame's height below the top inset in 3D
       expect(out.minimapRoomH).toBe(view === '3d' ? MAP.h * 4 + 3 : 0);
-      // the side slot: starts under the bar, ends at the reserve, and keeps 200 px when there is room for that at all
+      // the side slot: starts under the bar and ends at the reserve; with a panel open it keeps 200 px, unless that would leave the notices
+      // less than NOTICE_MIN_H (the notice wins, the panel scrolls in what is left)
       expect(out.slotTop).toBeCloseTo(16 + (view === '3d' ? out.minimapRoomH + 8 : 0) + out.barRows * BAR_ROW_H + (out.barRows - 1) * 8 + 8, 6);
       const slotWithoutNotices = h - out.noticeBottom - out.slotTop;
-      expect(out.slotH).toBeGreaterThanOrEqual(Math.min(SIDE_SLOT_MIN_H, slotWithoutNotices) - 1e-6);
-      // the notices never reach the bar
-      expect(h - out.noticeBottom - used).toBeGreaterThanOrEqual(out.slotTop - 1e-6);
+      if (input.sideOpen) expect(out.slotH).toBeGreaterThanOrEqual(Math.min(SIDE_SLOT_MIN_H, slotWithoutNotices - NOTICE_MIN_H - 8) - 1e-6);
+      // a notice is never cut: the box is at least NOTICE_MIN_H, or the whole stack when that is shorter
+      expect(out.noticesMaxH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
     });
   }
 
@@ -338,7 +344,7 @@ describe('hudReserves: the matrix', () => {
 describe('hudReserves: notices never squeeze the side panel away (review E9)', () => {
   for (const [w, h, role, view, card] of [
     [1024, 768, 'admin', '3d', null], [1024, 768, 'admin', '3d', 'left'],
-    [1280, 720, 'admin', '3d', null], [1280, 720, 'admin', '3d', 'left'], [1280, 720, 'plain', '3d', 'right'],
+    [1280, 720, 'admin', '3d', null], [1280, 720, 'admin', '3d', 'left'], [1280, 720, 'plain', '3d', 'left'],
   ] as const) {
     it(`five notices at ${w}x${h} ${role} ${view}, card ${card ?? 'none'}: the slot keeps 200 px`, () => {
       const { out } = scenario(w, h, role, view, card, 5);
@@ -353,18 +359,67 @@ describe('hudReserves: notices never squeeze the side panel away (review E9)', (
     expect(out.slotTop).toBeCloseTo(252.8, 1);
     expect(out.noticesMaxH).toBeCloseTo(157.8, 1);
   });
-  it('real result: with the music card on the right and five notices at 1280x720, the notices box is only about 25 px tall', () => {
-    // the card is moved to the left whenever a side panel is open, so the two cannot meet in practice; the pure rule still holds the 200 px
-    const { out } = scenario(1280, 720, 'plain', '3d', 'right', 5);
-    expect(out.noticesMaxH).toBeLessThan(40);
-    expect(out.slotH).toBeGreaterThanOrEqual(SIDE_SLOT_MIN_H - 1e-6);
-  });
-  it('gives the notices nothing, not a negative height, when even the bare slot is under 200 px', () => {
-    const { out } = scenario(1024, 400, 'admin', '3d', 'right', 5);
-    expect(out.noticesMaxH).toBe(0);
-    expect(out.noticesH).toBe(0);
+  it('keeps the box at NOTICE_MIN_H, not zero, when even the bare slot is under 200 px (the notice wins, the panel scrolls)', () => {
+    const { out } = scenario(1024, 400, 'admin', '3d', 'left', 5);
+    expect(out.noticesMaxH).toBe(NOTICE_MIN_H);
+    expect(out.noticesH).toBe(NOTICE_MIN_H);
     expect(out.slotH).toBeGreaterThanOrEqual(0);
   });
+});
+
+describe('hudReserves: a knock, a ring or a wave always shows in full (review F1)', () => {
+  // The five rows of the review, with its numbers: chat 62, corner column 125, one 80 px notice, no side panel open (so the card is on
+  // the right). Before the fix the box was 42, 0, 37, 0, 0 and 0 px tall.
+  const row = (viewW: number, viewH: number, view: '2d' | '3d', cardH: number | null, people = 224): HudReservesInput => ({
+    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, pillW: PILL_W.plain, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
+    chatH: 62, card: cardH === null ? null : { side: 'right', h: cardH }, bottomRightH: 125, bottomCentreH: 0, noticesH: 80, sideOpen: false,
+  });
+  const rows: [string, HudReservesInput][] = [
+    ['1280x720, 2D, card 244 on the right', row(1280, 720, '2d', 244)],
+    ['1280x720, 2D, card 432 on the right (queue)', row(1280, 720, '2d', 432)],
+    ['1024x768, 2D, card 244 on the right', row(1024, 768, '2d', 244, 261)],
+    ['1024x768, 2D, card 460 on the right', row(1024, 768, '2d', 460, 261)],
+    ['1440x900, 2D, card 60vh (540) on the right', row(1440, 900, '2d', 540)],
+    ['1920x1080, 2D, card 60vh (648) on the right', row(1920, 1080, '2d', 648)],
+    ['1024x600, first person, no card', row(1024, 600, '3d', null, 261)],
+  ];
+  for (const [name, input] of rows) {
+    it(`${name}: the whole 80 px notice fits`, () => {
+      const out = hudReserves(input);
+      expect(out.noticesMaxH).toBeGreaterThanOrEqual(80);
+      expect(out.noticesH).toBe(80);
+    });
+  }
+  it('a card that leaves room for a notice is still stacked under it (1440x900, 2D)', () => {
+    const out = hudReserves(row(1440, 900, '2d', 244));
+    expect(out.noticeBottom).toBe(16 + 125 + 8 + 8 + 244);
+    expect(out.noticesMaxH).toBeGreaterThanOrEqual(NOTICE_MIN_H);
+  });
+  it('a card that leaves less than NOTICE_MIN_H is not counted: the notice draws over it, as before the side slot', () => {
+    const out = hudReserves(row(1280, 720, '2d', 432));
+    expect(out.noticeBottom).toBe(16 + 125 + 8);
+  });
+  it('keeps the 200 px for the side slot only while a panel is open', () => {
+    const closed = hudReserves({ ...row(1280, 720, '2d', null), noticesH: 400 });
+    const open = hudReserves({ ...row(1280, 720, '2d', null), noticesH: 400, sideOpen: true });
+    expect(closed.noticesMaxH - open.noticesMaxH).toBe(SIDE_SLOT_MIN_H + 8);
+    expect(open.slotH).toBeGreaterThanOrEqual(SIDE_SLOT_MIN_H - 1e-6);
+  });
+  it('NOTICE_MIN_H is at least one notice with its two buttons (about 80 px)', () => {
+    expect(NOTICE_MIN_H).toBeGreaterThanOrEqual(80);
+  });
+
+  // The whole matrix: every window, role, view, card side, side-panel state and stack. The box is never smaller than one notice.
+  for (const [w, h] of [[1024, 600], [1024, 768], [1280, 720], [1440, 900], [1920, 1080], [800, 500]] as const) {
+    for (const role of ROLES) for (const view of VIEWS) for (const card of CARDS) for (const sideOpen of [true, false]) for (const n of [1, 3, 5]) {
+      it(`${w}x${h} ${role} ${view} card ${card ?? 'none'} panel ${sideOpen ? 'open' : 'closed'} ${n} notices: at least min(stack, ${NOTICE_MIN_H}) px`, () => {
+        const { input, out } = scenario(w, h, role, view, card, n, undefined, undefined, sideOpen);
+        expect(out.noticesMaxH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
+        expect(out.noticesH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
+        expect(out.slotH).toBeGreaterThanOrEqual(0);
+      });
+    }
+  }
 });
 
 describe('hudReserves: a fixed point after one pass (review E8)', () => {
@@ -392,7 +447,7 @@ describe('jamMaxH (the music card never taller than the room above the chat)', (
     expect(h).toBe(333);
     const r = hudReserves({
       viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, pillW: 600, viewToggleW: 80, barRowH: 40,
-      chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0,
+      chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0, sideOpen: false,
     });
     // the left column's zone (people) is 720 - 16 - blReserve tall: exactly the minimum
     expect(720 - HUD_INSET_TOP - r.blReserve).toBe(JAM_PEOPLE_MIN_H);

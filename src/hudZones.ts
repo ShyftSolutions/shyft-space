@@ -86,7 +86,7 @@ function pass() {
   const r = hudReserves({
     viewW, viewH, view: deps.view(), mapW: map.w, mapH: map.h, peopleW,
     pillW: over.pillW, viewToggleW: toggle.width, barRowH: Math.max(modes.height, toggle.height),
-    card, ...measured,
+    card, sideOpen: hudPanels.sideOwner() !== null, ...measured,
   });
 
   // 3. Write, each value only when it changed.
