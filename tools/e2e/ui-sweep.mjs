@@ -507,6 +507,8 @@ async function main() {
       return want.filter((id) => !open.includes(id));
     }
 
+    /** Closes every panel the last place left open (an open Pets panel covers the Arena button the next place needs). */
+    const closeAllOpen = () => goto([]).catch(() => { /* the place's own enter() starts from a clean page anyway */ });
     /** Notes a state that could not be reached, with a picture of the page as it was left. */
     async function fail(where, state, e) {
       const rel = path.join('shots', 'unreachable', `${where}--${slug(state)}.png`);
@@ -520,6 +522,7 @@ async function main() {
     for (const where of wheres) {
       const t0 = Date.now();
       curSize = null;
+      await closeAllOpen();
       try { await where.enter(g); } catch (e) {
         await fail(where.id, 'enter', e);
         console.log(`  ${where.id}: cannot get there: ${e.message}`);
@@ -562,7 +565,7 @@ async function main() {
         const lose = (why) => { for (const st of todo) unreachable.push({ where: where.id, state: st.id, window: '*', reason: why, lost: true }); todo = []; };
         if (next.giveUp) { lose(`the phase ended and ${MAX_REENTRIES} re-entries in a row measured nothing new`); break; }
         console.log(`  ${where.id}: the phase ended; entering again for the ${todo.length} states left`);
-        try { curSize = null; await where.enter(g); entries++; await sleep(250); } catch (e) {
+        try { curSize = null; await closeAllOpen(); await where.enter(g); entries++; await sleep(250); } catch (e) {
           await fail(where.id, 'enter', e);
           lose(`the phase ended and the place could not be entered again: ${e.message}`);
           break;
