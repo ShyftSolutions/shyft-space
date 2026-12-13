@@ -15,6 +15,7 @@ import { markOn } from './a11y';
 import { notice } from './office-ui';
 import { statusBadge } from './status-badge';
 export { statusBadge };
+import { reachSettings } from './reach-ui';
 import { readLocal, writeLocal } from './storage';
 import { statusColor } from './types';
 
@@ -301,6 +302,7 @@ function renderPanel() {
   };
   auto.append(box, document.createTextNode(' Show me as In a meeting automatically'));
   panel.append(auto);
+  panel.append(reachSettings());
 }
 
 /**
