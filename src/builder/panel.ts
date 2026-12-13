@@ -603,7 +603,7 @@ export class BuilderPanel {
     box.append(title('Add your own'));
     box.append(Object.assign(document.createElement('div'), {
       className: 'bnote',
-      textContent: 'Draw it in any pixel-art tool (see objects/FORMAT.md for the sheet layout), then choose the PNG and describe it.',
+      textContent: 'Draw it in any pixel-art tool (ask your admin for the sheet layout), then choose the PNG and describe it.',
     }));
     const f = this.form;
     const row = (label: string, ...kids: Node[]) => {

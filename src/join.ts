@@ -348,7 +348,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     layersEl.append(label);
   }
   if (!sprites.length) {
-    hint.innerHTML = 'No custom characters yet. Draw one with the <a href="/sprites/FORMAT.md" target="_blank">sprite format</a> and an admin can add it.';
+    hint.textContent = 'No custom characters yet. Ask your admin to add one.';
   }
   markSheets();
 
