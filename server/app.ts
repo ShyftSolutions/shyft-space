@@ -15,7 +15,7 @@ import { isMemberId, isUuid } from '../shared/member';
 import { positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
-import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
+import { awayText, cleanStatus, devicesOff, shownStatus } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
@@ -787,9 +787,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** Tells the sender of a ring or wave when the target's status keeps conversations away ("Sam is at lunch · back at 1"). */
   function tellAway(ws: WebSocket, target: Conn) {
-    const st = target.p.status;
-    if (!blocksConversations(st)) return;
-    const text = [`${target.p.name} ${STATUS_PRESETS[statusId(st)].phrase}`, st.text, timeLeftText(st, Date.now())].filter(Boolean).join(' · ');
+    const text = awayText(target.p.name, target.p.status, Date.now());
+    if (text === null) return;
     send(ws, { t: 'notify', kind: 'awayInfo', from: target.p.id, text });
   }
 
