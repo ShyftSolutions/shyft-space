@@ -200,7 +200,9 @@ body.building #deskLookPanel { display: none; }
   flex-direction: column;
   gap: 8px;
 }
-body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
+body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; max-height: calc(100vh - 206px); }
+/* The key hints sit under the Status panel at the bottom right: hide them while it is open. */
+body:has(#statusPanel:not([hidden])) #help { visibility: hidden; }
 #statusPanel .head { font: 800 12px/1.4 var(--font); color: var(--muted); }
 #statusPanel .kinds { display: flex; flex-direction: column; gap: 4px; }
 #statusPanel .kinds button { display: flex; align-items: center; text-align: left; }
