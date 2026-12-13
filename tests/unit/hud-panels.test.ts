@@ -57,6 +57,21 @@ describe('the panel manager on the page', () => {
     expect(notes).toEqual(['Close Customize desk first', 'Close Customize desk first']);
   });
 
+  it('each opener button says whether its panel is open (aria-expanded): open, replace, Esc', () => {
+    const { p, byId } = setup();
+    const open = () => ['statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn', 'buildBtn'].map((id) => (byId(id) as unknown as FakeEl).attrs['aria-expanded']);
+    p.open('status');
+    expect(open()).toEqual(['true', 'false', 'false', 'false', 'false']);
+    p.open('pets');
+    expect(open()).toEqual(['false', 'true', 'false', 'false', 'false']);
+    expect(p.escape()).toBe(true);
+    expect(open()).toEqual(['false', 'false', 'false', 'false', 'false']);
+    p.open('builder');
+    expect(open()).toEqual(['false', 'false', 'false', 'false', 'true']);
+    p.close('builder');
+    expect(open()).toEqual(['false', 'false', 'false', 'false', 'false']);
+  });
+
   it('Esc closes the side panel and puts focus on its button; Space then leaves the button', () => {
     const { p, byId, log } = setup();
     p.open('pets');

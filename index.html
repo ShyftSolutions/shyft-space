@@ -28,10 +28,10 @@
             <div id="placesGroup" class="pill">
               <button id="deskBtn" title="Go to your desk, or claim one (G)">Desk</button>
               <button id="characterBtn" title="Change your character">Character</button>
-              <button id="statusBtn" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
-              <button id="petsBtn" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
-              <button id="arenaBtn" title="Office Arena: a round-based team game in the office">Arena</button>
-              <button id="adminBtn" title="Office admin" hidden>Admin</button>
+              <button id="statusBtn" aria-expanded="false" title="Your status: click to change it (Ctrl+U toggles Do Not Disturb)">Status</button>
+              <button id="petsBtn" aria-expanded="false" title="Pets and plants: adopt a pet, grow plants at your desk (X looks after one nearby)">🐾 Pets</button>
+              <button id="arenaBtn" aria-expanded="false" title="Office Arena: a round-based team game in the office">Arena</button>
+              <button id="adminBtn" aria-expanded="false" title="Office admin" hidden>Admin</button>
             </div>
           </div>
           <div id="viewToggle" class="pill" role="group" aria-label="View">
@@ -75,7 +75,7 @@
           <div id="deskHint" class="panel" hidden></div>
         </div>
         <div data-hud-zone="bottom-right">
-          <button id="buildBtn" class="float" aria-label="Build" title="Rearrange the office (B)" hidden></button>
+          <button id="buildBtn" aria-expanded="false" class="float" aria-label="Build" title="Rearrange the office (B)" hidden></button>
           <div id="help" class="panel"></div>
         </div>
       </div>

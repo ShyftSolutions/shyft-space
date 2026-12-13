@@ -34,6 +34,8 @@ interface CentreEntry {
 
 /** Opener buttons that light up while their panel owns the spot. */
 const LIT: SideId[] = ['status', 'admin', 'arena', 'pets'];
+/** Every side panel with an opener button (focusTarget): the button says whether its panel is open (aria-expanded). Customize desk has none. */
+const OPENERS: SideId[] = ['status', 'admin', 'arena', 'pets', 'builder'];
 
 export class HudPanels {
   state: SlotState = EMPTY_SLOTS;
@@ -195,6 +197,11 @@ export class HudPanels {
       const on = this.state.side === id;
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-pressed', String(on));
+    }
+    for (const id of OPENERS) {
+      const btnId = focusTarget(id);
+      const btn = btnId ? this.byId(btnId) : null;
+      btn?.setAttribute('aria-expanded', String(this.state.side === id));
     }
   }
 
