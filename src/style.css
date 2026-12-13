@@ -299,6 +299,7 @@ select {
 #modes > .moved { display: none; }
 /* The "More" menu of the narrow bar: a small popover under the More button. It lifts the bar above the side panel while open. */
 #topright:has(#moreBtn[aria-expanded='true']) { z-index: var(--z-tip); }
+#moreBtn { white-space: nowrap; }
 #moreMenu {
   position: absolute;
   top: calc(100% + 6px);

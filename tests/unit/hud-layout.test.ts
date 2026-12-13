@@ -386,16 +386,18 @@ describe('hudReserves: a fixed point after one pass (review E8)', () => {
 
 const HUD_INSET_TOP = 16;
 describe('jamMaxH (the music card never taller than the room above the chat)', () => {
-  it('1280x720 with a 249 px chat leaves the people list its minimum row', () => {
+  it('1280x720 with a 249 px chat leaves the people list its minimum (two rows)', () => {
     const h = jamMaxH(720, 249);
-    // 720 - 16 (top) - 16 (bottom) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 40 (people) = 383
-    expect(h).toBe(383);
+    // 720 - 16 (top) - 16 (bottom) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 90 (people) = 333
+    expect(h).toBe(333);
     const r = hudReserves({
       viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, pillW: 600, viewToggleW: 80, barRowH: 40,
       chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0,
     });
     // the left column's zone (people) is 720 - 16 - blReserve tall: exactly the minimum
     expect(720 - HUD_INSET_TOP - r.blReserve).toBe(JAM_PEOPLE_MIN_H);
+    // two rows: 22 (panel) + 22.8 (heading) + 2 x 20 (rows) = 84.8 px of content must fit
+    expect(JAM_PEOPLE_MIN_H).toBeGreaterThanOrEqual(2 * 20 + 22.8 + 22);
   });
   it('1024x768', () => {
     expect(jamMaxH(768, 200)).toBe(768 - 48 - 200 - JAM_PEOPLE_MIN_H);

@@ -244,8 +244,12 @@ export function hudReserves(input: HudReservesInput): HudReserves {
   return { barMaxW, minimapRoomH, barRows: rows, slotTop, slotH, blReserve, brReserve, noticeBottom, bottomReserve, noticesMaxH, noticesH };
 }
 
-/** The people list keeps at least one row (about 40 px) above the music card. */
-export const JAM_PEOPLE_MIN_H = 40;
+/**
+ * The people list keeps at least two rows above the music card. Measured in src/style.css terms: the panel's 1 px borders and 10 px
+ * padding (22), the heading (12 px x 1.4 + 6 px margin = 22.8) and two rows of about 20 px (the Wave/Ring buttons set the row height)
+ * make 85.2; rounded up with 4 px for fractional row heights.
+ */
+export const JAM_PEOPLE_MIN_H = 90;
 
 /**
  * The tallest the music card may be: the page minus the top and bottom insets, the chat, the people list's minimum, and the two gaps
