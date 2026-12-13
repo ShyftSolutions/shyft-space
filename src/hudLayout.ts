@@ -16,6 +16,21 @@ export function centreWithin(width: number, pageWidth: number, minLeft: number, 
   return Math.max(fitted, minLeft);
 }
 
+/**
+ * The left edge, in whole CSS pixels, of a piece that is `width` wide and sits between `minLeft` and `maxRight`: centred on the page when that fits,
+ * as near the middle as the bounds allow otherwise (centreWithin), never wider than the bounds and never left of the first whole pixel inside them.
+ * Used for the centre dialogs and the lock hint (the call panel and the pills use centreWithin directly).
+ */
+export function pieceLeft(width: number, pageWidth: number, minLeft: number, maxRight: number): number {
+  const w = Math.min(Math.max(0, width), Math.max(0, maxRight - minLeft));
+  return Math.max(Math.ceil(minLeft), Math.floor(centreWithin(w, pageWidth, minLeft, maxRight)));
+}
+
+/** How far to move a piece that now sits with its left edge at `naturalLeft` so that its left edge is `pieceLeft(...)`. */
+export function pieceShift(width: number, pageWidth: number, minLeft: number, maxRight: number, naturalLeft: number): number {
+  return pieceLeft(width, pageWidth, minLeft, maxRight) - Math.round(naturalLeft);
+}
+
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**

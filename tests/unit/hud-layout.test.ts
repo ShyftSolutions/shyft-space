@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -787,4 +787,49 @@ describe('topBand and centreZone: a fixed point after one pass (review E8)', () 
       expect(c2).toEqual(c1);
     });
   }
+});
+
+// ---- Review F1: dialogs and the lock hint sit in the middle of the page --------------------------------------------------
+
+describe('pieceLeft: the dialogs and the lock hint are centred on the page (review F1)', () => {
+  it('is the page middle at 1280x720 for the 300 px desk card, with and without a call', () => {
+    for (const callH of [0, 200]) {
+      const { out } = centreScenario(1280, 720, 'plain', '2d', { callH });
+      const left = pieceLeft(300, 1280, out.left, out.right);
+      expect(left).toBe(490);
+      expect(left + 300 / 2).toBe(640);
+    }
+  });
+  it('1024x768: the 460 px shop ends at the notices column (220..680) with no call and with one', () => {
+    for (const callH of [0, 180]) {
+      const { out } = centreScenario(1024, 768, 'plain', '2d', { callH, peopleH: 40 });
+      expect(out.right).toBe(1024 - 16 - noticesWidth(1024) - 8);
+      expect(pieceLeft(460, 1024, out.left, out.right)).toBe(220);
+      expect(pieceLeft(460, 1024, out.left, out.right) + 460).toBe(680);
+    }
+  });
+  it('is the page middle at 1920 and 1440 too (the zone is lopsided: only its bounds matter)', () => {
+    for (const w of [1440, 1920]) {
+      const { out } = centreScenario(w, 900, 'plain', '2d', { callH: 0 });
+      expect(pieceLeft(300, w, out.left, out.right)).toBe((w - 300) / 2);
+      expect(pieceLeft(460, w, out.left, out.right)).toBe((w - 460) / 2);
+    }
+  });
+  it('the one-line lock hint is centred on the page when it fits and as near as the bounds allow when it does not', () => {
+    const roomy = centreScenario(1280, 720, 'plain', '3d', { callH: 0, over: { hintShows: true } }).out;
+    expect(pieceLeft(276, 1280, roomy.left, roomy.right)).toBe(502);
+    const tight = centreScenario(1024, 768, 'plain', '3d', { callH: 0, over: { hintShows: true } }).out;
+    const left = pieceLeft(500, 1024, tight.left, tight.right);
+    expect(left).toBeGreaterThanOrEqual(tight.left);
+    expect(left + 500).toBeLessThanOrEqual(tight.right);
+  });
+  it('never leaves the bounds: wider than the zone it takes the zone, left of it it keeps the first whole pixel', () => {
+    expect(pieceLeft(900, 1000, 212.4, 700)).toBe(213);
+    expect(pieceLeft(300, 1000, 212, 400)).toBe(212);
+    expect(pieceLeft(0, 1000, 10, 20)).toBeGreaterThanOrEqual(10);
+  });
+  it('pieceShift is how far a piece now at its natural place moves to get there', () => {
+    expect(pieceShift(300, 1280, 346, 880, 490)).toBe(0);
+    expect(pieceShift(300, 1280, 230, 880, 340.4)).toBe(490 - 340);
+  });
 });

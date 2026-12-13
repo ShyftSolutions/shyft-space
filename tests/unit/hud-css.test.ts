@@ -325,3 +325,14 @@ describe('the --hud-* values src/hudZones.ts writes', () => {
     expect(body).toMatch(/max-height\s*:[^;]*var\(--hud-jam-max-h/);
   });
 });
+
+describe('the centre dialogs and the lock hint are placed on the page middle by values the zones script writes (review F1)', () => {
+  const r = rules(css);
+  it('a dialog is shifted by its own --hud-dx and the hint takes its left edge from --hud-hint-left', () => {
+    const dialogs = r.find((x) => x.selector === '[data-hud-zone="centre"] > .panel')?.body ?? '';
+    expect(dialogs).toMatch(/left\s*:\s*var\(--hud-dx/);
+    const hint = r.find((x) => x.selector === '#lockHint')?.body ?? '';
+    expect(hint).toMatch(/left\s*:\s*var\(--hud-hint-left/);
+    expect(hint).not.toMatch(/margin\s*:[^;]*auto/);
+  });
+});

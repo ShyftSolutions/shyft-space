@@ -24,10 +24,12 @@
 //   #callPanel       its size follows --hud-call-max-w / --hud-call-max-h, which never come from its own size; its own size only
 //                    moves --hud-call-left and --hud-centre-top
 //   #lockHint        shown or hidden: its one line is reserved either way (never its measured box, so the form it is drawn in
-//                    does not feed back)
+//                    does not feed back); its width is read only to place it (pieceLeft), after the pass has written its form
+//   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
+//                    written moves them without resizing them
 // Not watched, because its size follows what this file writes: #minimapRoom (its height is computed, not measured), #topright and
 // the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { HUD_GAP, barLayout, barMaxWidth, centreZone, hudReserves, jamMaxH, topBand } from './hudLayout';
+import { HUD_GAP, barLayout, barMaxWidth, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -60,6 +62,9 @@ export function scheduleHudLayout() {
 const byId = (id: string) => document.getElementById(id);
 const zone = (name: string) => document.querySelector<HTMLElement>(`[data-hud-zone="${name}"]`);
 const px = (n: number) => `${Math.ceil(n)}px`;
+
+/** The shift last written to each centre dialog (its left edge now minus this is where the style sheet's centring puts it). */
+const dialogShift = new WeakMap<HTMLElement, number>();
 
 function pass() {
   frame = 0;
@@ -150,6 +155,26 @@ function pass() {
   if (centre.over) flags.centreOver = '';
   else delete flags.centreOver;
   if (flags.hintIn !== centre.hintIn) flags.hintIn = centre.hintIn;
+  // 4. Place the pieces of the centre zone on the page's middle. This reads boxes, so it runs after the writes above (the zone's bounds
+  // set the dialogs' widths and the hint's width and form). What it writes (a dialog's shift, the hint's left edge) moves a piece without
+  // resizing it: a dialog's width follows the zone it sits in (min(300px, 100%)) and the hint's width its text and its max width, none
+  // of them its left edge, so neither is watched for size here and the next pass reads the same widths and writes nothing.
+  const centreZoneEl = zone('centre');
+  for (const e of centreZoneEl ? Array.from(centreZoneEl.children) : []) {
+    if (!(e instanceof HTMLElement) || e.hidden) continue;
+    const box = e.getBoundingClientRect();
+    if (e.id === 'lockHint') {
+      const left = pieceLeft(box.width, viewW, centre.left, centre.right);
+      if (root.style.getPropertyValue('--hud-hint-left') !== px(left)) root.style.setProperty('--hud-hint-left', px(left));
+    } else {
+      const was = dialogShift.get(e) ?? 0;
+      const dx = pieceShift(box.width, viewW, centre.left, centre.right, box.left - was);
+      if (dx !== was) {
+        dialogShift.set(e, dx);
+        e.style.setProperty('--hud-dx', `${dx}px`);
+      }
+    }
+  }
   // Newest notice stays in view when the box is capped and scrolls.
   if (notices && notices.scrollHeight > notices.clientHeight && notices.scrollTop + notices.clientHeight < notices.scrollHeight) {
     notices.scrollTop = notices.scrollHeight;
@@ -178,6 +203,14 @@ export function initHudZones(d: HudZonesDeps) {
       seen = now;
       scheduleHudLayout();
     }).observe(pills, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+  // The centre dialogs: one appears (or its content changes its width) and is moved to the page's middle. Their size does not depend on the
+  // shift this file writes (see step 4 of the pass), so watching it cannot loop. `hidden` changes ask for a pass in the same frame.
+  const centreEl = zone('centre');
+  for (const e of centreEl ? Array.from(centreEl.children) : []) {
+    if (!(e instanceof HTMLElement) || e.id === 'lockHint') continue;
+    ro.observe(e);
+    new MutationObserver(() => scheduleHudLayout()).observe(e, { attributes: true, attributeFilter: ['hidden'] });
   }
   const hint = byId('lockHint');
   // The one-line form ends its text in an ellipsis when the zone is narrow: the whole sentence is in its title.
