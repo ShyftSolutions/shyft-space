@@ -7,7 +7,7 @@ const need = (ok, why) => { if (!ok) throw new Unreachable(why); };
 
 /** The order opens are tried in. Things that need the helper player (a notice, a call, a share, chat lines) come first so they are
  *  set up once per round of pairs instead of once per pair. */
-export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board'];
+export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'status', 'admin', 'arena', 'pets', 'more', 'deskLook', 'deskCard', 'shop', 'board'];
 
 const toggleButton = (button, panel) => ({
   probe: { sel: panel },
@@ -42,6 +42,8 @@ export const OPENS = {
   admin: { label: 'Admin panel', ...toggleButton('#adminBtn', '#adminPanel') },
   arena: { label: 'Arena panel', ...toggleButton('#arenaBtn', '#arenaPanel') },
   pets: { label: 'Pets panel', ...toggleButton('#petsBtn', '#petsPanel') },
+  // The bar's overflow menu. #moreBtn is hidden while every button fits, and then the state is reported as unreachable and skipped.
+  more: { label: 'More menu', ...toggleButton('#moreBtn', '#moreMenu') },
 
   deskLook: {
     label: 'Customize desk',
@@ -290,7 +292,7 @@ const COMMON = ['notice', 'call', 'share', 'chat', 'status', 'admin', 'arena', '
 /** Where you can be. `quick` ones are in `--quick`; `opens` is what can be open there (in OPEN_ORDER). */
 export const WHERES = [
   {
-    id: 'office', label: 'top-down, open office', quick: true, opens: [...COMMON, 'deskCard'],
+    id: 'office', label: 'top-down, open office', quick: true, opens: [...COMMON, 'more', 'deskCard'],
     async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); },
   },
   {
@@ -374,6 +376,7 @@ export const WHERES = [
 export const INTENDED = [
   ['#arenaHud>#ahCross', '#lockHint', 'until the mouse is captured the hint replaces aiming'],
   ['#arenaHud>#ahCross', '#arenaBoard', 'the scoreboard is held open with K on purpose; aiming waits while it is held'],
+  ['notice#*', '#jamCard', 'with too little room above the music card, notices draw over it, as before the HUD zones, so a notice is never cut off'],
 ];
 
 /** Of these opens, the ones this place does not let open (build mode holds the side slot, so the side panels refuse). */

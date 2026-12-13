@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { Unreachable, FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { isIntended } from '../../tools/e2e/ui-rules.mjs';
 
 describe('the UI sweep state table', () => {
   it('lists every open in the walking order, once', () => {
@@ -33,7 +34,7 @@ describe('the UI sweep state table', () => {
     const page = ids('index.html');
     const arena = ids('src/arena/hud.ts');
     const known = (id: string) =>
-      id.startsWith('#arenaHud>#') ? arena.has(id.slice('#arenaHud>#'.length)) : id.startsWith('#') ? page.has(id.slice(1)) : /^notice#\d+$|^minimap$|^mapLabel$/.test(id);
+      id.startsWith('#arenaHud>#') ? arena.has(id.slice('#arenaHud>#'.length)) : id.startsWith('#') ? page.has(id.slice(1)) : /^notice#(\d+|\*)$|^minimap$|^mapLabel$/.test(id);
     expect(INTENDED.length).toBeGreaterThanOrEqual(2);
     for (const [a, b, why] of INTENDED) {
       expect(known(a), a).toBe(true);
@@ -44,6 +45,23 @@ describe('the UI sweep state table', () => {
     const pairs = INTENDED.map(([a, b]) => [a, b].sort().join('|'));
     expect(pairs).toContain('#arenaHud>#ahCross|#lockHint');
     expect(pairs).toContain('#arenaBoard|#arenaHud>#ahCross');
+    expect(pairs).toContain('#jamCard|notice#*');
+  });
+
+  it('matches any notice number for the notice-over-music-card pair, in either order, and nothing else', () => {
+    expect(isIntended(INTENDED, 'notice#1', '#jamCard')).toBe(true);
+    expect(isIntended(INTENDED, '#jamCard', 'notice#12')).toBe(true);
+    expect(isIntended(INTENDED, 'notice#1', '#chat')).toBe(false);
+    expect(isIntended(INTENDED, 'noticeboard#1', '#jamCard')).toBe(false);
+    expect(isIntended(INTENDED, 'notice#x', '#jamCard')).toBe(false);
+  });
+
+  it('has a More menu open, tried after the side panels, in the office, that is skipped when its button is hidden', async () => {
+    expect(OPENS.more.probe.sel).toBe('#moreMenu');
+    expect(OPEN_ORDER.indexOf('more')).toBeGreaterThan(OPEN_ORDER.indexOf('pets'));
+    expect(WHERES.find((w) => w.id === 'office')!.opens).toContain('more');
+    const g: any = { A: {}, cover: null, click: async () => false, waitFor: async () => false };
+    await expect(OPENS.more.open(g)).rejects.toBeInstanceOf(Unreachable);
   });
 
   it('walks a place alone, then each open, then each pair, in order', () => {

@@ -48,10 +48,12 @@ export function offscreen(b, vw, vh) {
 
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-/** True when the pair is listed as an intended overlap (order does not matter). `intended` is `[a, b, reason][]`. */
+/** An id in the intended list, or a pattern: `notice#*` stands for any notice (`notice#1`, `notice#2`, ...). */
+const sameId = (pattern, id) => pattern === id || (pattern.endsWith('#*') && id.startsWith(pattern.slice(0, -1)) && /^\d+$/.test(id.slice(pattern.length - 1)));
+
+/** True when the pair is listed as an intended overlap (order does not matter). `intended` is `[a, b, reason][]`; an id may end in `#*`. */
 export function isIntended(intended, a, b) {
-  const k = pairKey(a, b);
-  return (intended ?? []).some(([x, y]) => pairKey(x, y) === k);
+  return (intended ?? []).some(([x, y]) => (sameId(x, a) && sameId(y, b)) || (sameId(x, b) && sameId(y, a)));
 }
 
 const px = (n) => `${Math.round(n)} px`;
