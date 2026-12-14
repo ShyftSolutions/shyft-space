@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
 import { compileWorld } from '../../shared/world';
-import { clipNear, makeCam, objectMesh, toCamera, visibleFaces, worldMeshes, type CamVert, type Face } from '../../src/mesh3d';
+import { ClipScratch, clipNear, makeCam, meshRadius, objectMesh, outsideView, toCamera, visibleFaces, worldMeshes, type CamVert, type Face } from '../../src/mesh3d';
+import { fillFace } from '../../src/raster';
 import { emptyLayout, smallOffice, withObject } from './fixtures/layouts';
 
 const meshOf = (rot: 0 | 1 | 2 | 3, kind = 'desk', x = 4, y = 4) => {
@@ -155,5 +156,82 @@ describe('desk items and wall decor in first person', () => {
     const w = compile([{ id: 'r', kind: 'item:rug', x: 4, y: 4, rot: 0 }]);
     expect(worldMeshes(w)).toEqual([]);
     restoreArt();
+  });
+});
+
+describe('ClipScratch (no allocation per face)', () => {
+  const quad = (pts: Face['pts']): Face => ({ pts, uv: [[0, 0], [1, 0], [1, 1], [0, 1]], mat: 'x', shade: 1, n: { x: 0, y: 0, z: 1 } });
+  const cam = makeCam(5, 5, 0.4, 0.66);
+  const faces: Face[] = [
+    quad([{ x: 8, y: 4, z: 1 }, { x: 8, y: 6, z: 1 }, { x: 8, y: 6, z: 0 }, { x: 8, y: 4, z: 0 }]), // ahead, whole
+    quad([{ x: 12, y: 2, z: 1 }, { x: 0, y: 8, z: 1 }, { x: 0, y: 8, z: 0 }, { x: 12, y: 2, z: 0 }]), // crosses the near plane
+    quad([{ x: 1, y: 1, z: 1 }, { x: 1, y: 2, z: 1 }, { x: 1, y: 2, z: 0 }, { x: 1, y: 1, z: 0 }]), // behind
+    quad([{ x: 5.05, y: 5.05, z: 1 }, { x: 9, y: 5, z: 1 }, { x: 9, y: 6, z: 0 }, { x: 5.1, y: 5.2, z: 0 }]), // one corner inside the near distance
+  ];
+
+  it('gives exactly the corners toCamera and clipNear give', () => {
+    const scratch = new ClipScratch();
+    for (const f of faces) {
+      const want = clipNear(f.pts.map((p, i) => toCamera(cam, p, f.uv[i][0], f.uv[i][1])), 0.15);
+      expect(scratch.clipFace(cam, f, 0.15)).toBe(want.length);
+      for (let i = 0; i < want.length; i++) {
+        expect([scratch.tx[i], scratch.ty[i], scratch.z[i], scratch.u[i], scratch.v[i]]).toEqual([want[i].tx, want[i].ty, want[i].z, want[i].u, want[i].v]);
+      }
+    }
+  });
+
+  it('is reusable: an earlier, larger face leaves nothing behind in a later one', () => {
+    const scratch = new ClipScratch();
+    scratch.clipFace(cam, faces[1], 0.15);
+    const n = scratch.clipFace(cam, faces[2], 0.15);
+    expect(n).toBe(0);
+  });
+});
+
+describe('outsideView (view-cone cull)', () => {
+  const plane = 0.66;
+  const cam = makeCam(10, 10, 0, plane); // looking east
+
+  it('skips a circle wholly outside the field of view', () => {
+    expect(outsideView(cam, 14, 30, 1)).toBe(true); // far to the south, 4 ahead
+    expect(outsideView(cam, 14, -10, 1)).toBe(true);
+    expect(outsideView(cam, 0, 10, 1)).toBe(true); // straight behind, 10 away
+  });
+
+  it('keeps a circle ahead, and one crossing the edge of the view', () => {
+    expect(outsideView(cam, 14, 10, 0.5)).toBe(false);
+    // The edge is at sideways = 0.66 * 4 = 2.64 when 4 ahead: a circle centred 3 to the side with radius 1 reaches in.
+    expect(outsideView(cam, 14, 13, 1)).toBe(false);
+    expect(outsideView(cam, 14, 7, 1)).toBe(false);
+  });
+
+  it('keeps a circle behind the camera that is still near it', () => {
+    expect(outsideView(cam, 9.5, 10, 1)).toBe(false);
+    expect(outsideView(cam, 9, 10.5, 1)).toBe(false);
+  });
+
+  it('never skips a mesh that draws a pixel (random boxes, poses and turns)', () => {
+    const W = 80, H = 60, K = W / (2 * plane);
+    let seed = 12345;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+    let skipped = 0, drawnCount = 0;
+    for (let k = 0; k < 400; k++) {
+      const cx = rnd() * 16, cy = rnd() * 16, w = 0.3 + rnd() * 3, d = 0.3 + rnd() * 3, hgt = 0.2 + rnd();
+      const faces = meshOf(0, 'desk', 0, 0).faces; // any box-shaped mesh, moved below
+      const dxs = cx - 4, dys = cy - 4;
+      const moved: Face[] = faces.map((f) => ({ ...f, pts: f.pts.map((p) => ({ x: p.x * (w / 2) + dxs + 4, y: p.y * (d / 2) + dys + 4, z: p.z * hgt })) as Face['pts'] })); // a quad stays a quad
+      const mesh = { id: 'm', cx: moved.reduce((s, f) => s + f.pts[0].x, 0) / moved.length, cy: moved.reduce((s, f) => s + f.pts[0].y, 0) / moved.length, faces: moved };
+      const camK = makeCam(rnd() * 16, rnd() * 16, rnd() * Math.PI * 2, plane);
+      const t = { pix: new Uint32Array(W * H), depth: new Float32Array(W * H).fill(Infinity), w: W, h: H };
+      const tex = { w: 1, h: 1, data: new Uint32Array([0xff112233]) };
+      for (const f of moved) fillFace(t, f, camK, K, H / 2, tex, 0.5);
+      const drew = t.depth.some((v) => v !== Infinity);
+      const skip = outsideView(camK, mesh.cx, mesh.cy, meshRadius(mesh));
+      if (skip) skipped++;
+      if (drew) drawnCount++;
+      if (skip) expect(drew).toBe(false);
+    }
+    expect(skipped).toBeGreaterThan(50); // the test really exercises the skip
+    expect(drawnCount).toBeGreaterThan(20); // and the draw
   });
 });

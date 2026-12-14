@@ -9,7 +9,7 @@ import {
 } from './art';
 import { viewTexture } from './custom-objects';
 import { isStyleMat, materialFor } from './materials';
-import { makeCam, visibleFaces, worldMeshes, type ObjectMesh } from './mesh3d';
+import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
 import { fillFace, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
@@ -103,6 +103,8 @@ export class Raycaster {
   private floorCells: Texture[] = [];
   private ceilCells: Texture[] = [];
   private meshes: ObjectMesh[] = [];
+  /** The radius of the circle (on the floor plan, around the mesh centre) that holds each mesh, for the view-cone test. */
+  private meshRadii: number[] = [];
   /** Solid-furniture surfaces per theme, made the first time a theme is seen. */
   private matCache = new Map<string, Record<string, Texture>>();
   private meshTheme: string[] = [];
@@ -155,6 +157,7 @@ export class Raycaster {
     this.plainFaces = [];
     this.ceil = ceilingTextures(world.theme);
     this.meshes = worldMeshes(world);
+    this.meshRadii = this.meshes.map(meshRadius);
     this.meshTheme = this.meshes.map((m) => world.styleAt(Math.floor(m.cx), Math.floor(m.cy)));
     // Jam Rooms get the same soft gold floor as in the top-down view.
     const jamTiles = new Set<number>();
@@ -287,13 +290,16 @@ export class Raycaster {
     // Furniture: solid boxes, drawn face by face into the same depth buffer as the walls.
     const cam = makeCam(px, py, me.a, PLANE);
     const target = { pix, depth, w, h };
-    for (const [mi, m] of this.meshes.entries()) {
-      const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
+    for (let mi = 0; mi < this.meshes.length; mi++) {
+      const m = this.meshes[mi];
       const dx = m.cx - px, dy = m.cy - py;
       const range = m.minor ? MINOR_RANGE : FURNITURE_RANGE;
       if (dx * dx + dy * dy > range * range) continue;
       if (cam.invDet * (-cam.planeY * dx + cam.planeX * dy) < -2) continue; // well behind us
-      for (const face of visibleFaces(m.faces, px, py, eye)) {
+      if (outsideView(cam, m.cx, m.cy, this.meshRadii[mi])) continue; // wholly outside the field of view: nothing of it can be on screen
+      const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
+      for (const face of m.faces) {
+        if (!faceVisible(face, px, py, eye)) continue;
         const tex = mats[face.mat] ?? viewTexture(face.mat, now) ?? (isStyleMat(face.mat) ? materialFor(face.mat) : null);
         if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light); // a custom sheet that is still loading has no texture yet
       }

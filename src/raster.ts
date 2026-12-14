@@ -2,7 +2,7 @@
 // line by line with a perspective-correct texture. The office view and the studio's preview both use it, so a preview pixel
 // is the pixel the office will draw.
 import type { Texture } from './art';
-import { clipNear, toCamera, type Cam, type Face } from './mesh3d';
+import { ClipScratch, type Cam, type Face } from './mesh3d';
 
 /** The picture being drawn: packed pixels (ABGR), the distance of what was drawn at each pixel, and the size. */
 export interface Target {
@@ -49,6 +49,17 @@ export function shadeRGB(c: number, f: number, l: Light) {
 /** How much light is left at distance `d` tiles. */
 export const fog = (d: number) => Math.max(0.35, 1 / (1 + d * d * 0.01));
 
+// Room reused by every face, so drawing a face makes no arrays. A face has four corners and the cut at the near plane adds at most one.
+const scratch = new ClipScratch();
+let screenCap = 0;
+let sxBuf = new Float64Array(0), syBuf = new Float64Array(0), iwBuf = new Float64Array(0), uwBuf = new Float64Array(0), vwBuf = new Float64Array(0);
+function ensureScreen(n: number) {
+  if (n <= screenCap) return;
+  screenCap = Math.max(16, n);
+  sxBuf = new Float64Array(screenCap); syBuf = new Float64Array(screenCap); iwBuf = new Float64Array(screenCap);
+  uwBuf = new Float64Array(screenCap); vwBuf = new Float64Array(screenCap);
+}
+
 /**
  * `K` is the number of pixels one world unit covers at distance 1, `horizon` the row of the horizon, and `eye` the height of the eye
  * above the floor (it rises during a jump); all come from the camera setup of the view. Faces nearer than what is already drawn replace it; farther ones are left.
@@ -56,19 +67,19 @@ export const fog = (d: number) => Math.max(0.35, 1 / (1 + d * d * 0.01));
 export function fillFace(t: Target, face: Face, cam: Cam, K: number, horizon: number, tex: Texture, eye = 0.5, light: Light = NEUTRAL_LIGHT) {
   const plain = isNeutral(light);
   const { w, h, pix, depth } = t;
-  const poly = clipNear(face.pts.map((p, i) => toCamera(cam, p, face.uv[i][0], face.uv[i][1])), NEAR);
-  const n = poly.length;
+  const clip = scratch;
+  const n = clip.clipFace(cam, face, NEAR);
   if (n < 3) return;
-  const sx = new Float64Array(n), sy = new Float64Array(n), iw = new Float64Array(n), uw = new Float64Array(n), vw = new Float64Array(n);
+  ensureScreen(n);
+  const sx = sxBuf, sy = syBuf, iw = iwBuf, uw = uwBuf, vw = vwBuf;
   let minY = Infinity, maxY = -Infinity;
   for (let i = 0; i < n; i++) {
-    const p = poly[i];
-    const inv = 1 / p.ty;
+    const inv = 1 / clip.ty[i];
     iw[i] = inv;
-    sx[i] = (w / 2) * (1 + p.tx * inv);
-    sy[i] = horizon + K * inv * (eye - p.z);
-    uw[i] = p.u * inv;
-    vw[i] = p.v * inv;
+    sx[i] = (w / 2) * (1 + clip.tx[i] * inv);
+    sy[i] = horizon + K * inv * (eye - clip.z[i]);
+    uw[i] = clip.u[i] * inv;
+    vw[i] = clip.v[i] * inv;
     if (sy[i] < minY) minY = sy[i];
     if (sy[i] > maxY) maxY = sy[i];
   }
