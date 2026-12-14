@@ -284,7 +284,13 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 
 | Variable | What it does |
 |---|---|
-| `PORT` | Server port (default 3001) |
+| `PORT` | Server port (default 3001; empty counts as unset; `0` picks a free port) |
+| `DATA_DIR` | Where saved state lives (default `data/` in the repository). A relative value resolves against the folder the server is started from, not the repository. The folder is created if missing; if the server cannot write to it, it stops at start with one line naming the folder |
+| `SPRITES_DIR` | The folder of character sheets (default `sprites/` in the repository). When set, it must already exist |
+| `PUBLIC_URL` | Optional: the address people open the office at, such as `https://office.example`. It must start with `http://` or `https://` and carry no user name, password, query or `#` part. Shown in the start line, and its origin is accepted like an entry in `ALLOWED_ORIGINS` |
+| `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It only decides whose address the per-address limit on character lookups counts, behind a proxy every visitor would otherwise look like one. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
+| `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
+| `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
 | `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
@@ -292,8 +298,46 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
 | `TURN_URL`, `TURN_USER`, `TURN_PASS` | Optional TURN relay for people behind strict firewalls. Calls go directly between browsers over public STUN otherwise |
 
+A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
+
 Rooms and desk pods are set up in build mode (see above); the office that ships with the app is `shared/default-layout.ts`. A room's size limit and
 "knock to enter" setting are in the Rooms tab too.
+
+## Deploying
+
+The repository has a `Dockerfile` for running the office as one container. It is optional: `npm install && npm run dev` and
+`npm run build && npm start` work as before.
+
+```sh
+docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t shyft-office .
+docker run -d --name office -e DATA_DIR=/data -v office-data:/data -p 127.0.0.1:3390:3001 shyft-office
+```
+
+Then open `http://localhost:3390`. For a server of another architecture, build with `--platform linux/amd64`
+(the Dockerfile picks nothing itself, so a build uses the architecture of the machine it runs on).
+
+- **Check it.** `npm run docker:smoke` builds the image, starts it, connects two players, claims a desk, stops and starts the
+  container and checks the desk is still claimed, then removes everything it made. It publishes nothing but
+  `127.0.0.1:3390` (`SMOKE_PORT` changes the port), or, with `SMOKE_NET=<a docker network>`, joins that network and publishes no
+  port. `SMOKE_PLATFORM=linux/amd64` only builds for that platform.
+- **Health.** `GET /health` answers `{"ok":true,"version":…,"commit":…,"uptime_s":…}` without reading the disk. `GET /ready` answers
+  200, or 503 once the server has been told to stop. Point a cluster's readiness probe at `/ready`.
+- **One copy only.** Every live thing (who is where, calls being set up, a Pointing Room, the arena) lives in the one process,
+  so run exactly one instance, and replace it (stop, then start) rather than rolling a second one in beside it.
+- **Stopping.** On `SIGTERM` the server saves, tells every page to reconnect (WebSocket close code 1012) and exits 0. Pages
+  reconnect by themselves, so a restart costs everyone a few seconds, and a call in progress is cut off for that moment. Give
+  the container a stop grace of at least 15 seconds.
+- **The data volume.** Mount a volume on `/data` (the image sets `DATA_DIR=/data`); everything saved is there. The image runs
+  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). Back the volume up like any
+  other disk. An older image refuses state written by a newer one, so keep the previous image and a copy of the volume
+  before upgrading if you may want to go back.
+- **Read-only.** Nothing is written outside `/data`, so the container runs with `--read-only`.
+- **Logs.** The image logs ids only (`LOG_NAMES=0`); set `LOG_NAMES=1` to see display names. Chat text is never logged. The
+  start line lists the settings in use, never a secret.
+- **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
+  front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
+- **Calls.** Calls go directly between browsers over public STUN. People on strict networks may need a TURN relay
+  (`TURN_URL`, `TURN_USER`, `TURN_PASS`); without one their calls may not connect.
 
 ## How it's put together
 
