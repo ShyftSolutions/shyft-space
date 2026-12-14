@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cameraKey, createMeasureGate, jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
+import { HUD_GAP, MAP_FRAME, MAP_MARGIN, cameraKey, createMeasureGate, jamCardSide, minimapOrigin, placeMapLabel, zoneLeft } from '../../src/hudLayout';
 
 describe('zoneLeft (the area name against the actions pill)', () => {
   // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
@@ -123,5 +123,33 @@ describe('cameraKey (when the map camera is part of the layout key)', () => {
     expect(a).not.toBe('');
     expect(cameraKey('2d', false, { x: 12, y: 20.4 }, 32)).not.toBe(a);
     expect(cameraKey('2d', false, cam, 48)).not.toBe(a);
+  });
+});
+
+describe('minimapOrigin (the first-person map hangs under the top bar)', () => {
+  const bar = (bottom: number) => ({ x: 600, y: 16, w: 380, h: bottom - 16 });
+  const mw = 160;
+
+  it('starts its frame HUD_GAP under a one-row bar and keeps the right edge 16 px from the page edge', () => {
+    const o = minimapOrigin(1280, mw, bar(62));
+    expect(o.y - MAP_FRAME).toBe(62 + HUD_GAP);
+    expect(o.x + mw).toBe(1280 - 16);
+  });
+
+  it('follows a two-row bar', () => {
+    const o = minimapOrigin(1024, mw, bar(112));
+    expect(o.y - MAP_FRAME).toBe(112 + HUD_GAP);
+    expect(o.x + mw).toBe(1024 - 16);
+  });
+
+  it('sits at the old place when no bar is shown (height 0) or none was measured', () => {
+    expect(minimapOrigin(1280, mw, { x: 0, y: 0, w: 0, h: 0 }).y).toBe(MAP_MARGIN);
+    expect(minimapOrigin(1280, mw, null).y).toBe(MAP_MARGIN);
+  });
+
+  it('never depends on the height of the map', () => {
+    // The signature takes only the width; the same bar gives the same top for any map height.
+    expect(minimapOrigin(1920, mw, bar(62)).y).toBe(minimapOrigin(1920, mw, bar(62)).y);
+    expect(minimapOrigin(1920, mw, bar(62)).y).toBe(62 + HUD_GAP + MAP_FRAME);
   });
 });

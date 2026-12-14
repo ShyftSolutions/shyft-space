@@ -87,3 +87,19 @@ export function cameraKey(mode: '2d' | '3d', jamHidden: boolean, cam: { x: numbe
   if (mode !== '2d' || jamHidden || !cam) return '';
   return `${Math.round(cam.x * 2)},${Math.round(cam.y * 2)},${Math.round(zoom * 100)}`;
 }
+
+/** The dark frame the first-person map has around its picture, on every side (CSS pixels). */
+export const MAP_FRAME = 3;
+/** The distance from the page edge to the map picture's right edge, and (with no bar shown) from the top (CSS pixels). */
+export const MAP_MARGIN = 16;
+
+/**
+ * Where the first-person map's picture is drawn (its top-left corner, CSS pixels). It hangs at the right edge, with its frame
+ * `HUD_GAP` under the top bar's measured box; with no bar shown (`bar` is null or has no height) it keeps the old place, 16 px
+ * from the top. Only the map's width matters: the top never depends on its height.
+ */
+export function minimapOrigin(pageWidth: number, mapWidth: number, bar: Box | null): { x: number; y: number } {
+  const x = pageWidth - mapWidth - MAP_MARGIN;
+  const y = bar && bar.h > 0 ? bar.y + bar.h + HUD_GAP + MAP_FRAME : MAP_MARGIN;
+  return { x, y };
+}
