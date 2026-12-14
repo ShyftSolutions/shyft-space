@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
+import { createMeasureGate, jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
 
 describe('zoneLeft (the area name against the actions pill)', () => {
   // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
@@ -74,5 +74,35 @@ describe('jamCardSide (the music card against desks)', () => {
   });
   it('leaves the right at once when a panel opens, even while the card is in use', () => {
     expect(jamCardSide('right', 0, 0, { rightBlocked: true, held: true })).toBe('left');
+  });
+});
+
+describe('createMeasureGate', () => {
+  it('measures the first time, then only when the key changes or it is invalidated', () => {
+    const g = createMeasureGate();
+    expect(g.shouldMeasure('a')).toBe(true);
+    expect(g.shouldMeasure('a')).toBe(false);
+    expect(g.shouldMeasure('a')).toBe(false);
+    expect(g.shouldMeasure('b')).toBe(true);
+    expect(g.shouldMeasure('b')).toBe(false);
+    g.invalidate();
+    expect(g.shouldMeasure('b')).toBe(true);
+    expect(g.shouldMeasure('b')).toBe(false);
+  });
+
+  it('measures again when the key goes back to an earlier value', () => {
+    const g = createMeasureGate();
+    g.shouldMeasure('a');
+    g.shouldMeasure('b');
+    expect(g.shouldMeasure('a')).toBe(true);
+  });
+
+  it('keeps an invalidation until the next check', () => {
+    const g = createMeasureGate();
+    g.shouldMeasure('a');
+    g.invalidate();
+    g.invalidate();
+    expect(g.shouldMeasure('a')).toBe(true);
+    expect(g.shouldMeasure('a')).toBe(false);
   });
 });

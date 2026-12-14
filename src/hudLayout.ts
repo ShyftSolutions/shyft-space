@@ -57,3 +57,24 @@ export function jamCardSide(
   if (here > there) return current === 'left' ? 'right' : 'left';
   return current;
 }
+
+/**
+ * Says whether the overlay must be measured again. Measuring (getBoundingClientRect) forces the page to lay itself out, so it
+ * runs only when the cheap `key` (text, what is shown, window size, mode, camera) differs from the last measured one, or after
+ * `invalidate()` (a box changed size). The first call always measures.
+ */
+export function createMeasureGate(): { shouldMeasure(key: string): boolean; invalidate(): void } {
+  let last: string | null = null;
+  let dirty = false;
+  return {
+    shouldMeasure(key) {
+      if (!dirty && key === last) return false;
+      dirty = false;
+      last = key;
+      return true;
+    },
+    invalidate() {
+      dirty = true;
+    },
+  };
+}

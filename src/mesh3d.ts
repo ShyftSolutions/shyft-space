@@ -123,13 +123,30 @@ export function worldMeshes(world: World): ObjectMesh[] {
   return meshes;
 }
 
+/** Whether a face points toward the eye (the others are on the far side and never seen). */
+export function faceVisible(f: Face, ex: number, ey: number, ez: number): boolean {
+  const c = f.pts[0], d = f.pts[2];
+  const mx = (c.x + d.x) / 2 - ex, my = (c.y + d.y) / 2 - ey, mz = (c.z + d.z) / 2 - ez;
+  return f.n.x * mx + f.n.y * my + f.n.z * mz < 0;
+}
+
 /** Faces that point toward the eye; the others are on the far side and never seen. */
 export function visibleFaces(faces: readonly Face[], ex: number, ey: number, ez: number): Face[] {
-  return faces.filter((f) => {
-    const c = f.pts[0], d = f.pts[2];
-    const mx = (c.x + d.x) / 2 - ex, my = (c.y + d.y) / 2 - ey, mz = (c.z + d.z) / 2 - ez;
-    return f.n.x * mx + f.n.y * my + f.n.z * mz < 0;
-  });
+  const out: Face[] = [];
+  for (let i = 0; i < faces.length; i++) if (faceVisible(faces[i], ex, ey, ez)) out.push(faces[i]);
+  return out;
+}
+
+/** How far from its centre (on the floor plan) the farthest corner of a mesh is, in tiles: the radius of a circle that holds it. */
+export function meshRadius(m: ObjectMesh): number {
+  let r2 = 0;
+  for (const f of m.faces) {
+    for (const p of f.pts) {
+      const d2 = (p.x - m.cx) ** 2 + (p.y - m.cy) ** 2;
+      if (d2 > r2) r2 = d2;
+    }
+  }
+  return Math.sqrt(r2);
 }
 
 // ------------------------------------------------------------------ camera
@@ -178,4 +195,83 @@ export function clipNear(poly: readonly CamVert[], near: number): CamVert[] {
     }
   }
   return out;
+}
+
+/**
+ * True when a circle of radius `r` around (cx, cy) lies wholly outside the camera's horizontal field of view (with `margin` tiles to
+ * spare), so nothing inside it can reach the picture. The field of view is the wedge `|sideways| <= plane * forward`; a circle
+ * entirely on the outside of one of its two edges is out. A circle behind the camera and near it is kept.
+ */
+export function outsideView(c: Cam, cx: number, cy: number, r: number, margin = 0.5): boolean {
+  const dx = cx - c.x, dy = cy - c.y;
+  const forward = c.dirX * dx + c.dirY * dy;
+  const side = Math.abs(c.dirY * dx - c.dirX * dy);
+  const plane = Math.hypot(c.planeX, c.planeY);
+  return (side - plane * forward) / Math.sqrt(1 + plane * plane) > r + margin;
+}
+
+/**
+ * Reusable room for the corners of one face while it is cut at the near plane and projected: the same numbers `toCamera` and
+ * `clipNear` give, without making an object or an array per corner (a frame near desks draws about a thousand faces).
+ */
+export class ClipScratch {
+  private cap = 0;
+  /** Corners in camera space before the cut. */
+  private inTx = new Float64Array(0);
+  private inTy = new Float64Array(0);
+  private inZ = new Float64Array(0);
+  private inU = new Float64Array(0);
+  private inV = new Float64Array(0);
+  /** Corners after the cut: the first `n` are valid. */
+  n = 0;
+  tx = new Float64Array(0);
+  ty = new Float64Array(0);
+  z = new Float64Array(0);
+  u = new Float64Array(0);
+  v = new Float64Array(0);
+
+  private ensure(corners: number) {
+    if (corners <= this.cap) return;
+    this.cap = Math.max(8, corners);
+    const f = () => new Float64Array(this.cap);
+    this.inTx = f(); this.inTy = f(); this.inZ = f(); this.inU = f(); this.inV = f();
+    const g = () => new Float64Array(this.cap * 2);
+    this.tx = g(); this.ty = g(); this.z = g(); this.u = g(); this.v = g();
+  }
+
+  /** `clipNear(face.pts.map((p, i) => toCamera(cam, p, uv[i][0], uv[i][1])), near)`, left in this object's arrays; returns the corner count. */
+  clipFace(c: Cam, face: Face, near: number): number {
+    const pts = face.pts, uv = face.uv, m = pts.length;
+    this.ensure(m);
+    for (let i = 0; i < m; i++) {
+      const p = pts[i];
+      const dx = p.x - c.x, dy = p.y - c.y;
+      this.inTx[i] = c.invDet * (c.dirY * dx - c.dirX * dy);
+      this.inTy[i] = c.invDet * (-c.planeY * dx + c.planeX * dy);
+      this.inZ[i] = p.z;
+      this.inU[i] = uv[i][0];
+      this.inV[i] = uv[i][1];
+    }
+    let n = 0;
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m;
+      const aty = this.inTy[i], bty = this.inTy[j];
+      const ain = aty >= near, bin = bty >= near;
+      if (ain) {
+        this.tx[n] = this.inTx[i]; this.ty[n] = aty; this.z[n] = this.inZ[i]; this.u[n] = this.inU[i]; this.v[n] = this.inV[i];
+        n++;
+      }
+      if (ain !== bin) {
+        const t = (near - aty) / (bty - aty);
+        this.tx[n] = this.inTx[i] + (this.inTx[j] - this.inTx[i]) * t;
+        this.ty[n] = near;
+        this.z[n] = this.inZ[i] + (this.inZ[j] - this.inZ[i]) * t;
+        this.u[n] = this.inU[i] + (this.inU[j] - this.inU[i]) * t;
+        this.v[n] = this.inV[i] + (this.inV[j] - this.inV[i]) * t;
+        n++;
+      }
+    }
+    this.n = n;
+    return n;
+  }
 }
