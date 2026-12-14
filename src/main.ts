@@ -149,6 +149,7 @@ const reach = initReach({
   myStatus: () => me.status,
   roomName: (areaId) => areaById(areaId)?.name,
   isOnline: (id) => others.has(id),
+  nameOf: (id) => others.get(id)?.name,
   send: (m) => net.send(m),
   notice: (text, o) => notice(text, o),
   noticeShown,

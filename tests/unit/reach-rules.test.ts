@@ -171,11 +171,10 @@ describe('reachText', () => {
     expect(reachText({ kind: 'wave', text: 'Ana', reply: true }, o)).toBe('Ana waved back to you');
     expect(reachText({ kind: 'knockResult', ok: true }, o)).toBe('You were let in');
     expect(reachText({ kind: 'knockResult', ok: false }, o)).toBe('Your knock was declined');
-    expect(reachText({ kind: 'ringResult', ok: true, text: 'Ana' }, o)).toBe('Ana is on the way');
-    expect(reachText({ kind: 'ringResult', ok: false, text: 'Ana' }, o)).toBe('Ana is not coming over');
+    expect(reachText({ kind: 'ringResult', ok: true }, { ...o, fromName: 'Ana' })).toBe('Ana is on the way');
+    expect(reachText({ kind: 'ringResult', ok: false }, { ...o, fromName: 'Ana' })).toBe('Ana is not coming over');
   });
-  it('reads the name out of the server sentence for ring results', () => {
-    expect(reachText({ kind: 'ringResult', ok: false, text: 'Ana is not coming over.' }, o)).toBe('Ana is not coming over');
+  it('a ring result without a known name', () => {
     expect(reachText({ kind: 'ringResult', ok: true }, o)).toBe('They are on their way');
     expect(reachText({ kind: 'ringResult', ok: false }, o)).toBe('They are not coming over');
   });
@@ -186,7 +185,7 @@ describe('reachText', () => {
     expect(reachText({ kind: 'knock', text: 'Ana' }, h)).toBe('Someone is knocking at Boardroom');
     expect(reachText({ kind: 'deskInvite', text: 'Ana' }, h)).toBe('Someone invited you to their desk');
     expect(reachText({ kind: 'wave', text: 'Ana' }, h)).toBe('Someone waved to you');
-    expect(reachText({ kind: 'ringResult', ok: true, text: 'Ana' }, h)).toBe('Someone is on the way');
+    expect(reachText({ kind: 'ringResult', ok: true }, { ...h, fromName: 'Ana' })).toBe('Someone is on the way');
   });
   it('clamps to 80 characters', () => {
     const long = reachText({ kind: 'ring', text: 'A'.repeat(200) }, o);
@@ -194,6 +193,54 @@ describe('reachText', () => {
   });
   it('is empty text for kinds it does not cover', () => {
     expect(reachText({ kind: 'deskReset' }, o)).toBe('');
+  });
+});
+
+/** The server's four "ring answer" sentences (server/app.ts, the `ringResult` replies) and the accept, names shown and hidden. */
+describe('ring answers, as the desktop notice and the "while you were away" line', () => {
+  const now = 1_000_000;
+  const shown = { hideNames: false, fromName: 'Ana' };
+  const hidden = { hideNames: true, fromName: 'Ana' };
+  const line = (msg: Parameters<typeof missedEntry>[0], o: typeof shown) => missedLine([missedEntry(msg, o, now)], now);
+  const sentences = [
+    'Ana is not coming over.',
+    'Ana is in a match.',
+    'There is no room beside you.',
+    'Ana cannot get in where you are.',
+  ];
+
+  it('accepted', () => {
+    const msg = { kind: 'ringResult', from: 'p1', ok: true } as const;
+    expect(reachText(msg, shown)).toBe('Ana is on the way');
+    expect(line(msg, shown)).toBe('While you were away: Ana accepted your ring');
+    expect(reachText(msg, hidden)).toBe('Someone is on the way');
+    expect(line(msg, hidden)).toBe('While you were away: Someone accepted your ring');
+  });
+
+  it.each(sentences)('failed with the server sentence %j: shown as it is, without its last full stop', (text) => {
+    const msg = { kind: 'ringResult', from: 'p1', ok: false, text } as const;
+    const expected = text.replace(/\.$/, '');
+    expect(reachText(msg, shown)).toBe(expected);
+    expect(line(msg, shown)).toBe(`While you were away: ${expected}`);
+  });
+
+  it.each(sentences)('failed with %j and names hidden: nothing of the sentence is shown', (text) => {
+    const msg = { kind: 'ringResult', from: 'p1', ok: false, text } as const;
+    expect(reachText(msg, hidden)).toBe('Your ring was not answered');
+    expect(line(msg, hidden)).toBe('While you were away: Your ring was not answered');
+    expect(missedEntry(msg, hidden, now).name).not.toContain('Ana');
+    expect(JSON.stringify(missedEntry(msg, hidden, now))).not.toContain('Ana');
+  });
+
+  it('failed without a sentence', () => {
+    const msg = { kind: 'ringResult', from: 'p1', ok: false } as const;
+    expect(reachText(msg, shown)).toBe('Ana is not coming over');
+    expect(line(msg, shown)).toBe('While you were away: Ana is not coming over');
+    expect(reachText(msg, { hideNames: false })).toBe('They are not coming over');
+  });
+
+  it('never takes the name from the sentence', () => {
+    expect(reachText({ kind: 'ringResult', ok: true, text: 'Ben is in a match.' }, shown)).toBe('Ana is on the way');
   });
 });
 

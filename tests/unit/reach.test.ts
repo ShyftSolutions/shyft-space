@@ -78,6 +78,7 @@ interface Rig {
   notices: { text: string; opts: { key?: string; ttlMs?: number; buttons?: { label: string; onClick: () => void }[] } }[];
   shown: Set<string>;
   online: Set<string>;
+  names: Map<string, string>;
   focused: number;
   clock: { now: number };
   advance(ms: number): Promise<void>;
@@ -98,6 +99,7 @@ function rig(over: { locks?: LockManagerLike; Notification?: typeof FakeNote | u
     notices: [] as Rig['notices'],
     shown: new Set<string>(),
     online: new Set<string>(['p1', 'p2']),
+    names: new Map<string, string>([['p1', 'Ana']]),
     focused: 0,
     clock,
   };
@@ -137,6 +139,7 @@ function rig(over: { locks?: LockManagerLike; Notification?: typeof FakeNote | u
     myStatus: () => over.status ?? { kind: 'available' },
     roomName: (id) => (id === 'boardroom' ? 'Boardroom' : undefined),
     isOnline: (id) => r.online.has(id),
+    nameOf: (id) => r.names.get(id),
     send: (m) => void r.sent.push(m),
     notice: (text, opts) => void r.notices.push({ text, opts }),
     noticeShown: (k) => r.shown.has(k),
@@ -229,6 +232,25 @@ describe('onNotify: desktop notice and tab mark', () => {
     await c.onNotify({ t: 'notify', kind: 'knock', memberId: 'm1', text: 'Cy', areaId: 'boardroom' });
     expect(r.doc.title).toBe('(2) Cy is knocking at Boardroom · Shyft Office');
     expect(FakeNote.all[1]!.opts.tag).toBe('knock:m1');
+  });
+
+  it('a ring answer takes the name from the sender id, not from the server sentence', async () => {
+    const r = rig();
+    const c = createReach(r.env, r.deps);
+    await c.onNotify({ t: 'notify', kind: 'ringResult', from: 'p1', ok: false, text: 'Ana is in a match.' });
+    expect(FakeNote.all[0]!.opts.body).toBe('Ana is in a match');
+    await c.onNotify({ t: 'notify', kind: 'ringResult', from: 'p1', ok: true });
+    expect(FakeNote.all[1]!.opts.body).toBe('Ana is on the way');
+    expect(r.doc.title).toBe('(2) Ana is on the way · Shyft Office');
+  });
+
+  it('a ring answer from someone the client does not know, or with names hidden', async () => {
+    const r = rig();
+    await createReach(r.env, r.deps).onNotify({ t: 'notify', kind: 'ringResult', from: 'zz', ok: true });
+    expect(FakeNote.all[0]!.opts.body).toBe('They are on their way');
+    const h = rig({ prefs: { hideNames: true } });
+    await createReach(h.env, h.deps).onNotify({ t: 'notify', kind: 'ringResult', from: 'p1', ok: false, text: 'There is no room beside you.' });
+    expect(FakeNote.all[0]!.opts.body).toBe('Your ring was not answered');
   });
 
   it('hideNames applies to the notice and the title', async () => {

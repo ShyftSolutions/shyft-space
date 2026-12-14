@@ -92,6 +92,8 @@ export interface ReachDeps {
   myStatus(): PlayerStatus;
   roomName(areaId: string): string | undefined;
   isOnline(playerId: string): boolean;
+  /** The display name of a player who is here, if known. */
+  nameOf(playerId: string): string | undefined;
   send(msg: ClientMsg): void;
   notice(text: string, opts: ReachNoticeOpts): void;
   noticeShown(key: string): boolean;
@@ -226,7 +228,7 @@ export function createReach(env: ReachEnv, deps: ReachDeps): ReachController {
     }
   }
 
-  async function showOs(msg: ReachMsg, tag: string, body: string, textOpts: { roomName: string | undefined; hideNames: boolean }): Promise<void> {
+  async function showOs(msg: ReachMsg, tag: string, body: string, textOpts: { roomName: string | undefined; hideNames: boolean; fromName: string | undefined }): Promise<void> {
     if (!(await crosstab.claim('os:' + tag, CHIME_GAP_MS))) return;
     if (inFront()) return; // the person came back while we waited for the lock
     const policy = REACH_POLICY[msg.kind];
@@ -259,7 +261,8 @@ export function createReach(env: ReachEnv, deps: ReachDeps): ReachController {
       });
       if (!d.os && !d.chime && !d.badge) return;
       const roomName = msg.areaId ? guard(() => deps.roomName(msg.areaId as string), undefined) : undefined;
-      const textOpts = { roomName, hideNames: prefs.hideNames };
+      const fromName = msg.from ? guard(() => deps.nameOf(msg.from as string), undefined) : undefined;
+      const textOpts = { roomName, hideNames: prefs.hideNames, fromName };
       const tag = reachTag(msg);
       const body = reachText(msg, textOpts);
 

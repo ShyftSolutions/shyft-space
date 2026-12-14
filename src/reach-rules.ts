@@ -108,21 +108,34 @@ export function reachTag(msg: ReachMsgLike): string {
 export interface TextOpts {
   roomName?: string | undefined;
   hideNames: boolean;
+  /** The display name of the player a ring answer is from (looked up by `msg.from`); the answer's own text is never a name. */
+  fromName?: string | undefined;
 }
 
 const clamp = (s: string) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + '…' : s);
 
-/** Who it is from. A ring result may be the server's sentence ("Ana is not coming over."), or carry no name at all. */
-function nameOf(msg: ReachMsgLike, hideNames: boolean): string | undefined {
-  if (hideNames) return 'Someone';
-  const text = msg.text?.trim();
-  if (msg.kind === 'ringResult') return text?.replace(/\s+is not coming over\.?$/i, '').trim() || undefined;
-  return text || 'Someone';
+/** Who it is from. A ring answer's name comes from the sender's id (`fromName`); its text is a sentence, not a name. */
+function nameOf(msg: ReachMsgLike, o: TextOpts): string | undefined {
+  if (o.hideNames) return 'Someone';
+  if (msg.kind === 'ringResult') return o.fromName?.trim() || undefined;
+  return msg.text?.trim() || 'Someone';
+}
+
+/** The server's sentence for a ring that did not work ("Ana is in a match."), without its last full stop. */
+function sentenceOf(msg: ReachMsgLike): string | undefined {
+  return msg.text?.trim().replace(/\.$/, '').trim() || undefined;
+}
+
+/** What a ring answer says: the accept, or why not. With names hidden nothing of the server's sentence is used (it names people). */
+function ringAnswer(msg: ReachMsgLike, o: TextOpts, name: string | undefined): string {
+  if (msg.ok) return name ? `${name} is on the way` : 'They are on their way';
+  if (o.hideNames) return 'Your ring was not answered';
+  return sentenceOf(msg) ?? (name ? `${name} is not coming over` : 'They are not coming over');
 }
 
 /** The desktop notice text. Names only from the message; no status notes, no chat. */
 export function reachText(msg: ReachMsgLike, o: TextOpts): string {
-  const name = nameOf(msg, o.hideNames);
+  const name = nameOf(msg, o);
   const room = o.roomName || 'the room';
   switch (msg.kind) {
     case 'ring':
@@ -136,8 +149,7 @@ export function reachText(msg: ReachMsgLike, o: TextOpts): string {
     case 'knockResult':
       return msg.ok ? 'You were let in' : 'Your knock was declined';
     case 'ringResult':
-      if (!name) return msg.ok ? 'They are on their way' : 'They are not coming over';
-      return clamp(`${name} ${msg.ok ? 'is on the way' : 'is not coming over'}`);
+      return clamp(ringAnswer(msg, o, name));
     default:
       return '';
   }
@@ -145,7 +157,7 @@ export function reachText(msg: ReachMsgLike, o: TextOpts): string {
 
 /** What a ring, knock or invite notice says once its time is up, so the system list does not look live. */
 export function expiredText(msg: ReachMsgLike, o: TextOpts): string {
-  const name = nameOf(msg, o.hideNames);
+  const name = nameOf(msg, o);
   switch (msg.kind) {
     case 'ring':
       return clamp(`${name} rang you`);
@@ -173,15 +185,18 @@ export interface MissedEntry {
   name: string;
   room?: string | undefined;
   ok?: boolean | undefined;
+  /** For a ring that did not work: the whole sentence to show (already without names when they are hidden). */
+  answer?: string | undefined;
   at: number;
 }
 
 /** A missed entry for this message. `hideNames` is applied now, so the list never keeps a name the person asked to hide. */
 export function missedEntry(msg: ReachMsgLike, o: TextOpts, at: number): MissedEntry {
-  const e: MissedEntry = { tag: reachTag(msg), kind: msg.kind, name: nameOf(msg, o.hideNames) ?? '', at };
+  const e: MissedEntry = { tag: reachTag(msg), kind: msg.kind, name: nameOf(msg, o) ?? '', at };
   if (msg.from) e.from = msg.from;
   if (msg.kind === 'knock') e.room = o.roomName || 'the room';
   if (msg.ok !== undefined) e.ok = msg.ok;
+  if (msg.kind === 'ringResult' && !msg.ok) e.answer = reachText(msg, o);
   return e;
 }
 
@@ -209,7 +224,7 @@ function phrase(e: MissedEntry, now: number): string {
     case 'knockResult':
       return e.ok ? 'You were let in' : 'Your knock was declined';
     case 'ringResult':
-      return e.ok ? `${who} accepted your ring` : `${who} declined your ring`;
+      return e.ok ? `${who} accepted your ring` : (e.answer ?? `${who} is not coming over`);
     default:
       return '';
   }
