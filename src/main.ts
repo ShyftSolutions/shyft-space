@@ -43,7 +43,7 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
-import { HUD_GAP, jamCardSide, zoneLeft } from './hudLayout';
+import { HUD_GAP, createMeasureGate, jamCardSide, zoneLeft } from './hudLayout';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -1280,6 +1280,28 @@ function renderPeople() {
   }
 }
 
+// Measuring the overlay forces a layout, so it runs only when what it depends on changed (see createMeasureGate): the area name,
+// what is shown, the window size, the mode, the map camera, or a box that changed size (the observer below).
+const measureGate = createMeasureGate();
+if (typeof ResizeObserver !== 'undefined') {
+  const observer = new ResizeObserver(() => measureGate.invalidate());
+  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+}
+window.addEventListener('resize', () => measureGate.invalidate());
+
+/** What the overlay layout depends on that can be read without a layout. */
+function layoutKey(): string {
+  const cam = mode === '2d' ? renderer2d.screenOf(0, 0) : null;
+  const zoom = mode === '2d' ? renderer2d.screenOf(1, 0).x - (cam?.x ?? 0) : 0;
+  const jam = $('jamCard');
+  return [
+    mode, window.innerWidth, window.innerHeight, $('zone').textContent, $('zone').hidden,
+    $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
+    ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
+    cam ? `${Math.round(cam.x * 2)},${Math.round(cam.y * 2)},${Math.round(zoom * 100)}` : '',
+  ].join('|');
+}
+
 function renderZone() {
   const z = areaAt(me.x, me.y);
   const priv = z?.private ? z : null;
@@ -1287,12 +1309,16 @@ function renderZone() {
   $('zone').textContent = z && !priv ? z.name : '';
   $('zone').hidden = !z || !!priv;
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
-  const panel = $('callPanel');
-  const pb = panel.hidden ? null : panel.getBoundingClientRect();
-  renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
+  const measure = measureGate.shouldMeasure(layoutKey());
+  if (measure) {
+    const panel = $('callPanel');
+    const pb = panel.hidden ? null : panel.getBoundingClientRect();
+    renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
+  }
   updateArea(priv, mode);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();
+  if (!measure) return;
   placeZone();
   placeJamCard();
 }
@@ -1360,6 +1386,7 @@ function repaintOffice() {
 // A new office arrived: repaint the map, rebuild the first-person view, and drop anything that pointed at the old one.
 onWorldChange((w) => {
   if (!builder.active) renderer2d.setWorld(w);
+  measureGate.invalidate(); // the desks under the music card may have moved
   raycaster.rebuild();
   hoverDesk = null;
   refreshDeskCard();
