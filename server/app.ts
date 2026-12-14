@@ -17,6 +17,7 @@ import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validate
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
 import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
+import { clientAddress, type TrustProxy } from './client-address';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
 import { Helper, type Drafter } from './helper';
@@ -112,6 +113,10 @@ export interface ServerOptions {
   version?: string;
   /** The build's commit, shown by `/health` as `commit` (APP_REVISION). Default `unknown`. */
   revision?: string;
+  /** TRUST_PROXY: the proxies whose X-Forwarded-For counts for the per-address limit. Default off (the peer address). */
+  trustProxy?: TrustProxy;
+  /** Character lookups per address and minute on the join screen. Default 300. */
+  characterIpPerMinute?: number;
 }
 
 export interface RunningServer {
@@ -489,7 +494,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     id: `item:${i.id}`, name: i.def.name, group: i.def.group, ...(i.def.season ? { season: i.def.season } : {}), kind: i.def.kind, by: i.by.name, version: i.version,
   }));
   const canBuild = (c: Conn) => !c.p.memberId.startsWith('eph-') && (c.isAdmin || office.buildingEnabled);
+  const trustProxy = opts.trustProxy ?? null;
   const apiContext: ApiContext = {
+    clientAddress: (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy),
+    characterIpPerMinute: opts.characterIpPerMinute ?? 300,
     layouts,
     objects,
     objectsChanged: () => {
