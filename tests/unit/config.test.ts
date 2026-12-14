@@ -1,0 +1,152 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { readConfig, type Config } from '../../server/config';
+import { clientAddress } from '../../server/client-address';
+
+const root = path.resolve(import.meta.dirname, '../..');
+
+function ok(env: Record<string, string | undefined>): Config {
+  const result = readConfig(env, root);
+  if (!result.ok) throw new Error(result.errors.join('\n'));
+  return result.config;
+}
+
+function errors(env: Record<string, string | undefined>): string[] {
+  const result = readConfig(env, root);
+  if (result.ok) throw new Error('expected errors');
+  return result.errors;
+}
+
+describe('server settings from the environment', () => {
+  it('an empty environment gives exactly today\'s values', () => {
+    const config = ok({});
+    expect(config.port).toBe(3001);
+    expect(config.dataDir).toBe(path.join(root, 'data'));
+    expect(config.spritesDir).toBe(path.join(root, 'sprites'));
+    expect(config.ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
+    expect(config.hemisphere).toBe('north');
+    expect(config.adminToken).toBeUndefined();
+    expect(config.logNames).toBe(true);
+    expect(config.trustProxy).toBeNull();
+    expect(config.publicUrl).toBeUndefined();
+    expect(config.publicOrigin).toBeUndefined();
+    expect(config.allowedOrigins).toEqual([]);
+    expect(config.revision).toBe('unknown');
+    expect(config.fakeDate).toBeUndefined();
+  });
+
+  it('treats an empty PORT as unset', () => {
+    expect(ok({ PORT: '' }).port).toBe(3001);
+    expect(ok({ PORT: '0' }).port).toBe(0);
+    expect(ok({ PORT: '8080' }).port).toBe(8080);
+    expect(ok({ PORT: '65535' }).port).toBe(65535);
+  });
+
+  it('resolves DATA_DIR and SPRITES_DIR', () => {
+    expect(ok({ DATA_DIR: '/var/office' }).dataDir).toBe('/var/office');
+    expect(ok({ DATA_DIR: 'rel/data' }).dataDir).toBe(path.resolve('rel/data'));
+    expect(ok({ SPRITES_DIR: path.join(root, 'tests') }).spritesDir).toBe(path.join(root, 'tests'));
+  });
+
+  it('reads PUBLIC_URL and adds its origin to the allowed origins once', () => {
+    const config = ok({ PUBLIC_URL: 'https://office.example/', ALLOWED_ORIGINS: 'https://office.example, http://other.example:8080' });
+    expect(config.publicUrl).toBe('https://office.example/');
+    expect(config.publicOrigin).toBe('https://office.example');
+    expect(config.allowedOrigins).toEqual(['https://office.example', 'http://other.example:8080']);
+    expect(ok({ PUBLIC_URL: 'http://office.example:8080/app' }).allowedOrigins).toEqual(['http://office.example:8080']);
+  });
+
+  it('keeps today\'s ALLOWED_ORIGINS parsing', () => {
+    expect(ok({ ALLOWED_ORIGINS: 'https://a.example, nonsense, https://A.example' }).allowedOrigins).toEqual(['https://a.example']);
+  });
+
+  it('builds the ICE list as today', () => {
+    expect(ok({ TURN_URL: 'turn:turn.example:3478', TURN_USER: 'u', TURN_PASS: 'p' }).ice).toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'turn:turn.example:3478', username: 'u', credential: 'p' },
+    ]);
+    expect(ok({ TURN_URL: '', TURN_USER: 'u' }).ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
+  });
+
+  it('reads the admin token, the clock and the hemisphere as today', () => {
+    const config = ok({ ADMIN_TOKEN: 'secret', OFFICE_FAKE_DATE: '2026-06-21T12:00:00Z', OFFICE_HEMISPHERE: 'south' });
+    expect(config.adminToken).toBe('secret');
+    expect(config.fakeDate).toBe(Date.parse('2026-06-21T12:00:00Z'));
+    expect(config.hemisphere).toBe('south');
+    expect(ok({ OFFICE_HEMISPHERE: 'South' }).hemisphere).toBe('north');
+    expect(ok({ OFFICE_FAKE_DATE: '' }).fakeDate).toBeUndefined();
+  });
+
+  it('reads LOG_NAMES, APP_REVISION and TRUST_PROXY', () => {
+    for (const v of ['1', 'true', 'yes', 'YES', '']) expect(ok({ LOG_NAMES: v }).logNames).toBe(true);
+    for (const v of ['0', 'false', 'no', 'No']) expect(ok({ LOG_NAMES: v }).logNames).toBe(false);
+    expect(ok({ APP_REVISION: 'abc1234' }).revision).toBe('abc1234');
+    expect(ok({ APP_REVISION: 'v1.2.3_rc-1' }).revision).toBe('v1.2.3_rc-1');
+    const trust = ok({ TRUST_PROXY: '10.42.0.0/16' }).trustProxy;
+    expect(clientAddress('10.42.0.7', '203.0.113.9', trust)).toBe('203.0.113.9');
+  });
+
+  it('does not read the names reserved for sign-in', () => {
+    const config = ok({ OIDC_ISSUER_URL: 'not a url', SESSION_SECRET: 'x', OFFICE_ADMIN_GROUP: 'g' });
+    expect(JSON.stringify(config)).not.toContain('not a url');
+  });
+
+  const bad: [string, Record<string, string>][] = [
+    ['PORT abc', { PORT: 'abc' }],
+    ['PORT 70000', { PORT: '70000' }],
+    ['PORT -1', { PORT: '-1' }],
+    ['PORT 3.5', { PORT: '3.5' }],
+    ['PUBLIC_URL ftp', { PUBLIC_URL: 'ftp://x' }],
+    ['PUBLIC_URL not a url', { PUBLIC_URL: 'not a url' }],
+    ['PUBLIC_URL credentials', { PUBLIC_URL: 'https://u:p@h' }],
+    ['PUBLIC_URL query', { PUBLIC_URL: 'https://h/?a=1' }],
+    ['PUBLIC_URL hash', { PUBLIC_URL: 'https://h/#x' }],
+    ['TRUST_PROXY', { TRUST_PROXY: '10.0.0.0/99' }],
+    ['LOG_NAMES', { LOG_NAMES: 'maybe' }],
+    ['APP_REVISION line break', { APP_REVISION: 'a\nb' }],
+    ['APP_REVISION slash', { APP_REVISION: 'x/y' }],
+    ['APP_REVISION too long', { APP_REVISION: 'a'.repeat(65) }],
+    ['OFFICE_FAKE_DATE', { OFFICE_FAKE_DATE: 'soon' }],
+    ['SPRITES_DIR missing', { SPRITES_DIR: path.join(root, 'no-such-folder') }],
+    ['SPRITES_DIR a file', { SPRITES_DIR: path.join(root, 'package.json') }],
+  ];
+  for (const [label, env] of bad) {
+    it(`refuses ${label} with one error naming the setting`, () => {
+      const list = errors(env);
+      expect(list).toHaveLength(1);
+      expect(list[0]).toContain(Object.keys(env)[0]);
+      expect(list[0]).not.toContain('\n');
+    });
+  }
+
+  it('collects every error', () => {
+    const list = errors({ PORT: 'abc', LOG_NAMES: 'maybe', APP_REVISION: 'x/y', OFFICE_FAKE_DATE: 'soon' });
+    expect(list).toHaveLength(4);
+  });
+
+  it('never puts a secret or a URL credential into an error', () => {
+    const env: Record<string, string> = {
+      ADMIN_TOKEN: 'sentinel-admin-token',
+      TURN_URL: 'turn:sentinel-turn-url',
+      TURN_USER: 'sentinel-turn-user',
+      TURN_PASS: 'sentinel-turn-pass',
+      SESSION_SECRET: 'sentinel-session-secret',
+      ITEM_AI_KEY: 'sentinel-item-key',
+      OTHER_PASS: 'sentinel-other-pass',
+      OTHER_TOKEN: 'sentinel-other-token',
+      PUBLIC_URL: 'https://u:p@h',
+      PORT: 'abc',
+      LOG_NAMES: 'maybe',
+      APP_REVISION: 'sentinel/rev',
+      TRUST_PROXY: 'nope',
+    };
+    const text = errors(env).join('\n');
+    for (const [key, value] of Object.entries(env)) {
+      if (/(_SECRET|_KEY|_PASS|_TOKEN)$/.test(key)) expect(text).not.toContain(value);
+    }
+    expect(text).not.toContain('u:p');
+    expect(text).not.toContain('https://u');
+    expect(errors({ PUBLIC_URL: 'not a url' })[0]).not.toContain('not a url');
+    expect(errors({ PUBLIC_URL: 'ftp://x' })[0]).not.toContain('ftp://x');
+  });
+});
