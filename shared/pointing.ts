@@ -366,7 +366,15 @@ export type RefusalCode =
   | 'guest-host'
   | 'not-ended'
   | 'not-listed'
-  | 'report-expired';
+  | 'report-expired'
+  | 'no-session'
+  | 'live-session'
+  | 'no-report';
+
+const seconds = (ms: number): string => {
+  const n = Math.round(ms / 100) / 10;
+  return `${n} second${n === 1 ? '' : 's'}`;
+};
 
 /** One plain-words line per refusal, shown to the person who was refused. */
 export const REFUSAL_TEXT: Record<RefusalCode, string> = {
@@ -390,8 +398,11 @@ export const REFUSAL_TEXT: Record<RefusalCode, string> = {
   'builtin-tag': 'The built-in tags cannot be deleted.',
   'guest-host': 'Guests cannot host a session.',
   'not-ended': 'The report can be changed once the session has ended.',
-  'not-listed': 'You join the session after 3 seconds in the room.',
+  'not-listed': TIMINGS.JOIN_DWELL_MS > 0 ? `You join the session after ${seconds(TIMINGS.JOIN_DWELL_MS)} in the room.` : 'You join the session as soon as you are in the room.',
   'report-expired': 'This report is more than 12 hours old and can no longer be changed.',
+  'no-session': 'There is no session in this room yet.',
+  'live-session': 'This room already has a session.',
+  'no-report': 'That report cannot be opened here.',
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -618,6 +629,8 @@ export interface Actor {
 export interface TaskDetail {
   task: string;
   description: string;
+  /** Estimate, project and assignee: shown in the ticket's details only, so they stay out of every snapshot. */
+  extra: TaskExtra;
   comments: Comment[];
 }
 
@@ -664,7 +677,7 @@ export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: nu
     if (!s.tasks.some((t) => t.id === op.task)) return no('no-such-task');
     const t = s.tasks.find((x) => x.id === op.task)!;
     const comments = s.comments.filter((c) => c.task === t.id).map((c) => ({ ...c }));
-    return { s, effects: { detail: { task: t.id, description: t.description, comments } } };
+    return { s, effects: { detail: { task: t.id, description: t.description, extra: { ...t.extra }, comments } } };
   }
 
   const me = participantByMember(s, actor.member);
@@ -851,26 +864,33 @@ export function applyReportOp(s: PointingSession, member: string, op: ReportOp, 
   return { s: n, effects: {} };
 }
 
+/** What one import part did: rows added, rows dropped as unusable, rows left out because the session is full. */
+export interface ImportOutcome {
+  s: PointingSession;
+  refused?: RefusalCode;
+  added: number;
+  skipped: number;
+  truncated: number;
+}
+
 /**
  * Appends imported rows for the host (the HTTP import). Every row is clamped again here; rows that come out empty are
- * dropped, and rows past the 500-task cap are left out.
+ * counted as `skipped`, and usable rows past the 500-task cap as `truncated`.
  */
-export function addImported(
-  s: PointingSession,
-  member: string,
-  rows: readonly unknown[],
-): { s: PointingSession; refused?: RefusalCode; added: number } {
+export function addImported(s: PointingSession, member: string, rows: readonly unknown[]): ImportOutcome {
+  const none = (refused: RefusalCode): ImportOutcome => ({ s, refused, added: 0, skipped: 0, truncated: 0 });
   const me = participantByMember(s, member);
-  if (!me) return { s, refused: 'not-listed', added: 0 };
-  if (s.endedAt !== undefined) return { s, refused: 'ended', added: 0 };
-  if (me.pid !== s.host) return { s, refused: 'not-host', added: 0 };
-  const room = LIMITS.tasks - s.tasks.length;
-  if (room <= 0) return { s, refused: 'task-cap', added: 0 };
-  const clean = rows.map(clampImportRow).filter((r): r is ImportRow => r !== null).slice(0, room);
-  if (clean.length === 0) return { s, added: 0 };
+  if (!me) return none('not-listed');
+  if (s.endedAt !== undefined) return none('ended');
+  if (me.pid !== s.host) return none('not-host');
+  const usable = rows.map(clampImportRow).filter((r): r is ImportRow => r !== null);
+  const room = Math.max(0, LIMITS.tasks - s.tasks.length);
+  const clean = usable.slice(0, room);
+  const counts = { added: clean.length, skipped: rows.length - usable.length, truncated: usable.length - clean.length };
+  if (clean.length === 0) return { s, ...counts };
   const n = structuredClone(s) as PointingSession;
   for (const row of clean) appendTask(n, row);
-  return { s: n, added: clean.length };
+  return { s: n, ...counts };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

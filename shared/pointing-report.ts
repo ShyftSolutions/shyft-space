@@ -73,6 +73,22 @@ export interface PointingReport {
   queue: ReportLeftover[];
 }
 
+/** One line of a room's past sessions: an ended session the reader may open, within its 12 h. */
+export interface PastSummary {
+  id: string;
+  endedAt: number;
+  deleteAt: number;
+  /** Tickets pointed. */
+  tasks: number;
+  points: number;
+}
+
+/** The past-sessions line for a report (null while the session has not ended). */
+export function pastSummary(report: PointingReport): PastSummary | null {
+  if (report.endedAt === null || report.deleteAt === null) return null;
+  return { id: report.id, endedAt: report.endedAt, deleteAt: report.deleteAt, tasks: report.stats.tasksPointed, points: report.stats.totalPoints };
+}
+
 /** Rows the reader has hidden on their own report (not saved): they leave the totals and the export. */
 export interface Hidden {
   columns?: Iterable<string>;
