@@ -207,6 +207,7 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
   jam: 'other',
   jamTrack: 'other',
   jamFail: 'other',
+  pointing: 'other', // and per minute in its handler (POINTING_LIMITS)
   ink: null,
   inkClear: null,
   inkAllow: null,
