@@ -78,3 +78,12 @@ export function createMeasureGate(): { shouldMeasure(key: string): boolean; inva
     },
   };
 }
+
+/**
+ * The map camera's part of the overlay layout key. Only the music card's desk check reads the camera, so it counts only while
+ * the card is shown in top-down; otherwise walking would change the key every frame and force a measure.
+ */
+export function cameraKey(mode: '2d' | '3d', jamHidden: boolean, cam: { x: number; y: number } | null, zoom: number): string {
+  if (mode !== '2d' || jamHidden || !cam) return '';
+  return `${Math.round(cam.x * 2)},${Math.round(cam.y * 2)},${Math.round(zoom * 100)}`;
+}

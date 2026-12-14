@@ -43,7 +43,7 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
-import { HUD_GAP, createMeasureGate, jamCardSide, zoneLeft } from './hudLayout';
+import { HUD_GAP, cameraKey, createMeasureGate, jamCardSide, zoneLeft } from './hudLayout';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -1298,7 +1298,7 @@ function layoutKey(): string {
     mode, window.innerWidth, window.innerHeight, $('zone').textContent, $('zone').hidden,
     $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
     ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
-    cam ? `${Math.round(cam.x * 2)},${Math.round(cam.y * 2)},${Math.round(zoom * 100)}` : '',
+    cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
   ].join('|');
 }
 
