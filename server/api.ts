@@ -66,6 +66,8 @@ export interface ApiContext {
   clientAddress(req: http.IncomingMessage): string;
   /** Character lookups per address and minute. */
   characterIpPerMinute: number;
+  /** True once the office has begun to stop: a body that finishes arriving after that is refused, not applied. */
+  stopping?(): boolean;
 }
 
 export const MAX_LAYOUT_BYTES = 1024 * 1024;
@@ -130,8 +132,10 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<string> {
   });
 }
 
-async function readJson(req: http.IncomingMessage, limit: number): Promise<unknown> {
+async function readJson(ctx: ApiContext, req: http.IncomingMessage, limit: number): Promise<unknown> {
   const text = await readBody(req, limit);
+  // The route's check ran when the request began; the last save may have happened while the body was arriving.
+  if (ctx.stopping?.()) throw new HttpError(503, { error: 'restarting' });
   try {
     return JSON.parse(text);
   } catch {
@@ -206,7 +210,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
         return reply(res, 204);
       }
       if (req.method === 'PUT') {
-        const body = (await readJson(req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
+        const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
         if (!ratePasses('draft', ctx, who.memberId, ctx.draftCooldownMs)) throw new HttpError(429, { error: 'slow-down' });
         const parsed = parseLayoutWith(body?.layout, catalog);
         if (!parsed.ok) throw new HttpError(400, { error: 'bad-layout', details: parsed.errors });
@@ -219,7 +223,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
 
     if (route === 'POST /api/publish') {
       requireBuilder(ctx, who);
-      const body = (await readJson(req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
+      const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
       if (!ratePasses('publish', ctx, who.memberId, ctx.publishCooldownMs)) throw new HttpError(429, { error: 'slow-down' });
       const parsed = parseLayoutWith(body?.layout, catalog);
       if (!parsed.ok) throw new HttpError(400, { error: 'bad-layout', details: parsed.errors });
@@ -248,7 +252,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
 
     if (route === 'POST /api/objects') {
       requireBuilder(ctx, who);
-      const body = (await readJson(req, MAX_LAYOUT_BYTES)) as { png?: unknown; meta?: unknown } | null;
+      const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { png?: unknown; meta?: unknown } | null;
       if (!uploadPasses(ctx, who.memberId)) throw new HttpError(429, { error: 'slow-down' });
       if (typeof body?.png !== 'string') throw new HttpError(400, { error: 'bad-request' });
       const png = Buffer.from(body.png, 'base64');
@@ -282,7 +286,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
 
     if (route === 'POST /api/items') {
       requireBuilder(ctx, who);
-      const body = (await readJson(req, MAX_LAYOUT_BYTES)) as { def?: unknown; id?: unknown; asCopy?: unknown } | null;
+      const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { def?: unknown; id?: unknown; asCopy?: unknown } | null;
       if (!perMinute('item', ctx, who.memberId, ctx.itemSavesPerMinute)) throw new HttpError(429, { error: 'slow-down' });
       const checked = validateItem(body?.def);
       if (!checked.ok) throw new HttpError(400, { error: 'bad-item', errors: checked.errors });
@@ -351,7 +355,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
         return reply(res, 204);
       }
       if (req.method === 'PUT') {
-        const body = (await readJson(req, MAX_DRAFT_BYTES)) as { design?: unknown; itemId?: unknown; fromHelper?: unknown } | null;
+        const body = (await readJson(ctx, req, MAX_DRAFT_BYTES)) as { design?: unknown; itemId?: unknown; fromHelper?: unknown } | null;
         if (!ratePasses('studio', ctx, who.memberId, ctx.studioDraftCooldownMs)) throw new HttpError(429, { error: 'slow-down' });
         const design = body?.design;
         if (typeof design !== 'object' || design === null || Array.isArray(design)) throw new HttpError(400, { error: 'bad-request' });
@@ -366,7 +370,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
 
     if (route === 'POST /api/studio/helper') {
       requireBuilder(ctx, who);
-      const body = (await readJson(req, MAX_HELPER_BODY)) as { text?: unknown; image?: { type?: unknown; data?: unknown } } | null;
+      const body = (await readJson(ctx, req, MAX_HELPER_BODY)) as { text?: unknown; image?: { type?: unknown; data?: unknown } } | null;
       const text = typeof body?.text === 'string' ? body.text.trim() : '';
       const img = body?.image;
       let image: { type: string; data: Buffer } | undefined;
@@ -401,7 +405,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
     if (route === 'POST /api/pointing/import') {
       // One part of an import (the browser parses the CSV, clamps each row and sends at most 100 rows and 1 MB a part);
       // every row is clamped again here. The answer counts rows added, rows unusable and rows past the 500-ticket cap.
-      const body = (await readJson(req, POINTING_LIMITS.importPartBytes)) as { rows?: unknown } | null;
+      const body = (await readJson(ctx, req, POINTING_LIMITS.importPartBytes)) as { rows?: unknown } | null;
       if (!perMinute('pointing', ctx, who.memberId, POINTING_IMPORT_PARTS_PER_MINUTE)) throw new HttpError(429, { error: 'slow-down' });
       const rows = body?.rows;
       if (!Array.isArray(rows)) throw new HttpError(400, { error: 'bad-rows' });

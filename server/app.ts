@@ -536,6 +536,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     publishCooldownMs: opts.publishCooldownMs ?? 2000,
     draftCooldownMs: opts.draftCooldownMs ?? 500,
     pointingImport: (playerId, rows) => pointing.importRows(playerId, rows),
+    stopping: () => draining,
   };
   const shares = new ShareRegistry();
   const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {

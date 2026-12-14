@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import type { RunningServer } from '../../server/app';
 import type { Drafter } from '../../server/helper';
 import type { ServerMsg } from '../../shared/protocol';
 import { DESKS } from '../../shared/map';
-import { api, connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
+import { api, connectClient, newMemberId, sessionOf, startTestServer, type TestClient } from './helpers';
 
 // A restart (SIGTERM from the container platform) saves first, then says goodbye with close code 1012 so pages
 // reconnect, and takes no new work from the moment it begins: nothing is confirmed that the save did not keep.
@@ -164,6 +165,41 @@ describe('closing the office', () => {
     const desks = back.all('welcome')[0].office!.desks;
     expect(desks.find((d) => d.id === DESKS[0].id)?.owner?.memberId).toBe(ada);
     expect(desks.some((d) => d.owner?.memberId === bo)).toBe(false);
+  });
+
+  it('refuses an API write whose body was still arriving when the close began, and applies nothing', async () => {
+    // A draft save stands in for every write route (the Pointing Room import included): the check runs once the body is read.
+    const s = await start({ adminToken: 'letmein' });
+    const memberId = newMemberId();
+    const admin = await connectClient(s.port, 'Ada', { memberId, admin: 'letmein' });
+    clients.push(admin);
+    const cur = await api(s.port, admin, 'GET', '/api/layout');
+    const body = Buffer.from(JSON.stringify({ baseRev: cur.body.rev, layout: cur.body.layout }));
+    let closing: Promise<void> | undefined;
+    const answer = new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+      const req = http.request(
+        { port: s.port, method: 'PUT', path: '/api/draft', headers: { 'x-shyft-session': sessionOf(admin), 'content-type': 'application/json', 'content-length': body.length } },
+        (res) => {
+          let text = '';
+          res.on('data', (c) => (text += c));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(text || 'null') }));
+        },
+      );
+      req.on('error', reject);
+      req.write(body.subarray(0, 10));
+      // The headers and the first part are in before the close begins; the rest arrives after.
+      setTimeout(() => {
+        closing = s.close();
+        req.end(body.subarray(10));
+      }, 100);
+    });
+    expect(await answer).toEqual({ status: 503, body: { error: 'restarting' } });
+    await closing;
+
+    const again = await start({ adminToken: 'letmein' });
+    const back = await connectClient(again.port, 'Ada', { memberId, admin: 'letmein' });
+    clients.push(back);
+    expect((await api(again.port, back, 'GET', '/api/draft')).status).toBe(204);
   });
 
   it('ends within 3 s even with an HTTP request held open', async () => {
