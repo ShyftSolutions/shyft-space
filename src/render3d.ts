@@ -12,7 +12,7 @@ import { isStyleMat, materialFor } from './materials';
 import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
-import { fillFace, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
+import { fillFace, fillFloorCeiling, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
 import { withPalette } from './art';
 import { paletteFor } from './palette';
@@ -209,30 +209,12 @@ export class Raycaster {
     const plain = isNeutral(light);
     const lit = (c: number, f: number) => (plain ? shade(c, f) : shadeRGB(c, f, light));
 
-    // Floor and ceiling, one horizontal span per row.
-    const rdx0 = dirX - planeX, rdy0 = dirY - planeY;
-    const rdx1 = dirX + planeX, rdy1 = dirY + planeY;
-    // The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it, so each half has its own row distances.
-    const floorRow = (y: number, rowDist: number, cells: Texture[], fallback: Texture) => {
-      const stepX = (rowDist * (rdx1 - rdx0)) / w, stepY = (rowDist * (rdy1 - rdy0)) / w;
-      let fx = px + rowDist * rdx0, fy = py + rowDist * rdy0;
-      const f = fog(rowDist);
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        const cx = Math.floor(fx), cy = Math.floor(fy);
-        const t = ((fy - cy) * TEX) & (TEX - 1), s = ((fx - cx) * TEX) & (TEX - 1);
-        const inside = cx >= 0 && cy >= 0 && cx < MAP_W && cy < MAP_H;
-        const tex = inside ? cells[cy * MAP_W + cx] : fallback;
-        pix[row + x] = lit(tex.data[t * TEX + s], f);
-        fx += stepX;
-        fy += stepY;
-      }
-    };
-    for (let y = 0; y < h; y++) {
-      const dy = y + 0.5 - horizon;
-      if (dy > 0) floorRow(y, (K * eye) / dy, this.floorCells, this.floorCells[0]);
-      else if (dy < 0) floorRow(y, (K * (CEILING_Z - eye)) / -dy, this.ceilCells, this.ceil.plain);
-    }
+    // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
+    // so each half has its own row distances.
+    fillFloorCeiling({
+      pix, w, h, px, py, dirX, dirY, planeX, planeY, K, horizon, eye, ceilingZ: CEILING_Z, mapW: MAP_W, mapH: MAP_H,
+      floorCells: this.floorCells, ceilCells: this.ceilCells, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
+    });
 
     // Walls: one DDA ray per column.
     for (let x = 0; x < w; x++) {

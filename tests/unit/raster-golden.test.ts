@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Texture } from '../../src/art';
 import { makeCam, visibleFaces, type Face } from '../../src/mesh3d';
-import { fillFace, fog, isNeutral, NEUTRAL_LIGHT, shade, shadeRGB, type Light, type Target } from '../../src/raster';
+import { fillFace, fillFloorCeiling, fog, isNeutral, NEUTRAL_LIGHT, shade, shadeRGB, type Light, type Target } from '../../src/raster';
 
 const W = 96, H = 72, PLANE = 0.66, K = W / (2 * PLANE);
 
@@ -98,8 +98,8 @@ describe('3D face path, golden buffers', () => {
 
 // ---- Floor and ceiling rows ---------------------------------------------------------------------------------------------------
 // The first-person view paints the floor and the ceiling one horizontal span per row before the walls. `floorCeilingRef` is that pass
-// exactly as the view wrote it (a per-pixel `lit` closure, `fog` per row); the hashes below were recorded from it. The view's pass
-// must give these same pixels.
+// exactly as the view first wrote it (a per-pixel `lit` closure, `fog` per row); the hashes below were recorded from it. The view's
+// pass (`fillFloorCeiling`) must give these same pixels, and is also compared pixel by pixel with the reference.
 const TILE = 32;
 const MAP = { w: 12, h: 10 };
 const FLOOR_CELLS = Array.from({ length: MAP.w * MAP.h }, (_, i) => texture(100 + (i % 7)));
@@ -149,24 +149,35 @@ function floorCeilingRef(pix: Uint32Array, pose: FloorPose, light: Light) {
 }
 
 const FOG_TINT: Light = { r: 0.9, g: 1.05, b: 1.2, fr: 120, fg: 90, fb: 160 };
-function floorRun(pose: FloorPose, light: Light) {
+function floorCeilingNew(pose: FloorPose, light: Light): Uint32Array {
   const pix = new Uint32Array(W * H);
-  floorCeilingRef(pix, pose, light);
-  return { pix: hash(pix) };
+  const dirX = Math.cos(pose.a), dirY = Math.sin(pose.a);
+  fillFloorCeiling({
+    pix, w: W, h: H, px: pose.x, py: pose.y, dirX, dirY, planeX: -dirY * PLANE, planeY: dirX * PLANE, K, horizon: pose.horizon,
+    eye: pose.eye, ceilingZ: CEILING_Z, mapW: MAP.w, mapH: MAP.h, floorCells: FLOOR_CELLS, ceilCells: CEIL_CELLS,
+    floorFallback: FLOOR_OUT, ceilFallback: CEIL_OUT, light,
+  });
+  return pix;
+}
+function floorRun(pose: FloorPose, light: Light) {
+  const ref = new Uint32Array(W * H);
+  floorCeilingRef(ref, pose, light);
+  const pix = floorCeilingNew(pose, light);
+  return { pix: hash(pix), sameAsReference: pix.every((v, i) => v === ref[i]) };
 }
 
-const FLOOR_GOLDEN: Record<string, { pix: string }> = {
-  'level, neutral light': { pix: 'ed884105' },
-  'level, tinted light': { pix: 'd42f4bd4' },
-  'jump eye height, neutral light': { pix: '4b57a424' },
-  'jump eye height, tinted light': { pix: '8e865c37' },
-  'looking up, neutral light': { pix: '2bc4ac47' },
-  'looking up, tinted light': { pix: 'f8b7196c' },
-  'looking down, off the map edge, neutral light': { pix: '765a3bf7' },
-  'looking down, off the map edge, tinted light': { pix: '50c98ac4' },
-  'far fog, horizon near the top, neutral light': { pix: '219a0654' },
-  'far fog, horizon near the top, tinted light': { pix: 'f8c90b2' },
-  'level, tint with a fog colour': { pix: 'e665feaa' },
+const FLOOR_GOLDEN: Record<string, { pix: string; sameAsReference: boolean }> = {
+  'level, neutral light': { pix: 'ed884105', sameAsReference: true },
+  'level, tinted light': { pix: 'd42f4bd4', sameAsReference: true },
+  'jump eye height, neutral light': { pix: '4b57a424', sameAsReference: true },
+  'jump eye height, tinted light': { pix: '8e865c37', sameAsReference: true },
+  'looking up, neutral light': { pix: '2bc4ac47', sameAsReference: true },
+  'looking up, tinted light': { pix: 'f8b7196c', sameAsReference: true },
+  'looking down, off the map edge, neutral light': { pix: '765a3bf7', sameAsReference: true },
+  'looking down, off the map edge, tinted light': { pix: '50c98ac4', sameAsReference: true },
+  'far fog, horizon near the top, neutral light': { pix: '219a0654', sameAsReference: true },
+  'far fog, horizon near the top, tinted light': { pix: 'f8c90b2', sameAsReference: true },
+  'level, tint with a fog colour': { pix: 'e665feaa', sameAsReference: true },
 };
 
 describe('floor and ceiling rows, golden pixels', () => {
