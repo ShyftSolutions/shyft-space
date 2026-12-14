@@ -13,6 +13,8 @@ export interface ReachUiDeps extends ReachNotifier {
   reach: { unlockAudio(): void; playTest(): Promise<void> };
   /** The browser's Notification, when it has one. */
   Notification?: typeof globalThis.Notification | undefined;
+  /** Whether the page is a secure context (https or localhost); the browser's own answer by default. Notices cannot work without it. */
+  isSecureContext?: boolean | undefined;
   /** Where this device's settings live (the browser's local storage by default). */
   store?: PrefsStore;
 }
@@ -35,7 +37,15 @@ function notificationOf(deps: ReachUiDeps | null): typeof globalThis.Notificatio
   return typeof Notification === 'undefined' ? undefined : Notification;
 }
 
+/** Only an explicit "not secure" counts: a page that cannot say (no such global) is not turned away. */
+function insecure(deps: ReachUiDeps | null): boolean {
+  const secure = deps && 'isSecureContext' in deps ? deps.isSecureContext : typeof isSecureContext === 'boolean' ? isSecureContext : undefined;
+  return secure === false;
+}
+
 function permissionOf(deps: ReachUiDeps | null): ReachPermission {
+  // On plain http beyond localhost, Chrome reports "denied"; the site settings cannot fix that, so it counts as unsupported.
+  if (insecure(deps)) return 'unsupported';
   const ctor = notificationOf(deps);
   if (!ctor) return 'unsupported';
   const p = ctor.permission;

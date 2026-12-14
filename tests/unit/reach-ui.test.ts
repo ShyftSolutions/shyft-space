@@ -136,4 +136,72 @@ describe('wiring through the global Notification (the shape main.ts uses)', () =
     expect(notifyBox.checked).toBe(true);
     expect(notifyBox.disabled).toBe(false);
   });
+
+  describe('a page that is not a secure context (plain http on a LAN address)', () => {
+    function stubDocument() {
+      const el = (): Record<string, unknown> => {
+        const e: Record<string, unknown> = { children: [] as unknown[], style: {}, hidden: false };
+        e.append = (...c: unknown[]) => void (e.children as unknown[]).push(...c);
+        e.setAttribute = () => {};
+        e.removeAttribute = () => {};
+        return e;
+      };
+      vi.stubGlobal('document', { createElement: el, createTextNode: (t: string) => ({ text: t }) });
+    }
+    const initWith = (permission: string, isSecureContext: boolean, start: Partial<ReachPrefs> = {}) => {
+      const data = new Map<string, string>([[REACH_KEY, JSON.stringify(prefs(start))]]);
+      const store: PrefsStore = { get: (k) => data.get(k) ?? null, set: (k, v) => void (v === null ? data.delete(k) : data.set(k, v)) };
+      const notices: unknown[] = [];
+      initReachUi({
+        notice: (t) => void notices.push(t),
+        noticeShown: () => false,
+        reach: { unlockAudio: () => {}, playTest: async () => {} },
+        Notification: { permission, requestPermission: vi.fn() } as unknown as typeof Notification, // only the two members the panel reads
+        isSecureContext,
+        store,
+      });
+      return notices;
+    };
+    const parts = () => {
+      const section = reachSettings() as unknown as { children: { hidden?: boolean; textContent?: string; className?: string; children?: { type?: string; checked?: boolean; disabled?: boolean }[] }[] };
+      return {
+        hint: section.children.find((c) => c.className === 'reach-hint')!,
+        box: section.children[1]!.children!.find((c) => c.type === 'checkbox')!,
+      };
+    };
+
+    it('says it needs https or localhost, even when the browser reports "denied", and keeps the switch off', () => {
+      stubDocument();
+      initWith('denied', false, { notify: true });
+      const { hint, box } = parts();
+      expect(hint.hidden).toBe(false);
+      expect(hint.textContent).toBe('Needs an https or localhost address');
+      expect(box.disabled).toBe(true);
+      expect(box.checked).toBe(false);
+    });
+
+    it('does not show the permission card', () => {
+      const notices = initWith('default', false);
+      offerCard();
+      expect(notices).toHaveLength(0);
+    });
+
+    it('a secure page with "denied" still gets the blocked hint', () => {
+      stubDocument();
+      initWith('denied', true);
+      expect(parts().hint.textContent).toMatch(/^Blocked in this browser/);
+    });
+
+    it('reads the global isSecureContext when none is injected', () => {
+      stubDocument();
+      vi.stubGlobal('isSecureContext', false);
+      initReachUi({
+        notice: () => {},
+        noticeShown: () => false,
+        reach: { unlockAudio: () => {}, playTest: async () => {} },
+        Notification: { permission: 'granted', requestPermission: vi.fn() } as unknown as typeof Notification, // only the two members the panel reads
+      });
+      expect(parts().hint.textContent).toBe('Needs an https or localhost address');
+    });
+  });
 });
