@@ -219,6 +219,12 @@ Desk claims, pod modes and room allow-lists are saved in `data/office-state.json
 file moved to version 2 and every old desk claim was released once; each former holder is told when they next join. With the
 builder it moved to version 3: claims are kept, now named after the desk they belong to.)
 
+Pointing Room sessions are saved in `data/pointing/`, one file per session (`<session id>.json`). A session that has
+ended is kept for its report and deleted 12 hours after it ended. A file the server cannot read is renamed
+`<id>.unreadable-<time>.json` and deleted 12 hours later. A file written by a newer version of the office is left
+untouched (that version tidies it when it runs again), and the server starts without it. The files hold member ids and
+ticket text, so treat `data/pointing/` like the rest of `data/`: delete the folder to forget every session and report.
+
 ## Settings
 
 | Variable | What it does |
