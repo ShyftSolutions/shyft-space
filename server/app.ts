@@ -18,6 +18,7 @@ import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-
 import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
+import { who } from './log-format';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
 import { Helper, type Drafter } from './helper';
@@ -117,6 +118,8 @@ export interface ServerOptions {
   trustProxy?: TrustProxy;
   /** Character lookups per address and minute on the join screen. Default 300. */
   characterIpPerMinute?: number;
+  /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
+  logNames?: boolean;
 }
 
 export interface RunningServer {
@@ -286,6 +289,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
   const startedAt = Date.now();
+  const logNames = opts.logNames ?? true;
   /** Set as the first step of close(): the office is stopping and takes no new work. */
   let draining = false;
 
@@ -980,7 +984,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       send(ws, arena.summary());
       syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
       syncPointing(c);
-      console.log(`+ ${p.name} (${conns.size} online)`);
+      console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
       return;
     }
     if (!conn) return;
@@ -989,7 +993,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     // Over its limit a message is dropped without a reply, as the limited kinds always were.
     const limit = typeof msg.t === 'string' && Object.hasOwn(FLOOD_LIMIT, msg.t) ? FLOOD_LIMIT[msg.t] : 'other';
     if (limit && !within(limit, me.id)) {
-      if (floodLog.ready(`${limit}:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "${limit}" messages; extra ones are dropped`);
+      if (floodLog.ready(`${limit}:${me.id}`)) console.log(`rate limit: ${who(me, logNames)} sent too many "${limit}" messages; extra ones are dropped`);
       return;
     }
 
@@ -1438,7 +1442,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // Call setup only travels between people who are currently linked.
       if (rawLength > MAX_RTC_BYTES) return;
       const rtcFlood = () => {
-        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "rtc" messages; extra ones are dropped`);
+        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${who(me, logNames)} sent too many "rtc" messages; extra ones are dropped`);
       };
       if (!within('rtc', me.id, rawLength)) return rtcFlood();
       if (typeof msg.to !== 'string' || !links.hasLink(me.id, msg.to)) return;
@@ -1516,7 +1520,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     broadcast({ t: 'leave', id: c.p.id });
     broadcastOffice();
     links.update();
-    console.log(`- ${c.p.name} (${conns.size} online)`);
+    console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
   }
 
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
