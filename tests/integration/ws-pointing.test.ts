@@ -275,3 +275,16 @@ describe('report edits', () => {
     await until(() => refusals(B).includes('report-expired'), 'the edit refused after 12 h');
   });
 });
+
+describe('limits', () => {
+  // A report is the largest frame the room sends, so opening one counts against the snapshot limit (6 a minute).
+  it('counts opening a report against the same limit as asking for a snapshot', async () => {
+    const [A] = await session([]);
+    for (let i = 0; i < 6; i++) op(A, { op: 'sync' });
+    await sleep(50);
+    expect(refusals(A)).not.toContain('rate');
+    op(A, { op: 'report', id: '00000000-0000-4000-8000-000000000001' });
+    await until(() => refusals(A).includes('rate'), 'the report refused as too many');
+    expect(refusals(A)).not.toContain('no-report');
+  });
+});

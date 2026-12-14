@@ -382,7 +382,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Jam Room limits, per minute: adding songs is the costly one (it asks the provider for a title). */
   const perMinute = new RateWindow(60_000);
   const JAM_LIMITS = { add: { count: 6 }, other: { count: 20 } } satisfies Record<string, Limit>;
-  /** Pointing Room limits, per minute: ops that make something, comments, snapshots asked for, and everything else. */
+  /** Pointing Room limits, per minute: ops that make something, comments, snapshots and reports asked for (the largest
+   *  frames), and everything else. */
   const POINTING_LIMITS = { edit: { count: 90 }, create: { count: 15 }, comment: { count: 20 }, sync: { count: 6 } } satisfies Record<string, Limit>;
   const POINTING_CREATE = new Set(['new', 'addTask', 'newTag', 'samples']);
   /** "Too many changes" goes to a member at most once every 10 s. */
@@ -1344,7 +1345,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       jam.handle(me.id, msg);
     } else if (msg.t === 'pointing') {
       const op = (msg as { op?: unknown }).op;
-      const kind = op === 'comment' ? 'comment' : op === 'sync' ? 'sync' : typeof op === 'string' && POINTING_CREATE.has(op) ? 'create' : 'edit';
+      const kind = op === 'comment' ? 'comment' : op === 'sync' || op === 'report' ? 'sync' : typeof op === 'string' && POINTING_CREATE.has(op) ? 'create' : 'edit';
       if (!perMinute.take(`pointing-${kind}:${me.id}`, POINTING_LIMITS[kind])) {
         if (pointingRateCooldown.ready(me.id)) send(ws, { t: 'pointingRefused', code: 'rate', text: POINTING_REFUSAL_TEXT.rate });
         return;
