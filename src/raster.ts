@@ -1,7 +1,7 @@
 // Draws one face of a box into a framebuffer with a depth value per pixel: clipped at the near plane, projected, and filled
 // line by line with a perspective-correct texture. The office view and the studio's preview both use it, so a preview pixel
 // is the pixel the office will draw.
-import type { Texture } from './art';
+import { TEX, type Texture } from './art';
 import { ClipScratch, type Cam, type Face } from './mesh3d';
 
 /** The picture being drawn: packed pixels (ABGR), the distance of what was drawn at each pixel, and the size. */
@@ -48,6 +48,85 @@ export function shadeRGB(c: number, f: number, l: Light) {
 
 /** How much light is left at distance `d` tiles. */
 export const fog = (d: number) => Math.max(0.35, 1 / (1 + d * d * 0.01));
+
+/** What the floor and ceiling pass needs: the picture, the camera (position, facing, plane, `K`, horizon row, eye height), and the tiles. */
+export interface FloorPass {
+  pix: Uint32Array;
+  w: number;
+  h: number;
+  px: number;
+  py: number;
+  dirX: number;
+  dirY: number;
+  planeX: number;
+  planeY: number;
+  K: number;
+  horizon: number;
+  eye: number;
+  /** Height of the ceiling above the floor, in tiles. */
+  ceilingZ: number;
+  /** The map size in tiles; the cell lists are `mapW * mapH` long, row by row. Outside the map the fallbacks are used. */
+  mapW: number;
+  mapH: number;
+  floorCells: readonly Texture[];
+  ceilCells: readonly Texture[];
+  floorFallback: Texture;
+  ceilFallback: Texture;
+  light: Light;
+}
+
+/**
+ * Paints the floor (below the horizon) and the ceiling (above it), one horizontal span per row, before walls and furniture.
+ * The same pixels as shading each texel with `shade` (neutral light) or `shadeRGB` (tinted), but with the per-row parts hoisted and
+ * no closure per pixel.
+ */
+export function fillFloorCeiling(p: FloorPass): void {
+  const { pix, w, h, px, py, eye, horizon, mapW, mapH, light } = p;
+  const rdx0 = p.dirX - p.planeX, rdy0 = p.dirY - p.planeY;
+  const rdx1 = p.dirX + p.planeX, rdy1 = p.dirY + p.planeY;
+  const plain = isNeutral(light);
+  const lr = light.r, lg = light.g, lb = light.b;
+  const mask = TEX - 1;
+  for (let y = 0; y < h; y++) {
+    const dy = y + 0.5 - horizon;
+    if (dy === 0) continue;
+    const floor = dy > 0;
+    const rowDist = floor ? (p.K * eye) / dy : (p.K * (p.ceilingZ - eye)) / -dy;
+    const cells = floor ? p.floorCells : p.ceilCells;
+    const fallback = floor ? p.floorFallback : p.ceilFallback;
+    const stepX = (rowDist * (rdx1 - rdx0)) / w, stepY = (rowDist * (rdy1 - rdy0)) / w;
+    let fx = px + rowDist * rdx0, fy = py + rowDist * rdy0;
+    const f = fog(rowDist);
+    const row = y * w;
+    if (plain) {
+      for (let x = 0; x < w; x++) {
+        const cx = Math.floor(fx), cy = Math.floor(fy);
+        const t = ((fy - cy) * TEX) & mask, s = ((fx - cx) * TEX) & mask;
+        const tex = cx >= 0 && cy >= 0 && cx < mapW && cy < mapH ? cells[cy * mapW + cx] : fallback;
+        const c = tex.data[t * TEX + s];
+        const r = (c & 255) * f, g = ((c >>> 8) & 255) * f, b = ((c >>> 16) & 255) * f;
+        pix[row + x] = 0xff000000 | (b << 16) | (g << 8) | r;
+        fx += stepX;
+        fy += stepY;
+      }
+    } else {
+      const lose = 1 - f;
+      const fr = light.fr * lose, fg = light.fg * lose, fb = light.fb * lose;
+      for (let x = 0; x < w; x++) {
+        const cx = Math.floor(fx), cy = Math.floor(fy);
+        const t = ((fy - cy) * TEX) & mask, s = ((fx - cx) * TEX) & mask;
+        const tex = cx >= 0 && cy >= 0 && cx < mapW && cy < mapH ? cells[cy * mapW + cx] : fallback;
+        const c = tex.data[t * TEX + s];
+        const r = Math.min(255, (c & 255) * f * lr + fr);
+        const g = Math.min(255, ((c >>> 8) & 255) * f * lg + fg);
+        const b = Math.min(255, ((c >>> 16) & 255) * f * lb + fb);
+        pix[row + x] = 0xff000000 | (b << 16) | (g << 8) | r;
+        fx += stepX;
+        fy += stepY;
+      }
+    }
+  }
+}
 
 // Room reused by every face, so drawing a face makes no arrays. A face has four corners and the cut at the near plane adds at most one.
 const scratch = new ClipScratch();

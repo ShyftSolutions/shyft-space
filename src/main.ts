@@ -53,7 +53,8 @@ import { setSeason } from './surfaces';
 import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
-import { createPerfHud, perfRequested } from './perf-hud';
+import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
 
@@ -75,6 +76,14 @@ const chatLog = $('chatLog');
 
 const renderer2d = new Renderer2D();
 const raycaster = new Raycaster();
+// First person: the raycaster's small picture is its own canvas under #game, stretched by CSS with no smoothing (see style.css). #game
+// then carries only what is drawn over it (name tags, minimap, effects) and the pointer events, so the picture is never redrawn into
+// a device-pixel canvas. Hidden in the top-down view.
+const view3d = raycaster.canvas;
+view3d.id = 'view3d';
+view3d.hidden = true;
+view3d.setAttribute('aria-hidden', 'true');
+canvas.before(view3d);
 const buildBtn = $<HTMLButtonElement>('buildBtn');
 const net = new Net();
 const media = new MeshTransport();
@@ -1530,6 +1539,7 @@ function render(now: number) {
     refreshCallPanel(); // the desk or room view opens or closes
   }
   pets.frame();
+  if (view3d.hidden !== (mode === '2d')) view3d.hidden = mode === '2d';
   if (mode === '2d') {
     renderer2d.companions = pets.list;
     renderer2d.deskTags = deskTags(hoverDesk);
@@ -1559,8 +1569,7 @@ function render(now: number) {
     const watched = arena.spectateTarget();
     const eyes = (watched && others.get(watched)) || me;
     const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch : 0);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(raycaster.canvas, 0, 0, w, h);
+    ctx.clearRect(0, 0, w, h); // the picture is in #view3d underneath; this canvas holds only the overlay
     // Labels and the minimap are laid out in CSS pixels.
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -1627,6 +1636,11 @@ async function loadUiFont() {
 }
 
 async function start() {
+  // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
+  // the join card. Without either, nothing is created and the frame costs one boolean check.
+  const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
+  if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
+  const perf = perfChoice.on ? createPerfHud() : null;
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -1704,8 +1718,6 @@ async function start() {
 
   let last = performance.now();
   let hudTimer = 0;
-  // `?perf` only: a frame-time readout. Without it the frame costs one boolean check.
-  const perf = perfRequested(location.search) ? createPerfHud() : null;
   const frame = (now: number) => {
     const sinceLast = now - last;
     const dt = Math.min(0.05, sinceLast / 1000);
