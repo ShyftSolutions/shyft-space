@@ -69,8 +69,11 @@ export class PointingEngine {
   private names = new Map<string, string>();
   private live = new Map<string, Live>();
   private ended = new Map<string, Ended>();
-  /** Ids of reports deleted after their 12 h since the start, so an edit or open names the reason (at most 1000 kept). */
-  private expired = new Set<string>();
+  /**
+   * Reports deleted after their 12 h since the start, by id, with their room and the members who took part, so an edit
+   * or open names the reason only to someone who could have opened it (at most 1000 kept).
+   */
+  private expired = new Map<string, { roomId: string; members: Set<string> }>();
   private now: () => number;
   private newId: () => string;
   private lastSweep: number;
@@ -181,7 +184,7 @@ export class PointingEngine {
         return;
       }
       case 'report': {
-        if (this.expired.has(op.id)) return this.refuse(id, 'report-expired');
+        if (this.expired.has(op.id)) return this.refuse(id, this.mayKnowExpired(op.id, roomId, id) ? 'report-expired' : 'no-report');
         const e = this.ended.get(op.id);
         if (!e || e.s.roomId !== roomId || now >= (deleteAt(e.s) ?? 0) || !this.mayOpen(e.s, id)) return this.refuse(id, 'no-report');
         this.deps.send(id, { t: 'pointingReport', report: e.report });
@@ -190,7 +193,9 @@ export class PointingEngine {
       case 'scale':
       case 'columnPoints': {
         if (this.live.get(roomId)?.s.id === op.session) return this.refuse(id, 'not-ended');
-        if (this.expired.has(op.session)) return this.refuse(id, 'report-expired');
+        if (this.expired.has(op.session)) {
+          return this.refuse(id, this.mayKnowExpired(op.session, roomId, id) ? 'report-expired' : 'no-report');
+        }
         const e = this.ended.get(op.session);
         if (!e || e.s.roomId !== roomId) return this.refuse(id, 'no-report');
         const r = applyReportOp(e.s, member, op, now);
@@ -259,8 +264,8 @@ export class PointingEngine {
       if (now < (deleteAt(e.s) ?? 0)) continue;
       this.ended.delete(sid);
       this.deps.store?.remove(sid);
-      this.expired.add(sid);
-      if (this.expired.size > 1000) this.expired.delete(this.expired.values().next().value!);
+      this.expired.set(sid, { roomId: e.s.roomId, members: new Set(e.s.participants.map((p) => p.member)) });
+      if (this.expired.size > 1000) this.expired.delete(this.expired.keys().next().value!);
       touched.add(e.s.roomId);
     }
     for (const roomId of touched) for (const c of this.idsIn(roomId)) this.sendPast(c);
@@ -286,6 +291,12 @@ export class PointingEngine {
 
   private mayOpen(s: PointingSession, id: string): boolean {
     return mayOpenReport(s, this.deps.memberOf(id), this.deps.isAdmin(id));
+  }
+
+  /** Whether `id`, inside `roomId`, could have opened the expired report `sid` (the same rule as {@link mayOpen}). */
+  private mayKnowExpired(sid: string, roomId: string, id: string): boolean {
+    const x = this.expired.get(sid);
+    return !!x && x.roomId === roomId && (this.deps.isAdmin(id) || x.members.has(this.deps.memberOf(id)));
   }
 
   /** Members inside the room, each with the time their earliest tab inside came in. */

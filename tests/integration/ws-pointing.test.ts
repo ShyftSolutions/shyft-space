@@ -4,8 +4,8 @@ import { TIMINGS } from '../../shared/pointing';
 import type { TestClient } from './helpers';
 import { newMemberId } from './helpers';
 import {
-  LOBBY, ROOM, ROOM2, advance, board, bootPointing, connect, enterRoom, notes, pointingText, queueOf, refusals, sleep,
-  snap, tickRoom, until, view, type Booted,
+  LOBBY, MEET_A, ROOM, ROOM2, advance, board, bootPointing, connect, enterRoom, notes, pointingText, publish, queueOf,
+  refusals, sleep, snap, tick, tickRoom, until, view, type Booted,
 } from './pointing-helpers';
 
 // A Pointing Room session over WebSocket: the flow, walking out, host passing and coming back, arena players, tabs,
@@ -273,6 +273,36 @@ describe('report edits', () => {
     await advance(b, TIMINGS.RETENTION_MS);
     op(B, { op: 'scale', session: id, scale: 'powers_of_2' });
     await until(() => refusals(B).includes('report-expired'), 'the edit refused after 12 h');
+  });
+
+  it('names an expired report only to someone who could have opened it, in its own room', async () => {
+    b = await bootPointing();
+    const A = await join('Ana');
+    expect((await publish(b.server.port, A, (l) => { tick('meet-b')(l); tick('meet-a')(l); })).status).toBe(200);
+    await enterRoom(A);
+    op(A, { op: 'new' });
+    await until(() => board(A)?.me === 'p1', 'Ana’s session');
+    const B = await join('Ben');
+    await enterRoom(B);
+    await advance(b, TIMINGS.JOIN_DWELL_MS);
+    await until(() => board(B)?.me === 'p2', 'Ben listed');
+    op(A, { op: 'samples' });
+    op(A, { op: 'start' });
+    await until(() => turn(B) === 'p2', 'Ben’s turn');
+    op(A, { op: 'end' });
+    await until(() => A.all('pointingReport').length === 1, 'the report');
+    const id = A.all('pointingReport')[0].report.id;
+    const O = await join('Oli');
+    await enterRoom(O);
+    const Q = await join('Quinn');
+    await enterRoom(Q, MEET_A);
+    await advance(b, TIMINGS.RETENTION_MS);
+    for (const c of [A, O, Q]) op(c, { op: 'report', id });
+    await until(() => [A, O, Q].every((c) => refusals(c).length === 1), 'three refusals');
+    expect([A, O, Q].map((c) => refusals(c)[0])).toEqual(['report-expired', 'no-report', 'no-report']);
+    for (const c of [O, Q]) op(c, { op: 'scale', session: id, scale: 'linear' });
+    await until(() => [O, Q].every((c) => refusals(c).length === 2), 'the edits refused');
+    expect([O, Q].map((c) => refusals(c)[1])).toEqual(['no-report', 'no-report']);
   });
 });
 
