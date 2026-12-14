@@ -37,11 +37,12 @@ export interface Booted {
 }
 
 /** Starts a server with a fake Pointing clock and a fast tick. Pass `dataDir` and `clock` to restart on the same data. */
-export async function bootPointing(opts: Partial<ServerOptions> & { clock?: Clock } = {}): Promise<Booted> {
-  const clock: Clock = opts.clock ?? { now: 1_800_000_000_000, advance(ms) { this.now += ms; } };
-  const dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-pointing-'));
+export async function bootPointing(opts: Partial<ServerOptions> & { pointingClock?: Clock } = {}): Promise<Booted> {
+  const { pointingClock, ...rest } = opts;
+  const clock: Clock = pointingClock ?? { now: 1_800_000_000_000, advance(ms) { this.now += ms; } };
+  const dataDir = rest.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-pointing-'));
   const server = await startTestServer({
-    publishCooldownMs: 0, pointingTimings: { tickMs: 10 }, pointingNow: () => clock.now, ...opts, dataDir,
+    publishCooldownMs: 0, pointingTimings: { tickMs: 10 }, pointingNow: () => clock.now, ...rest, dataDir,
   });
   return { server, clock, dataDir };
 }
