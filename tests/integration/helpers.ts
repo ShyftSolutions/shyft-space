@@ -21,6 +21,8 @@ export interface TestClient {
   at(x: number, y: number): void;
   /** Resolves with the next not-yet-consumed message of type `t` matching `pred`. */
   next<T extends ServerMsg['t']>(t: T, pred?: (m: Extract<ServerMsg, { t: T }>) => boolean, timeoutMs?: number): Promise<Extract<ServerMsg, { t: T }>>;
+  /** Every message received so far, in order. */
+  log(): readonly ServerMsg[];
   /** Every message of type `t` received so far. */
   all<T extends ServerMsg['t']>(t: T): Extract<ServerMsg, { t: T }>[];
   /** The latest link set the server sent this client. */
@@ -101,6 +103,7 @@ export async function connectClient(
         }
         return undefined;
       }, timeoutMs, `message ${t}`),
+    log: () => log,
     all: (t) => log.filter((m) => m.t === t) as never,
     links: () => latest,
     untilLinks: (pred, timeoutMs = 2000) => waitFor(() => (pred(latest) ? true : undefined), timeoutMs, 'links to match').then(() => {}),
