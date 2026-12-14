@@ -143,6 +143,8 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** On close, how long pages get to answer the goodbye before they are cut (well inside the 10 s the process allows). */
+const CLOSE_GRACE_MS = 2000;
 /** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
 const frameBytes = (raw: RawData) =>
   Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw instanceof ArrayBuffer ? raw.byteLength : raw.length;
@@ -354,6 +356,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
     if (urlPath.startsWith('/api/')) {
+      // While stopping, reads still answer; a change would come after the last save and be lost.
+      if (draining && req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: 'restarting' }));
+        return;
+      }
       void handleApi(req, res, new URL(req.url ?? '/', 'http://x'), apiContext);
       return;
     }
@@ -381,6 +388,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const allowedOrigins = opts.allowedOrigins ?? [];
   const refusedOrigins = new Set<string>();
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
+    if (draining) return done(false, 503); // the office is stopping: the page reconnects to the next process
     const origin = info.req.headers.origin;
     const host = info.req.headers.host;
     if (originAllowed(origin, host, allowedOrigins)) return done(true);
@@ -803,6 +811,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     ws.on('error', (err) => console.warn('socket error:', err.message));
 
     ws.on('message', (raw) => {
+      if (draining) return; // after the last save nothing is applied or answered
       let msg: ClientMsg;
       try {
         msg = JSON.parse(String(raw));
@@ -1515,6 +1524,44 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }), opts.pingMs ?? 5000);
   pinger.unref();
 
+  /**
+   * Stops the office. From the first line it takes no new work: new sockets and API writes get 503, socket messages
+   * are dropped, so nothing is confirmed that the save below does not keep. Then the saves, in the order they always
+   * ran; then every page gets close code 1012 (it reconnects to the next process); after at most 2 s the pages that did
+   * not answer are cut, and so is any HTTP request still open (an item-helper draft waiting on its service).
+   */
+  let closing: Promise<void> | undefined;
+  async function shutDown(): Promise<void> {
+    draining = true;
+    links.stop();
+    store?.flush(false); // the last attempt
+    clearInterval(pinger);
+    clearInterval(pruner);
+    clearInterval(arenaTimer);
+    clearInterval(jamTimer);
+    pointing.close(); // the last saves (later ones are ignored), then the clock stops
+    clearInterval(pointingTimer);
+    clearInterval(seasonTimer);
+    clearInterval(moveLogTimer);
+    logMoveRefused(true);
+    const open = [...wss.clients];
+    for (const ws of open) ws.close(1012, 'office restarting');
+    await new Promise<void>((resolve) => {
+      const grace = setTimeout(resolve, CLOSE_GRACE_MS);
+      const check = () => {
+        if (open.every((ws) => ws.readyState === WebSocket.CLOSED)) {
+          clearTimeout(grace);
+          resolve();
+        }
+      };
+      for (const ws of open) ws.once('close', check);
+      check();
+    });
+    for (const ws of wss.clients) ws.terminate();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => wss.close(() => server.close(() => resolve())));
+  }
+
   return new Promise((resolve, reject) => {
     // The WebSocket server re-emits the HTTP server's errors (listen failures included) and would throw
     // them if nobody listened, so listen there.
@@ -1536,23 +1583,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         linkStats: () => links.stats(),
         moveStats: () => ({ ...moveRefused }),
         pointingStats: () => pointing.stats(),
-        close: () =>
-          new Promise<void>((done) => {
-            draining = true;
-            links.stop();
-            store?.flush(false); // the last attempt
-            clearInterval(pinger);
-            clearInterval(pruner);
-            clearInterval(arenaTimer);
-            clearInterval(jamTimer);
-            pointing.close(); // the last saves (later ones are ignored), then the clock stops
-            clearInterval(pointingTimer);
-            clearInterval(seasonTimer);
-            clearInterval(moveLogTimer);
-            logMoveRefused(true);
-            for (const ws of wss.clients) ws.terminate();
-            wss.close(() => server.close(() => done()));
-          }),
+        close: () => (closing ??= shutDown()),
       });
     });
   });
