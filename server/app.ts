@@ -108,6 +108,10 @@ export interface ServerOptions {
    * has no switch. The shared test helper turns this off, since most tests stand people where they need them with a jump.
    */
   moveSpeedCheck?: boolean;
+  /** The office's version, shown by `/health` (package.json `version` in production). Default `0.0.0`. */
+  version?: string;
+  /** The build's commit, shown by `/health` as `commit` (APP_REVISION). Default `unknown`. */
+  revision?: string;
 }
 
 export interface RunningServer {
@@ -274,6 +278,28 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const ice = opts.ice ?? [{ urls: 'stun:stun.l.google.com:19302' }];
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
+  const startedAt = Date.now();
+  /** Set as the first step of close(): the office is stopping and takes no new work. */
+  let draining = false;
+
+  /**
+   * `/health` (the process answers) and `/ready` (it takes new people; 503 once it is stopping), for the container
+   * platform's probes. Read from memory only, never cached.
+   */
+  function serveProbe(name: 'health' | 'ready', req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD' }).end();
+      return;
+    }
+    const body =
+      name === 'health'
+        ? { ok: true, version: opts.version ?? '0.0.0', commit: opts.revision ?? 'unknown', uptime_s: Math.floor((Date.now() - startedAt) / 1000) }
+        : draining
+          ? { ok: false, draining: true }
+          : { ok: true };
+    res.writeHead(name === 'ready' && draining ? 503 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
+  }
 
   /** Serves the sprite index, valid sheets, the guide template and the format doc. Nothing else. */
   function serveSprites(name: string, res: http.ServerResponse) {
@@ -323,6 +349,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(400).end(); // malformed percent-encoding
       return;
     }
+    // Before every other route: the page fallback below answers any path.
+    if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
     if (urlPath.startsWith('/api/')) {
@@ -1510,6 +1538,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         pointingStats: () => pointing.stats(),
         close: () =>
           new Promise<void>((done) => {
+            draining = true;
             links.stop();
             store?.flush(false); // the last attempt
             clearInterval(pinger);
