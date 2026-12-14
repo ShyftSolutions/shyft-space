@@ -443,7 +443,11 @@ async function main() {
       const state = await settled();
       if (mode === '3d') {
         const mw = world.w * 4 + 6, mh = world.h * 4 + 6;
-        const box = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
+        // The map hangs under the top bar (the same rule as minimapOrigin in src/hudLayout.ts): its frame starts 8 px under the bar,
+        // 13 px from the right edge for the frame (16 for the picture); with no bar shown it is at the top, 13 px down.
+        const bar = state.pieces.filter((p) => p.id === '#modes' || p.id === '#viewToggle').map((p) => p.box);
+        const barBottom = bar.length ? Math.max(...bar.map((b) => b.y + b.h)) : 0;
+        const box = { x: state.viewport.w - mw - 13, y: barBottom > 0 ? barBottom + 8 : 13, w: mw, h: mh };
         state.pieces.push({ id: 'minimap', box, fullScreen: false, beneath: false });
         for (const p of state.pieces) if (p.id !== 'minimap' && !p.beneath && Math.max(p.box.x, box.x) < Math.min(p.box.x + p.box.w, box.x + box.w) && Math.max(p.box.y, box.y) < Math.min(p.box.y + p.box.h, box.y + box.h)) state.pairTop[[p.id, 'minimap'].sort().join('|')] = p.id; // drawn on the canvas: always under the page
       }
