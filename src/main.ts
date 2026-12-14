@@ -1286,7 +1286,12 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle', 'topright']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+  // The bar's box is read as soon as the bar changes size (an observer runs after layout, so this forces none): the map never waits for the next step.
+  new ResizeObserver(() => {
+    measureTopBar();
+    measureGate.invalidate();
+  }).observe($('topright'));
 }
 
 /** The top bar's box (CSS pixels), read in the measure step and when the view changes; the first-person map hangs under it. */
