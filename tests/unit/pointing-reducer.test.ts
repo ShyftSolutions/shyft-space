@@ -328,7 +328,7 @@ describe('ops', () => {
     s = ok(s, C, { op: 'comment', task: k1, text: 'one' });
     const r = applyOp(s, OUT, { op: 'detail', task: k1 }, 5);
     expect(r.s).toBe(s);
-    expect(r.effects.detail).toMatchObject({ task: k1, description: '', comments: [{ text: 'one', name: 'Cy' }] });
+    expect(r.effects.detail).toMatchObject({ task: k1, description: '', extra: { estimate: '', project: '', assignee: '' }, comments: [{ text: 'one', name: 'Cy' }] });
     expect(JSON.stringify(r.effects.detail)).not.toContain('cy"');
     expect(applyOp(s, OUT, { op: 'detail', task: 't999' }, 5).refused).toBe('no-such-task');
     expect(applyOp(s, OUT, { op: 'sync' }, 5)).toEqual({ s, effects: {} });
@@ -390,15 +390,18 @@ describe('addImported', () => {
     const s = ready();
     const r = addImported(deepFreeze(s), 'ana', [{ key: 'I-1', title: 'Imported', description: 'd' }, { key: '', title: 'x' }, 5]);
     expect(r.refused).toBeUndefined();
-    expect(r.added).toBe(1);
+    expect(r).toMatchObject({ added: 1, skipped: 2, truncated: 0 });
     expect(queue(r.s).at(-1)).toMatchObject({ key: 'I-1', title: 'Imported', description: 'd', tag: 'ready-for-dev' });
     expect(addImported(s, 'ben', [{ key: 'I', title: 'T' }]).refused).toBe('not-host');
     expect(addImported(s, 'walt', [{ key: 'I', title: 'T' }]).refused).toBe('not-listed');
     const many = Array.from({ length: 600 }, (_, i) => ({ key: `I-${i}`, title: `T${i}` }));
     const big = addImported(s, 'ana', many);
     expect(big.s.tasks).toHaveLength(LIMITS.tasks);
-    expect(big.added).toBe(LIMITS.tasks - 5);
-    expect(addImported(big.s, 'ana', many).refused).toBe('task-cap');
+    expect(big).toMatchObject({ added: LIMITS.tasks - 5, skipped: 0, truncated: 600 - (LIMITS.tasks - 5) });
+    const full = addImported(big.s, 'ana', [...many.slice(0, 3), { key: '', title: '' }]);
+    expect(full).toMatchObject({ added: 0, skipped: 1, truncated: 3 });
+    expect(full.refused).toBeUndefined();
+    expect(full.s).toBe(big.s);
   });
 });
 
@@ -415,6 +418,6 @@ describe('displayNames and refusal texts', () => {
 
   it('has a plain-words line for every refusal', () => {
     for (const text of Object.values(REFUSAL_TEXT)) expect(text.length).toBeGreaterThan(5);
-    expect(REFUSAL_TEXT['not-listed']).toBe('You join the session after 3 seconds in the room.');
+    expect(REFUSAL_TEXT['not-listed']).toBe(`You join the session after ${TIMINGS.JOIN_DWELL_MS / 1000} seconds in the room.`);
   });
 });

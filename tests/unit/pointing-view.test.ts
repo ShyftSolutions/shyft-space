@@ -50,6 +50,7 @@ describe('viewOf', () => {
     expect(text).not.toContain('secret words');
     expect(v.tasks[0]).toMatchObject({ key: 'K-1', title: 'One', comments: 1, tag: 'ready-for-dev' });
     expect(v.tasks[0]).not.toHaveProperty('description');
+    expect(v.tasks[0]).not.toHaveProperty('extra');
     expect(v.head).toMatchObject({ host: 'p1', hostHome: 'p1', turn: null, lastPlaced: null, stackMode: true });
     expect(v.participants.map((p) => [p.pid, p.name])).toEqual([
       ['p1', 'Ana'],

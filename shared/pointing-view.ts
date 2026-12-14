@@ -1,5 +1,5 @@
 // What a browser inside the Pointing Room may see of a session: participant keys and office names, never member ids,
-// and tasks without their descriptions (those travel on demand). The server sends a snapshot once, then patches.
+// and tasks without their descriptions and extra fields (those travel on demand). The server sends a snapshot once, then patches.
 
 import {
   type Column,
@@ -42,7 +42,8 @@ export interface ViewParticipant {
   player?: string;
 }
 
-export type ViewTask = Omit<Task, 'description'> & { comments: number };
+/** A task on the board: no description and no estimate, project or assignee (those come with `detail`). */
+export type ViewTask = Omit<Task, 'description' | 'extra'> & { comments: number };
 
 export interface PointingView {
   head: ViewHead;
@@ -112,9 +113,10 @@ export function viewOf(s: PointingSession, players?: ReadonlyMap<Pid, string>): 
     columns: [...s.columns].sort((a, b) => a.order - b.order).map((c) => defined({ ...c })),
     tags: s.tags.map((t) => ({ ...t })),
     tasks: [...s.tasks].sort(byId).map((t) => {
-      const { description: _skip, ...rest } = t;
-      void _skip;
-      return defined<ViewTask>({ ...rest, extra: { ...t.extra }, comments: counts.get(t.id) ?? 0 });
+      const { description: _d, extra: _e, ...rest } = t;
+      void _d;
+      void _e;
+      return defined<ViewTask>({ ...rest, comments: counts.get(t.id) ?? 0 });
     }),
   };
 }

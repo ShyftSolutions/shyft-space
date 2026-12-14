@@ -1,6 +1,9 @@
 import type { DeskLook, DeskLookError } from './desk-look';
 import type { CustomObject } from './objects';
 import type { Season } from './season';
+import type { Comment, Pid, PointingOp, RefusalCode, TaskExtra } from './pointing';
+import type { PastSummary, PointingReport } from './pointing-report';
+import type { PointingPatch, PointingView } from './pointing-view';
 import type { CareAction, CareTarget, CompanionError, PetColor, PetKind, PetView, PlantKind, PlantView } from './pets';
 
 /** The light index of a studio item: enough to list it; the full design comes from `GET /api/items`. */
@@ -205,6 +208,8 @@ export type ClientMsg =
   | { t: 'plant'; op: 'rename'; id: string; name: string }
   /** Look after a pet (by its owner's member id) or a plant; anyone standing next to it. */
   | { t: 'care'; target: CareTarget; action: CareAction }
+  /** Pointing Room: one op on the board of the room the sender stands in (shared/pointing.ts `checkOp`). */
+  | PointingClientMsg
   | ({ t: 'admin' } & AdminOp);
 
 export type ServerMsg =
@@ -280,6 +285,8 @@ export type ServerMsg =
   /** Jam Room state, to the room's listeners only. `room: null` is sent once to someone who has just stopped being one. */
   | JamState
   | { t: 'jamNote'; text: string }
+  /** Pointing Room messages, to people inside the room only (see PointingServerMsg). */
+  | PointingServerMsg
   /** The look of every claimed desk that has one, by desk id: the full map, to everyone. */
   | { t: 'deskLooks'; looks: Record<string, DeskLook> }
   /** Why a `deskLook` was not saved; only to the sender. */
@@ -378,3 +385,31 @@ export type JamState =
       /** Names, in join order. */
       listeners: string[];
     };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pointing Room
+
+export type PointingClientMsg = { t: 'pointing' } & PointingOp;
+
+/**
+ * The board of the Pointing Room the reader stands in. `room: null` is sent once to someone who has just left it.
+ * `me` is the reader's own participant key, null until they are on the list (after a short stay inside); `seq` counts
+ * the session's patches, so a gap is noticed and answered with a `sync`. `session` is null while the room has none.
+ */
+export type PointingState =
+  | { t: 'pointing'; room: null }
+  | { t: 'pointing'; room: string; roomName: string; me: Pid | null; seq: number; session: PointingView | null };
+
+export type PointingServerMsg =
+  | PointingState
+  /** This room's ended sessions within their 12 h that the reader may open; per person. */
+  | { t: 'pointingPast'; past: PastSummary[] }
+  | { t: 'pointingPatch'; seq: number; patch: PointingPatch }
+  /** A ticket's description, extra fields and comments, for the asker only. */
+  | { t: 'pointingDetail'; task: string; description: string; extra: TaskExtra; comments: Comment[] }
+  | { t: 'pointingComment'; task: string; comment: Comment }
+  /** An ended session's report; it carries its session id, so an open report is replaced only by its own. */
+  | { t: 'pointingReport'; report: PointingReport }
+  | { t: 'pointingRefused'; code: RefusalCode; text: string }
+  /** A plain-words line for everyone inside (host passed or back, the room stopped being a Pointing Room). */
+  | { t: 'pointingNote'; text: string };

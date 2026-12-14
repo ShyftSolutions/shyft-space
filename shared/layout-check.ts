@@ -17,7 +17,8 @@ export type ProblemCode =
   | 'bad-merge'
   | 'item-orphan'
   | 'item-limit'
-  | 'too-many-objects';
+  | 'too-many-objects'
+  | 'jam-and-pointing';
 
 export interface Problem {
   code: ProblemCode;
@@ -97,6 +98,9 @@ export function checkLayout(layout: Layout, catalog: Catalog = currentCatalog(),
   for (let i = 0; i < layout.rooms.length; i++) {
     const a = layout.rooms[i];
     if (!a.name.trim()) problems.push({ code: 'bad-name', message: 'A room needs a name.', tiles: rectTiles(a.rects, 1) });
+    if (a.jam && a.pointing) {
+      problems.push({ code: 'jam-and-pointing', message: 'A room can be a Jam Room or a Pointing Room, not both.', tiles: rectTiles(a.rects) });
+    }
     for (let j = i + 1; j < layout.rooms.length; j++) {
       // A private room may sit inside an open area (the lobby, the open office); two of a kind may not overlap.
       if (a.private !== layout.rooms[j].private) continue;

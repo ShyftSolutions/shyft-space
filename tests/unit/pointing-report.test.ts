@@ -4,6 +4,7 @@ import { parseCsv } from '../../shared/pointing-csv';
 import {
   deleteAt,
   mayOpenReport,
+  pastSummary,
   reportCsv,
   reportFileName,
   reportOf,
@@ -84,6 +85,14 @@ describe('reportOf', () => {
     expect(r.stats).toEqual({ durationMs: 3_600_000, totalPoints: 13, tasksPointed: 6, participants: 3 });
     expect(r.deleteAt).toBe(END + TIMINGS.RETENTION_MS);
     expect(deleteAt(ended())).toBe(END + TIMINGS.RETENTION_MS);
+  });
+
+  it('gives a past-sessions line with its id, times, tickets pointed and points; none before End', () => {
+    const s = ended();
+    expect(pastSummary(reportOf(s))).toEqual({ id: s.id, endedAt: END, deleteAt: END + TIMINGS.RETENTION_MS, tasks: 6, points: 13 });
+    const live = { ...s };
+    delete live.endedAt;
+    expect(pastSummary(reportOf(live))).toBeNull();
   });
 
   it('tasks carry column, points, tag, comments and the Jira link; leftovers are listed', () => {
