@@ -1,51 +1,73 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { startServer } from './app';
+import { startServer, type RunningServer } from './app';
+import { readConfig } from './config';
 import { drafterFromEnv } from './helper';
-import { parseAllowedOrigins } from './origin';
+import { formatStartLine } from './log-format';
 
-const ice: { urls: string | string[]; username?: string; credential?: string }[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-];
-if (process.env.TURN_URL) {
-  ice.push({ urls: process.env.TURN_URL, username: process.env.TURN_USER, credential: process.env.TURN_PASS });
+/** A setting that cannot work, a saved file from a newer build, a port in use: say why in one line and stop. */
+function cannotStart(why: string): never {
+  console.error(`Shyft Office server could not start: ${why}`);
+  process.exit(1);
 }
 
-const helper = drafterFromEnv();
-// OFFICE_FAKE_DATE starts the server's clock at that date and time and lets it run on normally (for checking seasons and daylight).
-const fake = process.env.OFFICE_FAKE_DATE ? Date.parse(process.env.OFFICE_FAKE_DATE) : NaN;
-if (process.env.OFFICE_FAKE_DATE && Number.isNaN(fake)) throw new Error(`OFFICE_FAKE_DATE is not a date: ${process.env.OFFICE_FAKE_DATE}`);
-const hemisphere = process.env.OFFICE_HEMISPHERE === 'south' ? 'south' : 'north';
+// Installed first: as process 1 in a container a signal nobody listens for is ignored, even while the office starts.
+// Before the office runs there is nothing to save. After, desk claims are saved a moment after they change, so
+// close() writes them out and says goodbye to every page; if that hangs, the process still ends within 10 s.
+let server: RunningServer | undefined;
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (!server) process.exit(0);
+    if (stopping) process.exit(1); // a second signal: stop now
+    stopping = true;
+    setTimeout(() => process.exit(1), 10_000).unref();
+    void server.close().then(() => process.exit(0));
+  });
+}
+
 const root = path.resolve(import.meta.dirname, '..');
-let server: Awaited<ReturnType<typeof startServer>>;
+const read = readConfig(process.env, root);
+if (!read.ok) cannotStart(read.errors.join('; '));
+const config = read.config;
+
+// The data folder must exist and take writes. A real write, not an access check: that passes for root and is wrong
+// on some volumes.
+try {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  const probe = path.join(config.dataDir, `.write-check-${process.pid}`);
+  fs.writeFileSync(probe, '');
+  fs.rmSync(probe);
+} catch (err) {
+  cannotStart(`the data folder ${config.dataDir} cannot be written (${(err as Error).message})`);
+}
+
+const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
+const helper = drafterFromEnv();
 try {
   server = await startServer({
-    port: Number(process.env.PORT ?? 3001),
+    port: config.port,
     distDir: path.join(root, 'dist'),
-    dataDir: path.join(root, 'data'),
-    spritesDir: path.join(root, 'sprites'),
-    adminToken: process.env.ADMIN_TOKEN,
-    allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
-    ice,
+    dataDir: config.dataDir,
+    spritesDir: config.spritesDir,
+    adminToken: config.adminToken,
+    allowedOrigins: config.allowedOrigins,
+    ice: config.ice,
+    trustProxy: config.trustProxy,
+    logNames: config.logNames,
+    version,
+    revision: config.revision,
     // The item helper is only available when an admin has set ITEM_AI_KEY (see README, Furnishing the office).
     drafter: helper.drafter,
     helperTimeoutMs: helper.timeoutMs,
-    clock: { startAt: Number.isNaN(fake) ? undefined : fake, hemisphere },
+    clock: { startAt: config.fakeDate, hemisphere: config.hemisphere },
   });
 } catch (err) {
-  // A saved file from a newer build, a port in use: say why in one line and stop.
-  console.error(`Shyft Office server could not start: ${(err as Error).message}`);
-  process.exit(1);
+  cannotStart((err as Error).message);
 }
-console.log(`Shyft Office server on http://localhost:${server.port}`);
+console.log(formatStartLine(config, { port: server.port, version, helper: Boolean(helper.drafter) }));
 
 // Once the office is running, an unexpected error is logged and the office keeps serving: nothing would restart it.
 // (Here and not in startServer: tests start many servers in one process and must still see real errors.)
 process.on('uncaughtException', (err) => console.error('Unexpected error (the office keeps running):', err));
 process.on('unhandledRejection', (reason) => console.error('Unhandled promise rejection (the office keeps running):', reason));
-
-// Desk claims are saved a moment after they change: write them out before stopping.
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
-    void server.close().then(() => process.exit(0));
-  });
-}
