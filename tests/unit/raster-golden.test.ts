@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Texture } from '../../src/art';
 import { makeCam, visibleFaces, type Face } from '../../src/mesh3d';
-import { fillFace, NEUTRAL_LIGHT, type Light, type Target } from '../../src/raster';
+import { fillFace, fog, isNeutral, NEUTRAL_LIGHT, shade, shadeRGB, type Light, type Target } from '../../src/raster';
 
 const W = 96, H = 72, PLANE = 0.66, K = W / (2 * PLANE);
 
@@ -92,6 +92,94 @@ describe('3D face path, golden buffers', () => {
       if (process.env.RECORD_GOLDEN) console.log('GOLDEN', JSON.stringify(name), JSON.stringify(got));
       expect(got.drawn).toBeGreaterThan(300); // the scene is really on screen
       expect(got).toEqual(GOLDEN[name]);
+    });
+  }
+});
+
+// ---- Floor and ceiling rows ---------------------------------------------------------------------------------------------------
+// The first-person view paints the floor and the ceiling one horizontal span per row before the walls. `floorCeilingRef` is that pass
+// exactly as the view wrote it (a per-pixel `lit` closure, `fog` per row); the hashes below were recorded from it. The view's pass
+// must give these same pixels.
+const TILE = 32;
+const MAP = { w: 12, h: 10 };
+const FLOOR_CELLS = Array.from({ length: MAP.w * MAP.h }, (_, i) => texture(100 + (i % 7)));
+const CEIL_CELLS = Array.from({ length: MAP.w * MAP.h }, (_, i) => texture(200 + (i % 5)));
+const FLOOR_OUT = texture(300);
+const CEIL_OUT = texture(301);
+const CEILING_Z = 1.4;
+
+interface FloorPose { x: number; y: number; a: number; eye: number; horizon: number }
+const FLOOR_POSES: Record<string, FloorPose> = {
+  level: { x: 6.3, y: 5.2, a: 0.4, eye: 0.5, horizon: H / 2 },
+  'jump eye height': { x: 6.3, y: 5.2, a: 0.4, eye: 0.93, horizon: H / 2 },
+  'looking up': { x: 2.1, y: 8.7, a: -2.2, eye: 0.5, horizon: H / 2 + 22 },
+  'looking down, off the map edge': { x: 0.4, y: 0.6, a: Math.PI * 1.25, eye: 0.62, horizon: H / 2 - 20 },
+  'far fog, horizon near the top': { x: 9.5, y: 2.5, a: 2.9, eye: 0.5, horizon: 6.5 },
+};
+
+function floorCeilingRef(pix: Uint32Array, pose: FloorPose, light: Light) {
+  const w = W, h = H;
+  const px = pose.x, py = pose.y, eye = pose.eye, horizon = pose.horizon;
+  const dirX = Math.cos(pose.a), dirY = Math.sin(pose.a);
+  const planeX = -dirY * PLANE, planeY = dirX * PLANE;
+  const plain = isNeutral(light);
+  const lit = (c: number, f: number) => (plain ? shade(c, f) : shadeRGB(c, f, light));
+  const rdx0 = dirX - planeX, rdy0 = dirY - planeY;
+  const rdx1 = dirX + planeX, rdy1 = dirY + planeY;
+  const floorRow = (y: number, rowDist: number, cells: Texture[], fallback: Texture) => {
+    const stepX = (rowDist * (rdx1 - rdx0)) / w, stepY = (rowDist * (rdy1 - rdy0)) / w;
+    let fx = px + rowDist * rdx0, fy = py + rowDist * rdy0;
+    const f = fog(rowDist);
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const cx = Math.floor(fx), cy = Math.floor(fy);
+      const t = ((fy - cy) * TILE) & (TILE - 1), s = ((fx - cx) * TILE) & (TILE - 1);
+      const inside = cx >= 0 && cy >= 0 && cx < MAP.w && cy < MAP.h;
+      const tex = inside ? cells[cy * MAP.w + cx] : fallback;
+      pix[row + x] = lit(tex.data[t * TILE + s], f);
+      fx += stepX;
+      fy += stepY;
+    }
+  };
+  for (let y = 0; y < h; y++) {
+    const dy = y + 0.5 - horizon;
+    if (dy > 0) floorRow(y, (K * eye) / dy, FLOOR_CELLS, FLOOR_OUT);
+    else if (dy < 0) floorRow(y, (K * (CEILING_Z - eye)) / -dy, CEIL_CELLS, CEIL_OUT);
+  }
+}
+
+const FOG_TINT: Light = { r: 0.9, g: 1.05, b: 1.2, fr: 120, fg: 90, fb: 160 };
+function floorRun(pose: FloorPose, light: Light) {
+  const pix = new Uint32Array(W * H);
+  floorCeilingRef(pix, pose, light);
+  return { pix: hash(pix) };
+}
+
+const FLOOR_GOLDEN: Record<string, { pix: string }> = {
+  'level, neutral light': { pix: 'ed884105' },
+  'level, tinted light': { pix: 'd42f4bd4' },
+  'jump eye height, neutral light': { pix: '4b57a424' },
+  'jump eye height, tinted light': { pix: '8e865c37' },
+  'looking up, neutral light': { pix: '2bc4ac47' },
+  'looking up, tinted light': { pix: 'f8b7196c' },
+  'looking down, off the map edge, neutral light': { pix: '765a3bf7' },
+  'looking down, off the map edge, tinted light': { pix: '50c98ac4' },
+  'far fog, horizon near the top, neutral light': { pix: '219a0654' },
+  'far fog, horizon near the top, tinted light': { pix: 'f8c90b2' },
+  'level, tint with a fog colour': { pix: 'e665feaa' },
+};
+
+describe('floor and ceiling rows, golden pixels', () => {
+  const cases: [string, FloorPose, Light][] = [];
+  for (const [name, pose] of Object.entries(FLOOR_POSES)) {
+    cases.push([`${name}, neutral light`, pose, NEUTRAL_LIGHT], [`${name}, tinted light`, pose, TINT]);
+  }
+  cases.push(['level, tint with a fog colour', FLOOR_POSES.level, FOG_TINT]);
+  for (const [name, pose, light] of cases) {
+    it(`${name} gives the recorded pixels`, () => {
+      const got = floorRun(pose, light);
+      if (process.env.RECORD_GOLDEN) console.log('FLOORGOLDEN', JSON.stringify(name), JSON.stringify(got));
+      expect(got).toEqual(FLOOR_GOLDEN[name]);
     });
   }
 });
