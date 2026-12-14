@@ -32,6 +32,17 @@ html, body {
   image-rendering: pixelated;
 }
 
+/* First person: the raycaster's own picture (a few hundred pixels wide), stretched to the window under #game with no smoothing. */
+#view3d {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
 [hidden] { display: none !important; }
 
 .panel {
