@@ -34,6 +34,16 @@ function looksLikeSession(v: Record<string, unknown>, fileId: string): v is Reco
   );
 }
 
+/**
+ * Guest member ids (`eph-<n>`) are counted from 1 again on every start, so a saved guest could match whoever is given the
+ * same id next. On load every guest gets a member id no live connection can have: they stay in the session and its
+ * report, but nobody is ever taken for them (a guest's identity does not survive a reconnect either).
+ */
+export function withGuestsLeft(s: PointingSession): PointingSession {
+  if (!s.participants.some((p) => p.guest)) return s;
+  return { ...s, participants: s.participants.map((p) => (p.guest ? { ...p, member: `guest-left:${p.pid}` } : p)) };
+}
+
 export class PointingStore {
   /** Files written since the start (for tests). */
   writes = 0;
@@ -81,7 +91,7 @@ export class PointingStore {
         store.putAside(name, now, 'not a session this version can read');
         continue;
       }
-      const s = parsed as PointingSession;
+      const s = withGuestsLeft(parsed as PointingSession);
       if (s.endedAt !== undefined && now >= s.endedAt + TIMINGS.RETENTION_MS) {
         fs.rmSync(full, { force: true });
         continue;

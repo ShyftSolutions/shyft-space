@@ -5,7 +5,7 @@ import { compileDefault, setWorld } from '../../shared/map';
 import { TIMINGS } from '../../shared/pointing';
 import { newMemberId, type TestClient } from './helpers';
 import {
-  LOBBY, ROOM2, advance, board, bootPointing, connect, enterRoom, queueOf, sleep, tickRoom, until, view, type Booted,
+  LOBBY, ROOM2, advance, board, bootPointing, connect, enterRoom, queueOf, refusals, sleep, tickRoom, until, view, type Booted,
 } from './pointing-helpers';
 
 // Sessions survive a restart; empty rooms end them; reports and unreadable files go after 12 h; newer files are kept.
@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 const op = (c: TestClient, body: Record<string, unknown>) => c.send({ t: 'pointing', ...body } as never);
-async function join(name: string, memberId: string = newMemberId()) {
+async function join(name: string, memberId: string | null = newMemberId()) {
   const c = await connect(b.server.port, name, memberId);
   clients.push(c);
   return c;
@@ -135,6 +135,47 @@ describe('restart', () => {
     const A3 = await join('Ana', ids[0]);
     await enterRoom(A3);
     expect(past(A3)).toEqual([]);
+  });
+});
+
+describe('guests across a restart', () => {
+  // Guest ids are counted from 1 again after a restart, so a saved guest must never match a new guest.
+  it('a new guest after a restart is not taken for a guest of an ended session: no past, report refused', async () => {
+    const [A] = await session([newMemberId()]);
+    const G = await join('Gus', null);
+    await enterRoom(G, ROOM2);
+    await advance(b, TIMINGS.JOIN_DWELL_MS);
+    await until(() => board(G)?.me === 'p2', 'Gus listed');
+    op(A, { op: 'skipPerson', p: 'p1', skipped: false });
+    op(A, { op: 'start' });
+    await until(() => view(A)?.head.startedAt !== undefined, 'started');
+    const id = view(A)!.head.id;
+    op(A, { op: 'end' });
+    await until(() => G.all('pointingReport').length === 1, 'Gus gets the report');
+    await restart();
+    const S = await join('Stranger', null);
+    await enterRoom(S);
+    await until(() => past(S) !== undefined, 'the past list');
+    expect(past(S)).toEqual([]);
+    op(S, { op: 'report', id });
+    await until(() => refusals(S).includes('no-report'), 'the refusal');
+    expect(S.all('pointingReport')).toEqual([]);
+  });
+
+  it('a new guest after a restart joins a live session as a new person, after the short stay', async () => {
+    await session([newMemberId()]);
+    const G = await join('Gus', null);
+    await enterRoom(G, ROOM2);
+    await advance(b, TIMINGS.JOIN_DWELL_MS);
+    await until(() => board(G)?.me === 'p2', 'Gus listed');
+    await restart();
+    const S = await join('Stranger', null);
+    await enterRoom(S);
+    expect(board(S)!.me).toBeNull();
+    await advance(b, TIMINGS.JOIN_DWELL_MS);
+    await until(() => board(S)?.me === 'p3', 'Stranger listed as a new person');
+    expect(view(S)!.participants.find((p) => p.pid === 'p3')?.name).toBe('Stranger');
+    expect(view(S)!.participants.filter((p) => p.name === 'Stranger').map((p) => p.pid)).toEqual(['p3']);
   });
 });
 
