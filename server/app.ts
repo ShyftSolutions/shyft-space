@@ -28,6 +28,9 @@ import { MatchEngine } from './arena';
 import { DESK_LOOK_MESSAGES, clampDeskLook, validateDeskLook, type DeskLookError, type LookDesk } from '../shared/desk-look';
 import { seasonOf } from '../shared/season';
 import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
+import { PointingEngine, type PointingTimings } from './pointing';
+import { PointingStore } from './pointing-store';
+import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
 import { moveAllowed, type Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
 import { ShareRegistry } from './shares';
@@ -94,6 +97,10 @@ export interface ServerOptions {
   jamLookup?: TitleLookup;
   /** The clock Jam Rooms use, in ms; tests drive it. */
   jamNow?: () => number;
+  /** How often Pointing Rooms are ticked; tests shorten it. */
+  pointingTimings?: PointingTimings;
+  /** The clock Pointing Rooms use, in ms; tests drive it. */
+  pointingNow?: () => number;
   /** The office's clock: where it starts (default: now) and which hemisphere the seasons follow. */
   clock?: { startAt?: number; hemisphere?: 'north' | 'south'; now?: () => number; seasonCheckMs?: number };
   /**
@@ -109,6 +116,8 @@ export interface RunningServer {
   linkStats(): { lastMs: number; peakMs: number };
   /** How many moves were refused since the start, by reason: into a wall or furniture, or too far for the time. */
   moveStats(): { wall: number; speed: number };
+  /** Pointing Rooms: how long the last and the slowest clock run took, snapshot board texts built, live sessions. */
+  pointingStats(): { lastTickMs: number; peakTickMs: number; boardBuilds: number; sessions: number };
   close(): Promise<void>;
 }
 
@@ -373,6 +382,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Jam Room limits, per minute: adding songs is the costly one (it asks the provider for a title). */
   const perMinute = new RateWindow(60_000);
   const JAM_LIMITS = { add: { count: 6 }, other: { count: 20 } } satisfies Record<string, Limit>;
+  /** Pointing Room limits, per minute: ops that make something, comments, snapshots asked for, and everything else. */
+  const POINTING_LIMITS = { edit: { count: 90 }, create: { count: 15 }, comment: { count: 20 }, sync: { count: 6 } } satisfies Record<string, Limit>;
+  const POINTING_CREATE = new Set(['new', 'addTask', 'newTag', 'samples']);
+  /** "Too many changes" goes to a member at most once every 10 s. */
+  const pointingRateCooldown = new Cooldown(10_000);
   const within = (what: keyof typeof PER_SECOND, id: string, weight = 0) => perSecond.take(`${what}:${id}`, PER_SECOND[what], weight);
   /** One jump at a time per person. */
   const jumpCooldown = new Cooldown(JUMP_COOLDOWN_MS - 50);
@@ -466,12 +480,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     character: (memberId) => loadCharacter(office.characters, memberId, sprites.index),
     caller: (token) => {
       const c = token ? sessions.get(token) : undefined;
-      return c && { memberId: c.p.memberId, name: c.p.name, isAdmin: c.isAdmin, guest: c.p.memberId.startsWith('eph-'), inMatch: arena.isPlayer(c.p.id) };
+      return c && { memberId: c.p.memberId, name: c.p.name, isAdmin: c.isAdmin, guest: c.p.memberId.startsWith('eph-'), inMatch: arena.isPlayer(c.p.id), playerId: c.p.id };
     },
     buildingEnabled: () => office.buildingEnabled,
     applyPublish: (layout, by) => applyPublish(layout, by),
     publishCooldownMs: opts.publishCooldownMs ?? 2000,
     draftCooldownMs: opts.draftCooldownMs ?? 500,
+    pointingImport: (playerId, rows) => pointing.importRows(playerId, rows),
   };
   const shares = new ShareRegistry();
   const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {
@@ -566,6 +581,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       c.moveFrom = { x, y, at: Date.now() };
       c.allowance = freshAllowance(x, y, Date.now());
       syncJam(c);
+      syncPointing(c);
       send(c.ws, { t: 'teleport', x, y, a, reason: 'arena', ...(back ? { back: true as const } : {}) });
       broadcast({ t: 'state', id, x, y, a, mode: c.p.mode, moving: false }, c.ws);
       if (areaAt(x, y)?.id !== undefined) broadcastOffice();
@@ -575,6 +591,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => {
       links.update();
       syncJamAll(); // players in a match are never listeners
+      syncPointingAll(); // nor Pointing Room participants
     },
     timings: opts.arenaTimings,
     spawns: opts.arenaSpawns,
@@ -610,6 +627,44 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const jamTimer = setInterval(guarded('jam tick', () => jam.tick()), jam.tickMs);
   jamTimer.unref();
+
+  // Pointing Rooms: sessions on disk in data/pointing/, the board only for people inside the room.
+  const pointingNow = opts.pointingNow ?? Date.now;
+  const pointingLoad = PointingStore.load(path.join(dataDir, 'pointing'), pointingNow());
+  const pointing = new PointingEngine({
+    send: sendTo,
+    sendText: (id, text) => {
+      const c = byId.get(id);
+      if (c && c.ws.readyState === WebSocket.OPEN) c.ws.send(text);
+    },
+    nameOf: (id) => byId.get(id)?.p.name ?? 'Someone',
+    memberOf: (id) => byId.get(id)?.p.memberId ?? id,
+    isGuest: (id) => (byId.get(id)?.p.memberId ?? 'eph-').startsWith('eph-'),
+    isAdmin: (id) => !!byId.get(id)?.isAdmin,
+    inArena: (id) => arena.isPlayer(id),
+    rooms: () => new Map(AREAS.filter((a) => a.pointing).map((a) => [a.id, a.name])),
+    now: pointingNow,
+    timings: opts.pointingTimings,
+    store: pointingLoad.store,
+    sessions: pointingLoad.sessions,
+  });
+  /** The Pointing Room a player stands in, if it is one and they are not in a match. */
+  const pointingRoomFor = (c: Conn): string | null => {
+    if (arena.isPlayer(c.p.id)) return null;
+    const area = areaAt(c.p.x, c.p.y);
+    return area?.pointing ? area.id : null;
+  };
+  /** Puts the player in the Pointing Room they stand in, or in none. */
+  function syncPointing(c: Conn) {
+    const want = pointingRoomFor(c);
+    if (want === pointing.roomOf(c.p.id)) return;
+    if (want === null || !pointing.enter(c.p.id, want)) pointing.leave(c.p.id);
+  }
+  const syncPointingAll = () => {
+    for (const c of conns.values()) syncPointing(c);
+  };
+  const pointingTimer = setInterval(guarded('pointing tick', () => pointing.tick()), pointing.tickMs);
+  pointingTimer.unref();
   /** Rings waiting for an answer, keyed `<ringer>><recipient>`, and when each was last sent. */
   const rings = new Map<string, number>();
   const lastWave = new Map<string, number>();
@@ -780,6 +835,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     moveOutOfBlocked();
     jam.roomsChanged(); // rooms that stopped being Jam Rooms close, then people standing in new ones join
     syncJamAll();
+    pointing.roomsChanged(); // rooms no longer ticked end their session (report kept), then people in new ones join
+    syncPointingAll();
     broadcast({ t: 'layout', rev: rev.rev, by: { name: by.name }, at: rev.at });
     broadcastOffice();
     links.update();
@@ -876,6 +933,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcastOffice();
       send(ws, arena.summary());
       syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
+      syncPointing(c);
       console.log(`+ ${p.name} (${conns.size} online)`);
       return;
     }
@@ -953,6 +1011,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (before !== after) {
         office.noteMove(me.memberId, before, after);
         syncJam(conn);
+        syncPointing(conn);
         broadcastOffice();
       }
       const unlocked = office.afterMove(me);
@@ -1283,6 +1342,14 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         return;
       }
       jam.handle(me.id, msg);
+    } else if (msg.t === 'pointing') {
+      const op = (msg as { op?: unknown }).op;
+      const kind = op === 'comment' ? 'comment' : op === 'sync' ? 'sync' : typeof op === 'string' && POINTING_CREATE.has(op) ? 'create' : 'edit';
+      if (!perMinute.take(`pointing-${kind}:${me.id}`, POINTING_LIMITS[kind])) {
+        if (pointingRateCooldown.ready(me.id)) send(ws, { t: 'pointingRefused', code: 'rate', text: POINTING_REFUSAL_TEXT.rate });
+        return;
+      }
+      pointing.handle(me.id, msg);
     } else if (msg.t === 'ink' || msg.t === 'inkClear' || msg.t === 'inkAllow') {
       handleInk(ws, me, msg);
     } else if (msg.t === 'pet' || msg.t === 'plant') {
@@ -1374,10 +1441,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     const c = conns.get(ws);
     if (!c) return;
     jam.leave(c.p.id, true);
+    pointing.leave(c.p.id, true);
     conns.delete(ws);
     byId.delete(c.p.id);
     perMinute.forget(`jam:${c.p.id}`);
     perMinute.forget(`jam-add:${c.p.id}`);
+    for (const kind of Object.keys(POINTING_LIMITS)) perMinute.forget(`pointing-${kind}:${c.p.id}`);
+    pointingRateCooldown.forget(c.p.id);
     for (const what of Object.keys(PER_SECOND)) perSecond.forget(`${what}:${c.p.id}`);
     jumpCooldown.forget(c.p.id);
     inkSlowCooldown.forget(c.p.id);
@@ -1425,6 +1495,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(pruner);
       clearInterval(arenaTimer);
       clearInterval(jamTimer);
+      clearInterval(pointingTimer);
       clearInterval(seasonTimer);
       clearInterval(moveLogTimer);
       reject(err); // e.g. the port is already in use
@@ -1435,6 +1506,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         port,
         linkStats: () => links.stats(),
         moveStats: () => ({ ...moveRefused }),
+        pointingStats: () => pointing.stats(),
         close: () =>
           new Promise<void>((done) => {
             links.stop();
@@ -1443,6 +1515,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
             clearInterval(pruner);
             clearInterval(arenaTimer);
             clearInterval(jamTimer);
+            pointing.flush(); // the last saves, then the clock stops
+            clearInterval(pointingTimer);
             clearInterval(seasonTimer);
             clearInterval(moveLogTimer);
             logMoveRefused(true);

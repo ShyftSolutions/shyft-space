@@ -266,8 +266,12 @@ describe('PointingEngine: sessions', () => {
   it('purges reports 12 h after End', () => {
     const t = started();
     t.op('a1', { op: 'end' });
+    const id = t.of('a1', 'pointingReport')[0]?.report.id ?? '';
     t.clear();
     t.advance(TIMINGS.RETENTION_MS);
     expect(t.of('a1', 'pointingPast').at(-1)?.past).toEqual([]);
+    t.op('a1', { op: 'scale', session: id, scale: 'linear' });
+    t.op('a1', { op: 'report', id });
+    expect(t.of('a1', 'pointingRefused').map((m) => m.code)).toEqual(['report-expired', 'report-expired']);
   });
 });
