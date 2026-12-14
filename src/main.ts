@@ -53,6 +53,7 @@ import { setSeason } from './surfaces';
 import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
+import { createPerfHud, perfRequested } from './perf-hud';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
 
@@ -1673,11 +1674,16 @@ async function start() {
 
   let last = performance.now();
   let hudTimer = 0;
+  // `?perf` only: a frame-time readout. Without it the frame costs one boolean check.
+  const perf = perfRequested(location.search) ? createPerfHud() : null;
   const frame = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const sinceLast = now - last;
+    const dt = Math.min(0.05, sinceLast / 1000);
     last = now;
+    const t0 = perf ? performance.now() : 0;
     update(dt);
     render(now);
+    if (perf && sinceLast < 1000) perf.frame(sinceLast, performance.now() - t0, links.length > 0, now);
     if ((hudTimer += dt) > 0.25) {
       hudTimer = 0;
       renderZone();
