@@ -304,6 +304,24 @@ describe('ops', () => {
     no(s, B, { op: 'comment', task: 't999', text: 'x' }, 'no-such-task');
   });
 
+  it('a session holds at most 1000 comments in all, spread over tickets', () => {
+    let s = ready();
+    for (let i = 6; i <= 25; i++) s = ok(s, B, { op: 'addTask', key: `K${i}`, title: `Ticket K${i}` });
+    const by = pidOf(s, 'ben');
+    const comments = s.tasks.flatMap((t) =>
+      Array.from({ length: 40 }, (_, i) => ({ id: `m-${t.id}-${i}`, task: t.id, by, name: 'Ben', text: `c${i}`, at: 1 })),
+    );
+    expect(comments.length).toBe(LIMITS.commentsPerSession);
+    const full: PointingSession = { ...s, comments };
+    const k1 = taskBy(full, 'K1').id;
+    no(full, B, { op: 'comment', task: k1, text: 'one more' }, 'session-comment-cap');
+    expect(REFUSAL_TEXT['session-comment-cap']).toBe('This session holds at most 1000 comments.');
+
+    const almost: PointingSession = { ...s, comments: comments.slice(1) };
+    const after = ok(almost, B, { op: 'comment', task: k1, text: 'fits' });
+    expect(after.comments.length).toBe(LIMITS.commentsPerSession);
+  });
+
   it('detail and sync work for anyone, listed or not, and change nothing', () => {
     let s = ready();
     const k1 = taskBy(s, 'K1').id;

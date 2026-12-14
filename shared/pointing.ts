@@ -123,6 +123,7 @@ export const LIMITS = {
   customTags: 20,
   tasks: 500,
   commentsPerTask: 50,
+  commentsPerSession: 1000,
   jiraUrl: 2048,
   issueType: 50,
   status: 50,
@@ -360,6 +361,7 @@ export type RefusalCode =
   | 'task-cap'
   | 'tag-cap'
   | 'comment-cap'
+  | 'session-comment-cap'
   | 'builtin-tag'
   | 'guest-host'
   | 'not-ended'
@@ -384,6 +386,7 @@ export const REFUSAL_TEXT: Record<RefusalCode, string> = {
   'task-cap': `A session holds at most ${LIMITS.tasks} tickets.`,
   'tag-cap': `A session holds at most ${LIMITS.customTags} tags of its own.`,
   'comment-cap': `A ticket holds at most ${LIMITS.commentsPerTask} comments.`,
+  'session-comment-cap': `This session holds at most ${LIMITS.commentsPerSession} comments.`,
   'builtin-tag': 'The built-in tags cannot be deleted.',
   'guest-host': 'Guests cannot host a session.',
   'not-ended': 'The report can be changed once the session has ended.',
@@ -809,6 +812,7 @@ export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: nu
     }
     case 'comment': {
       if (!task(op.task)) return no('no-such-task');
+      if (n.comments.length >= LIMITS.commentsPerSession) return no('session-comment-cap');
       if (n.comments.filter((c) => c.task === op.task).length >= LIMITS.commentsPerTask) return no('comment-cap');
       const c: Comment = { id: mint(n, 'm'), task: op.task, by: me!.pid, name: me!.name, text: op.text, at: now };
       n.comments.push(c);
