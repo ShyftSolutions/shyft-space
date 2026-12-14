@@ -57,6 +57,7 @@ import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
+import { deviceHelp, postDeviceHelp } from './deviceHelp';
 
 // Art checks in tools/e2e read the avatar painter from the page.
 if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unknown }).__shyftArt = { makeAvatar, CATALOG };
@@ -608,15 +609,6 @@ function updateChatScope() {
   chatScopeBtn.textContent = chatTo === 'nearby' ? 'Nearby' : 'Office';
 }
 
-function deviceHelp(error?: string) {
-  if (error === 'NotAllowedError') {
-    return 'Camera or microphone access is blocked. Allow it in your browser site settings (the icon by the address bar) and try again. You can still chat and stay in the conversation.';
-  }
-  if (error === 'NotFoundError') return 'No camera or microphone was found. You can still chat and stay in the conversation.';
-  if (error === 'TypeError') return 'Camera and microphone need a secure connection (https, or localhost).';
-  return 'Could not start your camera or microphone.';
-}
-
 let wantMic = false;
 let wantCam = false;
 let devicesQueue: Promise<void> = Promise.resolve();
@@ -711,7 +703,12 @@ async function applyDevices() {
   if (wantMic && !on.mic && !r.ok) wantMic = false;
   if (wantCam && !on.cam && !r.ok) wantCam = false;
   publishDevices();
-  if (!r.ok) systemLine(deviceHelp(r.error));
+  if (!r.ok) {
+    const last = chatLog.lastElementChild;
+    const lastText = last?.classList.contains('sys') ? (last.textContent ?? undefined) : undefined;
+    // Same message already on the last line: show a short notice instead of a second identical row.
+    if (!postDeviceHelp(r.error, lastText, systemLine)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
+  }
 }
 
 /** Shows and announces which devices are really on right now. */
