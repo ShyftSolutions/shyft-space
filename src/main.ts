@@ -1481,6 +1481,8 @@ function arenaFx3d(): Fx3D | null {
   };
 }
 
+const openDeskLook = () => deskLookPanel.show();
+
 function render(now: number) {
   const w = canvas.width, h = canvas.height;
   const people = [me, ...others.values()];
@@ -1491,8 +1493,9 @@ function render(now: number) {
   // Which desk space you are in: a strong highlight top-down, and the "Your desk" cue in both views.
   const { highlight, view } = deskPresenceNow(me, now);
   // Members decorate their own desk, also while building is off; guests have no desk to decorate.
-  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? () => deskLookPanel.show() : null); // once the desk view is open its heading says "Your desk"
-  callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? () => deskLookPanel.show() : null);
+  // A stable handler (not a new closure per frame), so the cue and the heading button are written only when something changed.
+  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null); // once the desk view is open its heading says "Your desk"
+  callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? openDeskLook : null);
   const room = roomViewNow(me, now);
   if (view !== deskView || room !== roomView) {
     deskView = view;

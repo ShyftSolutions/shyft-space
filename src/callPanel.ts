@@ -43,6 +43,7 @@ export class CallPanel {
   private headText = document.createElement('span');
   private shareBtn = document.createElement('button');
   private customizeBtn = document.createElement('button');
+  private customizeOpen: (() => void) | null = null;
   private banner = document.createElement('div');
   private bannerVideo = document.createElement('video');
   private bannerNote = document.createElement('span');
@@ -109,6 +110,9 @@ export class CallPanel {
 
   /** Shows the Customize desk button in the heading (your own desk's view only), or hides it with null. */
   setCustomize(open: (() => void) | null) {
+    // Called every frame: touch the button only when the handler is a different one, so an idle page writes nothing to the DOM.
+    if (open === this.customizeOpen) return;
+    this.customizeOpen = open;
     this.customizeBtn.hidden = !open;
     this.customizeBtn.onclick = open && (() => {
       open();

@@ -319,11 +319,18 @@ export function deskTitle(deskId: string): string {
   return owner.memberId === deps.me().memberId ? 'Your desk' : `${owner.name}'s desk`;
 }
 
-/** Shows or hides the small "Your desk" cue. */
+// What the cue shows now. It is called every frame, so it writes to the page only when the text or the handler changed.
+let cueShown: string | null = null;
+let cueCustomize: (() => void) | null = null;
+
+/** Shows or hides the small "Your desk" cue. Pass the same `customize` function each time: a new one counts as a change. */
 export function showDeskCue(text: string | null, customize: (() => void) | null = null) {
+  const shown = text || null;
+  if (shown === cueShown && (!shown || customize === cueCustomize)) return;
   const el = $('deskCue');
-  el.hidden = !text;
-  if (!text) return;
+  if (shown !== cueShown) el.hidden = !shown;
+  cueShown = shown;
+  if (!shown) return;
   let label = el.querySelector('.cueText') as HTMLElement | null;
   let button = el.querySelector('.cueBtn') as HTMLButtonElement | null;
   if (!label || !button) {
@@ -331,9 +338,10 @@ export function showDeskCue(text: string | null, customize: (() => void) | null 
     button = Object.assign(document.createElement('button'), { type: 'button', className: 'cueBtn', textContent: 'Customize desk' });
     el.replaceChildren(label, button);
   }
-  if (label.textContent !== text) label.textContent = text;
+  if (label.textContent !== shown) label.textContent = shown;
   button.hidden = !customize;
   button.onclick = customize;
+  cueCustomize = customize;
 }
 
 /** Shows or hides the "press F" hint. */
