@@ -277,7 +277,6 @@ body:has(#viewToggle [data-mode='3d'].on) #adminPanel { top: 190px; }
 #viewToggle button { background: transparent; padding: 6px 14px; }
 #viewToggle button:hover { background: var(--line); }
 #viewToggle button.on { background: var(--accent); color: var(--ink); }
-body:has(#viewToggle [data-mode='3d'].on) #topright { top: 140px; }
 @media (max-width: 1150px) { #topright { flex-direction: column; align-items: flex-end; gap: 8px; } }
 /* Where the top bar wraps to two rows, the admin panel starts under the second row instead of on it. */
 @media (max-width: 1150px) {
@@ -650,7 +649,7 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
 /* With the stage open the panel can outgrow a short window: let it scroll, and keep the top bar reachable above it. */
 #callPanel { max-height: calc(100vh - 80px); overflow-y: auto; }
-/* In first person the top bar sits below the minimap, so the call panel starts under it (and under its second row where it wraps). */
+/* In first person the minimap hangs under the top bar (right edge), so the call panel starts under both (and under the bar's second row where it wraps). */
 @media (min-width: 701px) {
   body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 196px; max-height: calc(100vh - 212px); }
 }

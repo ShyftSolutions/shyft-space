@@ -43,7 +43,7 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
-import { HUD_GAP, cameraKey, createMeasureGate, jamCardSide, zoneLeft } from './hudLayout';
+import { HUD_GAP, MAP_FRAME, cameraKey, createMeasureGate, jamCardSide, minimapOrigin, zoneLeft, type Box } from './hudLayout';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -925,6 +925,7 @@ function setMode(next: ViewMode) {
   mode = next;
   if (mode === '3d') pitch = 0;
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
+  measureTopBar(); // the first-person map hangs under the bar: read it now, before the first frame of the new view
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
   updateHints();
   sendState(true);
@@ -1285,7 +1286,14 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle', 'topright']) observer.observe($(id));
+}
+
+/** The top bar's box (CSS pixels), read in the measure step and when the view changes; the first-person map hangs under it. */
+let topBarBox: Box | null = null;
+function measureTopBar() {
+  const r = $('topright').getBoundingClientRect();
+  topBarBox = { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 window.addEventListener('resize', () => measureGate.invalidate());
 
@@ -1311,6 +1319,7 @@ function renderZone() {
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
   const measure = measureGate.shouldMeasure(layoutKey());
   if (measure) {
+    measureTopBar();
     const panel = $('callPanel');
     const pb = panel.hidden ? null : panel.getBoundingClientRect();
     renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
@@ -1463,10 +1472,10 @@ function updateOthers(dt: number) {
 function drawMinimap(w: number) {
   const s = 4;
   const mw = MAP_W * s, mh = MAP_H * s;
-  const x = w - mw - 16, y = 16;
+  const { x, y } = minimapOrigin(w, mw, topBarBox); // under the top bar, which is read in the measure step, never here
   ctx.globalAlpha = 0.9;
   ctx.fillStyle = '#1a1c2c';
-  ctx.fillRect(x - 3, y - 3, mw + 6, mh + 6);
+  ctx.fillRect(x - MAP_FRAME, y - MAP_FRAME, mw + MAP_FRAME * 2, mh + MAP_FRAME * 2);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(renderer2d.map, x, y, mw, mh);
   ctx.imageSmoothingEnabled = false;
