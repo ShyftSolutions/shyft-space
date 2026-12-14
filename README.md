@@ -272,6 +272,7 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
 npm run typecheck
 npm test                                       # unit and integration tests
 npm run bots -- --count 25 --groups 5x5        # 25 headless players: checks links and server speed
+npm run bots -- --count 25 --groups 5x5 --door meet-b   # also a Pointing Room in Meeting Room B: 500 imported tickets, bots walking in and out (its own server only)
 node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```
 
