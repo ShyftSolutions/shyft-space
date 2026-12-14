@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMeasureGate, jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
+import { cameraKey, createMeasureGate, jamCardSide, placeMapLabel, zoneLeft } from '../../src/hudLayout';
 
 describe('zoneLeft (the area name against the actions pill)', () => {
   // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
@@ -104,5 +104,24 @@ describe('createMeasureGate', () => {
     g.invalidate();
     expect(g.shouldMeasure('a')).toBe(true);
     expect(g.shouldMeasure('a')).toBe(false);
+  });
+});
+
+describe('cameraKey (when the map camera is part of the layout key)', () => {
+  const cam = { x: 10.2, y: 20.4 };
+  it('is empty when the music card is hidden, so walking does not re-measure', () => {
+    expect(cameraKey('2d', true, cam, 32)).toBe('');
+  });
+  it('is empty in first person', () => {
+    expect(cameraKey('3d', false, cam, 32)).toBe('');
+  });
+  it('is empty when there is no camera', () => {
+    expect(cameraKey('2d', false, null, 32)).toBe('');
+  });
+  it('changes with the camera and zoom when the card is shown in top-down', () => {
+    const a = cameraKey('2d', false, cam, 32);
+    expect(a).not.toBe('');
+    expect(cameraKey('2d', false, { x: 12, y: 20.4 }, 32)).not.toBe(a);
+    expect(cameraKey('2d', false, cam, 48)).not.toBe(a);
   });
 });
