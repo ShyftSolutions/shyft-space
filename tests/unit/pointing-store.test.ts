@@ -123,6 +123,18 @@ describe('PointingStore saves', () => {
     expect(fs.existsSync(file(`${uuid(2)}.json`))).toBe(true);
   });
 
+  it('close writes waiting saves, then ignores later ones (the folder is not made again)', async () => {
+    const { store } = PointingStore.load(dir, NOW, { debounceMs: 10 });
+    store.save(session(1));
+    store.close();
+    expect(fs.existsSync(file(`${uuid(1)}.json`))).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+    store.save(session(2));
+    store.flush();
+    await sleep(40);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
   it('round-trips a saved session through a load', () => {
     const { store } = PointingStore.load(dir, NOW, { debounceMs: 0 });
     const s = session(1, { startedAt: NOW - H, endedAt: NOW - 1000, scale: 'linear' });

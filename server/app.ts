@@ -1516,7 +1516,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
             clearInterval(pruner);
             clearInterval(arenaTimer);
             clearInterval(jamTimer);
-            pointing.flush(); // the last saves, then the clock stops
+            pointing.close(); // the last saves (later ones are ignored), then the clock stops
             clearInterval(pointingTimer);
             clearInterval(seasonTimer);
             clearInterval(moveLogTimer);

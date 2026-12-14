@@ -273,9 +273,9 @@ export class PointingEngine {
     this.counters.peakTickMs = Math.max(this.counters.peakTickMs, ms);
   }
 
-  /** Writes every waiting save (on shutdown). */
-  flush() {
-    this.deps.store?.flush();
+  /** Writes every waiting save and ignores later ones (on shutdown). */
+  close() {
+    this.deps.store?.close();
   }
 
   // -------------------------------------------------------------------------------------------------------------------

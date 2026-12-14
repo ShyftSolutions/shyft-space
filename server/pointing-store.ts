@@ -50,6 +50,8 @@ export class PointingStore {
   private pending = new Map<string, PointingSession>();
   private timers = new Map<string, NodeJS.Timeout>();
   private debounceMs: number;
+  /** Set by close(): later saves are ignored. */
+  private closed = false;
 
   private constructor(private dir: string, opts: PointingStoreOptions) {
     this.debounceMs = opts.debounceMs ?? 500;
@@ -124,6 +126,7 @@ export class PointingStore {
 
   /** Saves `s` soon; many saves in quick succession become one write. */
   save(s: PointingSession) {
+    if (this.closed) return;
     this.pending.set(s.id, s);
     if (this.timers.has(s.id)) return;
     const t = setTimeout(() => this.write(s.id, true), this.debounceMs);
@@ -143,6 +146,18 @@ export class PointingStore {
   /** Writes every waiting save now (on shutdown). */
   flush() {
     for (const id of [...this.pending.keys()]) this.write(id, false);
+  }
+
+  /**
+   * Writes every waiting save, then ignores later ones (on shutdown: people leaving as their sockets close would
+   * otherwise schedule saves that land after the server, or a test, has gone).
+   */
+  close() {
+    this.flush();
+    this.closed = true;
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    this.pending.clear();
   }
 
   /** Deletes aside files whose name says they were moved aside 12 h ago or more. */
@@ -175,7 +190,7 @@ export class PointingStore {
     clearTimeout(this.timers.get(id));
     this.timers.delete(id);
     const s = this.pending.get(id);
-    if (!s || !isSessionId(id)) return;
+    if (this.closed || !s || !isSessionId(id)) return;
     const file = path.join(this.dir, `${id}.json`);
     const tmp = `${file}.tmp`;
     try {
