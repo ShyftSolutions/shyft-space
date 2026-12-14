@@ -201,6 +201,10 @@ body.building #deskLookPanel { display: none; }
   gap: 8px;
 }
 body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 190px; }
+/* In first person the status panel starts under the top bar and the small map (under the bar's second row where it wraps). */
+@media (max-width: 1150px) {
+  body:has(#viewToggle [data-mode='3d'].on) #statusPanel { top: 246px; }
+}
 #statusPanel .head { font: 800 12px/1.4 var(--font); color: var(--muted); }
 #statusPanel .kinds { display: flex; flex-direction: column; gap: 4px; }
 #statusPanel .kinds button { display: flex; align-items: center; text-align: left; }
@@ -664,6 +668,10 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
 #arenaPanel .sys { font-size: 12px; color: var(--muted); }
 #arenaPanel .arenaTeam { font-size: 12px; font-weight: 700; }
 body:has(#viewToggle [data-mode='3d'].on) #arenaPanel { top: 196px; }
+/* In first person the arena panel starts under the top bar and the small map (under the bar's second row where it wraps). */
+@media (max-width: 1150px) {
+  body:has(#viewToggle [data-mode='3d'].on) #arenaPanel { top: 246px; }
+}
 #arenaBanner {
   top: 64px;
   left: 50%;
@@ -779,6 +787,11 @@ body:has(#viewToggle [data-mode='2d'].on) #arenaHud .ahTop { top: 70px; }
   flex-direction: column;
   gap: 8px;
   z-index: 20;
+}
+/* In first person the pets panel starts under the top bar and the small map (under the bar's second row where it wraps). */
+body:has(#viewToggle [data-mode='3d'].on) #petsPanel { top: 190px; max-height: calc(100vh - 220px); }
+@media (max-width: 1150px) {
+  body:has(#viewToggle [data-mode='3d'].on) #petsPanel { top: 246px; max-height: calc(100vh - 276px); }
 }
 #petsPanel .head { display: flex; justify-content: space-between; align-items: center; font: 800 14px/1.4 var(--font); }
 #petsPanel .head button { padding: 2px 8px; }
