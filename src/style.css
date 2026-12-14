@@ -669,6 +669,9 @@ body.building #statusPanel, body.building #adminPanel, body.building #help, body
   body:has(#viewToggle [data-mode='3d'].on) #callPanel { top: 246px; max-height: calc(100vh - 262px); }
 }
 #topright { z-index: 2; }
+/* The bar's box is wider and taller than its two pills where they stack (under 1150px), and its empty corners sat over things below it, such as the arena banner's Join button: only the pills take clicks. */
+#topright { pointer-events: none; }
+#topright > .pill { pointer-events: auto; }
 
 /* ---------------------------------------------------------------- Office Arena */
 #arenaPanel { top: 64px; right: 16px; width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: 3; }
