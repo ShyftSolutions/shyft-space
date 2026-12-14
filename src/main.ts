@@ -53,7 +53,8 @@ import { setSeason } from './surfaces';
 import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
-import { createPerfHud, perfRequested } from './perf-hud';
+import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
 
@@ -1627,6 +1628,11 @@ async function loadUiFont() {
 }
 
 async function start() {
+  // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
+  // the join card. Without either, nothing is created and the frame costs one boolean check.
+  const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
+  if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
+  const perf = perfChoice.on ? createPerfHud() : null;
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -1704,8 +1710,6 @@ async function start() {
 
   let last = performance.now();
   let hudTimer = 0;
-  // `?perf` only: a frame-time readout. Without it the frame costs one boolean check.
-  const perf = perfRequested(location.search) ? createPerfHud() : null;
   const frame = (now: number) => {
     const sinceLast = now - last;
     const dt = Math.min(0.05, sinceLast / 1000);

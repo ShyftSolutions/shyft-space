@@ -1,4 +1,4 @@
-// A small frame-time readout, shown only on a page opened with `?perf`. It keeps a rolling window of frame times in memory,
+// A small frame-time readout, shown only on a page opened with `?perf` (or `#perf`) and then remembered on that device until `?perf=0`. It keeps a rolling window of frame times in memory,
 // shows them in a corner box about twice a second, and stores and sends nothing.
 
 /** Frames over this many milliseconds count as a dropped frame (two refreshes at 60 Hz). */
@@ -76,6 +76,25 @@ export interface PerfHud {
 
 /** Whether this page was opened with `?perf`. */
 export const perfRequested = (search: string): boolean => new URLSearchParams(search).has('perf');
+
+/** The localStorage key that keeps the readout on for this device. */
+export const PERF_KEY = 'shyft.perf';
+
+export interface PerfDecision {
+  on: boolean;
+  /** What to do with the remembered choice: write it, clear it, or leave it. */
+  store: 'on' | 'clear' | 'keep';
+}
+
+/** Which of the page's `?perf` / `#perf` (or `=0`, the off switch) and the remembered value decide whether the readout shows. */
+export function perfDecision(search: string, hash: string, stored: string | null): PerfDecision {
+  const q = new URLSearchParams(search);
+  const h = new URLSearchParams(hash.replace(/^#/, ''));
+  const flags = [q, h].filter((p) => p.has('perf'));
+  if (flags.some((p) => p.get('perf') === '0')) return { on: false, store: 'clear' };
+  if (flags.length) return { on: true, store: 'on' };
+  return { on: stored === '1', store: 'keep' };
+}
 
 /** Adds the corner box to the page and returns the recorder. Call it only when `perfRequested`. */
 export function createPerfHud(parent: HTMLElement = document.body, refreshMs = 500): PerfHud {

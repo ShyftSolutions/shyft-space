@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FrameStats, SLOW_FRAME_MS, percentile, perfRequested, perfText } from '../../src/perf-hud';
+import { FrameStats, PERF_KEY, SLOW_FRAME_MS, percentile, perfDecision, perfRequested, perfText } from '../../src/perf-hud';
 
 describe('percentile', () => {
   it('takes the nearest rank of a sorted list', () => {
@@ -66,4 +66,34 @@ describe('perfRequested and perfText', () => {
     expect(perfText(s.summary(), false)).toContain('p95 16.7 ms');
     expect(perfText(new FrameStats().summary(), false)).toContain('waiting');
   });
+});
+
+describe('perfDecision', () => {
+  it('stays off, and stores nothing, without the flag or a remembered choice', () => {
+    expect(perfDecision('', '', null)).toEqual({ on: false, store: 'keep' });
+    expect(perfDecision('?x=1', '#desk', null)).toEqual({ on: false, store: 'keep' });
+    expect(perfDecision('', '', '0')).toEqual({ on: false, store: 'keep' });
+  });
+
+  it('turns on with ?perf or #perf and remembers it', () => {
+    expect(perfDecision('?perf', '', null)).toEqual({ on: true, store: 'on' });
+    expect(perfDecision('?a=1&perf=1', '', null)).toEqual({ on: true, store: 'on' });
+    expect(perfDecision('', '#perf', null)).toEqual({ on: true, store: 'on' });
+    expect(perfDecision('', '#a&perf', null)).toEqual({ on: true, store: 'on' });
+  });
+
+  it('stays on, without writing again, on a device that remembered it', () => {
+    expect(perfDecision('', '', '1')).toEqual({ on: true, store: 'keep' });
+  });
+
+  it('?perf=0 (or #perf=0) turns it off and clears what was remembered', () => {
+    expect(perfDecision('?perf=0', '', '1')).toEqual({ on: false, store: 'clear' });
+    expect(perfDecision('', '#perf=0', '1')).toEqual({ on: false, store: 'clear' });
+  });
+
+  it('the off switch wins over a flag on the other side of the URL', () => {
+    expect(perfDecision('?perf=0', '#perf', null)).toEqual({ on: false, store: 'clear' });
+  });
+
+  it('uses one storage key', () => expect(PERF_KEY).toBe('shyft.perf'));
 });
