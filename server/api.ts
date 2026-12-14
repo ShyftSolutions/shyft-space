@@ -62,6 +62,10 @@ export interface ApiContext {
   uploadsPerMinute: number;
   /** Adds one part of a Pointing Room import for the host standing in the room. */
   pointingImport(playerId: string, rows: readonly unknown[]): ImportAnswer;
+  /** The address a request counts against for per-address limits (X-Forwarded-For only from a trusted proxy). */
+  clientAddress(req: http.IncomingMessage): string;
+  /** Character lookups per address and minute. */
+  characterIpPerMinute: number;
 }
 
 export const MAX_LAYOUT_BYTES = 1024 * 1024;
@@ -165,7 +169,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       const memberId = typeof id === 'string' ? id.toLowerCase() : '';
       // Limited per member id, not per address: behind an HTTPS tunnel every member arrives from the same address. A looser
       // per-address limit still bounds someone cycling through made-up ids.
-      if (!perMinute('character', ctx, `id:${memberId}`, 10) || !perMinute('character', ctx, `ip:${req.socket.remoteAddress ?? ''}`, 300)) {
+      if (!perMinute('character', ctx, `id:${memberId}`, 10) || !perMinute('character', ctx, `ip:${ctx.clientAddress(req)}`, ctx.characterIpPerMinute)) {
         throw new HttpError(429, { error: 'slow-down' });
       }
       // Nothing saved yet is a normal answer, not an error (a new member would otherwise see a red line in the console).
