@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -127,6 +128,54 @@ describe('backup and the tried restore', () => {
     expect(lines.join('\n')).not.toMatch(/not an office/); // never file contents
     expect(snapshot(copy)).toEqual(before);
   });
+
+  it('--check without a writable temp folder ends 1 with one plain line', async () => {
+    const data = tempDir('data');
+    fs.writeFileSync(path.join(data, 'office-state.json'), '{}');
+    const copy = makeCopy({ from: data, to: tempDir('backups'), version: '0.1.0' }).dir;
+    const readOnly = tempDir('ro');
+    fs.chmodSync(readOnly, 0o500);
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = readOnly;
+    const lines: string[] = [];
+    let code: number;
+    try {
+      code = await main(['--check', copy], { env: {}, log: (l) => lines.push(l) });
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      fs.chmodSync(readOnly, 0o700);
+    }
+    expect(code).toBe(1);
+    expect(lines.filter((l) => l.startsWith('FAIL'))).toEqual(['FAIL start: no writable temp folder (set TMPDIR)']);
+    expect(fs.readdirSync(readOnly)).toEqual([]);
+  });
+
+  it('--check stopped by a signal removes its throwaway copy and ends 1', async () => {
+    const data = tempDir('data');
+    fs.writeFileSync(path.join(data, 'office-state.json'), '{}');
+    const copy = makeCopy({ from: data, to: tempDir('backups'), version: '0.1.0' }).dir;
+    const tmp = tempDir('tmp'); // its own temp folder: another check on the machine cannot disturb the count
+    const repo = path.resolve(import.meta.dirname, '../..');
+    const child = spawn(process.execPath, ['--import', 'tsx', 'server/backup.ts', '--check', copy], {
+      cwd: repo,
+      env: { ...process.env, TMPDIR: tmp, TSX_DISABLE_CACHE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.on('exit', (code, signal) => resolve({ code, signal })),
+    );
+    child.stdout.on('data', (b: Buffer) => {
+      out += b.toString();
+      if (out.includes('PASS files')) child.kill('SIGINT');
+    });
+    const { code, signal } = await exited;
+    expect(out).toContain('PASS files');
+    expect(out).not.toContain('Check passed');
+    expect({ code, signal }).toEqual({ code: 1, signal: null });
+    expect(fs.readdirSync(tmp).filter((n) => n.startsWith('shyft-check-'))).toEqual([]);
+  }, 30_000);
 
   it('--check refuses a folder without a manifest', async () => {
     const lines: string[] = [];
