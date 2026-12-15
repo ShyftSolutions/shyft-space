@@ -49,7 +49,7 @@ import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMe
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import {
-  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, type ChatLineKind,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, shareUnavailable, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -1161,7 +1161,6 @@ function syncInk() {
 }
 let seenShares: string[] = [];
 let sizeTimer = 0;
-const MAX_SHARES_NOTE = 'Sharing is full here (3 people are sharing)';
 
 function toggleShare() {
   if (shareStatus === 'sharing') endShare();
@@ -1222,11 +1221,15 @@ function refreshShare() {
   const shares = conversation?.shares ?? [];
   let control: 'idle' | 'picking' | 'sharing' | { unavailable: string } = shareStatus;
   if (shareStatus === 'idle') {
-    if (!window.isSecureContext) control = { unavailable: 'Screen sharing needs a secure (https) address' };
-    else if (!navigator.mediaDevices?.getDisplayMedia) control = { unavailable: "Your browser can't share screens" };
-    else if (!conversation) control = { unavailable: 'Walk up to someone to share' };
-    else if (shares.length >= 3) control = { unavailable: MAX_SHARES_NOTE };
-    if (arena.inMatch()) control = { unavailable: 'Not during a match' };
+    const why = shareUnavailable({
+      secure: window.isSecureContext,
+      canCapture: !!navigator.mediaDevices?.getDisplayMedia,
+      inConversation: !!conversation,
+      atDeskOrRoom: !!deskView || !!roomView,
+      shares: shares.length,
+      inMatch: arena.inMatch(),
+    });
+    if (why) control = { unavailable: why };
   }
   shareButton.set(control);
   const sharing = shareStatus === 'sharing' && shares.some((sh) => sh.sharer === me.id);
@@ -1934,6 +1937,7 @@ function render(now: number) {
     deskView = view;
     roomView = room;
     refreshCallPanel(); // the desk or room view opens or closes
+    refreshShare(); // alone at your desk or in a meeting room the Share button works; alone on the open floor it does not
   }
   pets.frame();
   if (view3d.hidden !== (mode === '2d')) view3d.hidden = mode === '2d';

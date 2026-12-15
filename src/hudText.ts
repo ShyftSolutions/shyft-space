@@ -182,3 +182,37 @@ export function statusButtonLabel(name: string, s: PlayerStatus, now = Date.now(
   if (s.until !== undefined && s.preset !== 'out') what += ` · ${Math.max(1, Math.ceil((s.until - now) / 60_000))}m`;
   return [name.trim(), what, 'change status'].filter(Boolean).join(' · ');
 }
+
+// ---- The Share screen button ------------------------------------------------------------------------------------------------
+
+/** The tip of the greyed Share button when three screens are already up where you are. */
+export const MAX_SHARES_NOTE = 'Sharing is full here (3 people are sharing)';
+
+export interface ShareUnavailableInput {
+  /** The page is on https (or localhost): capturing a screen needs it. */
+  secure: boolean;
+  /** The browser can capture a screen at all. */
+  canCapture: boolean;
+  /** You are in a conversation. */
+  inConversation: boolean;
+  /** The call panel shows for you without one: your own desk view or a meeting room's view (panelPlan, shared/desk-presence.ts). */
+  atDeskOrRoom: boolean;
+  /** The screens already shared in your conversation. */
+  shares: number;
+  /** You are playing in an arena match. */
+  inMatch: boolean;
+}
+
+/**
+ * Why the Share screen button is greyed (its tip), or null when it can start a share. Alone on the open floor there is nothing to share
+ * with; alone at your desk or in a meeting room the call panel shows, the server accepts the share and the others see it when they arrive.
+ * A match wins over every other reason.
+ */
+export function shareUnavailable(i: ShareUnavailableInput): string | null {
+  if (i.inMatch) return 'Not during a match';
+  if (!i.secure) return 'Screen sharing needs a secure (https) address';
+  if (!i.canCapture) return "Your browser can't share screens";
+  if (!i.inConversation && !i.atDeskOrRoom) return 'Walk up to someone to share';
+  if (i.shares >= 3) return MAX_SHARES_NOTE;
+  return null;
+}
