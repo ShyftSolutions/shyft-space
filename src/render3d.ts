@@ -19,6 +19,7 @@ import { paletteFor } from './palette';
 import { hopHeight } from '../shared/jump';
 import { DIM_ALPHA, dims } from '../shared/status';
 import { horizonRow } from './look';
+import { hysteresisDir } from './remote-motion';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
 
@@ -54,13 +55,15 @@ function fade(under: number, top: number, alpha: number): number {
   return ((255 << 24) | (mixc(16) << 16) | (mixc(8) << 8) | mixc(0)) >>> 0;
 }
 
+/** How far past a border (radians) someone must turn before the picture switches sides: 8 degrees. */
+const FACE_MARGIN = (8 * Math.PI) / 180;
+
 /** Which side of a remote avatar faces the camera. */
 function facingDir(p: Player, viewX: number, viewY: number): Dir {
   let rel = p.a - Math.atan2(viewY - p.y, viewX - p.x);
   rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-  if (Math.abs(rel) < Math.PI / 4) return 'down';
-  if (Math.abs(rel) > (3 * Math.PI) / 4) return 'up';
-  return rel < 0 ? 'right' : 'left';
+  p.face3d = hysteresisDir(rel, p.face3d, FACE_MARGIN);
+  return p.face3d;
 }
 
 /** A floating text label anchored to a point on the map, such as a desk owner's name. */

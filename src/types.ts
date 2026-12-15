@@ -1,6 +1,6 @@
 import type { AvatarChoice, Look, PlayerStatus, ViewMode } from '../shared/protocol';
 import { STATUS_PRESETS, statusId } from '../shared/status';
-import type { Avatar } from './art';
+import type { Avatar, Dir } from './art';
 
 export interface Player {
   id: string;
@@ -27,6 +27,8 @@ export interface Player {
   bubble?: { text: string; until: number };
   /** When this person last jumped (ms, `Date.now()` clock); they are in the air for a moment after it. */
   jumpAt?: number;
+  /** Client-only: the side of this person the first-person view showed last, so a slow turn does not flicker at a border. */
+  face3d?: Dir;
 }
 
 /** Someone who is not connected has no status, so their dot is grey. */
