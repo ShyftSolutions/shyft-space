@@ -280,6 +280,45 @@ ended is kept for its report and deleted 12 hours after it ended. A file the ser
 untouched (that version tidies it when it runs again), and the server starts without it. The files hold member ids and
 ticket text, so treat `data/pointing/` like the rest of `data/`: delete the folder to forget every session and report.
 
+## Signing in
+
+Sign-in is **off** by default: anyone who can open the office's address walks in, and a "member" is a browser, as
+described under Admin. Nothing below changes that until you set `SIGN_IN=oidc`.
+
+With sign-in on, people sign in with their company account through an OpenID Connect provider (Authentik) before they
+can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
+`OIDC_CLIENT_SECRET` and `SESSION_SECRET`, plus `PUBLIC_URL`, which is required then.
+
+- **What people see.** Opening the office sends you to the company sign-in page and back. (Until the page part of this
+  feature lands, the page loads but cannot connect until you open `/auth/start` once yourself.)
+- **Who you are.** Your member id is your company account's id, so your desk and your look follow you to any browser.
+  The name others see starts as your account name; you can change it on the join card. A page can no longer choose its
+  own id, and there are no guests while sign-in is on.
+- **How long it lasts.** A sign-in lets you connect for 12 hours. It is checked when a connection opens; an office you
+  are already in is never cut off because it ran out. A restart does not sign anyone out (the sign-in is a signed cookie,
+  nothing is stored on the server), but changing `SESSION_SECRET` signs everyone out.
+- **Signing out** leaves the office only; it does not sign you out of the company account. The admin key (see Admin)
+  still works on top of sign-in.
+- **Staying in and removing someone.** An open page stays in with no upper limit: a tab left open stays in for days, and
+  someone whose account is disabled stays until their page reconnects. To remove someone now, disable their account at
+  the provider, then restart the office: every page must sign in again (a release does the same). Signed-out sign-ins are
+  remembered in memory only, so after a restart a copied cookie works again until its 12 hours end.
+- **Limits.** The sign-in routes allow 120 requests a minute per address.
+- **Starting fresh.** Ids change when sign-in is switched on, so desks claimed before belong to the old browser ids. Use a
+  fresh data volume when you switch it on.
+
+**Setting up the provider (Authentik).** Create an OAuth2/OpenID provider with a confidential client and:
+
+- redirect URI `<PUBLIC_URL>/auth/callback`, matched strictly;
+- subject mode **based on the user's UUID** (any other mode is refused with a page saying so, and one log line);
+- **"Include claims in id_token" on** (otherwise everyone shows as "Shyft colleague");
+- scopes `openid profile`, and a signing key set (RS256);
+- copy the issuer URL exactly as the provider shows it, trailing slash included, into `OIDC_ISSUER_URL`.
+
+**Trying it locally.** `npm run fake-issuer -- --port 3399 --redirect http://localhost:3321/auth/callback` starts a
+pretend sign-in provider on `127.0.0.1` with a page of test users, and prints the settings to start the server with. It is
+for trying and testing only: never use it in production.
+
 ## Settings
 
 | Variable | What it does |
@@ -292,6 +331,11 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
 | `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
+| `SIGN_IN` | `oidc` switches sign-in on (see Signing in); unset, empty or `off` (the default) leaves it off, and then the four settings below are ignored. With it on, `PUBLIC_URL` is required and must use `https://` (`http://` only on `localhost`, `127.0.0.1` or `[::1]`) |
+| `OIDC_ISSUER_URL` | With sign-in on: the provider's issuer URL, copied exactly (trailing slash included). `https://`, or `http://` only on a loopback host |
+| `OIDC_CLIENT_ID` | With sign-in on: the client id the provider gave the office |
+| `OIDC_CLIENT_SECRET` | With sign-in on: the client secret. Never shown in the log |
+| `SESSION_SECRET` | With sign-in on: the key that signs sign-in cookies, at least 32 characters (for example `openssl rand -hex 32`). Changing it signs everyone out. Never shown in the log |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
@@ -365,6 +409,8 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
+- **Sign-in.** Take `OIDC_CLIENT_SECRET` and `SESSION_SECRET` from your secret store, set an `https://` `PUBLIC_URL`, and
+  start on a fresh data volume (see Signing in).
 
 ## How it's put together
 
