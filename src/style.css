@@ -420,7 +420,9 @@ select {
 #bar button:disabled, #bar button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 #bar button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 /* Leave match: a filled red button with a white label. */
-#bar button#leaveMatchBtn { background: var(--red-fill); color: #fff; }
+#bar button#leaveMatchBtn { background: var(--red-fill); color: #fff; width: auto; padding: 0 14px; grid-auto-flow: column; gap: 8px; }
+#bar button#leaveMatchBtn:hover { background: var(--red-fill); filter: brightness(1.12); }
+#bar button#leaveMatchBtn .lbl { font: 700 13px/1 var(--font); white-space: nowrap; }
 body.building #buildBtn { display: none; }
 /* The name, and the key where the button has one, as a tip over the button: one rule for hover and keyboard focus, read from the button itself. */
 #bar button::after {

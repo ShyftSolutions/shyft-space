@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_POLICY,
@@ -238,5 +240,42 @@ describe('barButtons', () => {
   });
   it('is a new array each call (callers may keep it)', () => {
     expect(barButtons(ctx())).not.toBe(barButtons(ctx()));
+  });
+});
+
+// ---- The slim match bar in the page (src/main.ts, src/arena/panel.ts, src/style.css, index.html) ----
+describe('the slim match bar wiring', () => {
+  const root = path.resolve(__dirname, '../..');
+  const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+  const main = read('src/main.ts');
+  const css = read('src/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const html = read('index.html');
+
+  it('shows exactly the buttons barButtons names and hides the rest and any empty group, each write only on change', () => {
+    expect(main).toMatch(/barButtons\(ctx\)\.flat\(\)/);
+    expect(main).toMatch(/if \(key === barKey && !force\) return;/);
+    expect(main).toMatch(/el\.hidden !== hide/);
+    expect(main).toMatch(/#bar \.grp/);
+  });
+  it('sets body[data-match] from arena.inMatch() when it changes, and a watcher (not in the match) keeps the full bar', () => {
+    expect(main).toMatch(/toggleAttribute\('data-match', inMatch\)/);
+    expect(main).toMatch(/const inMatch = arena\.inMatch\(\);[\s\S]{0,200}isHost/);
+  });
+  it('runs when the match changes, when the welcome tells your rights and when building rights change', () => {
+    expect(main).toMatch(/function refreshArenaLocks\(\) \{[\s\S]{0,200}applyBar\(\)/);
+    expect(main).toMatch(/onWelcome\(\);\s*applyBar\(true\)/);
+    expect(main).toMatch(/case 'building':[\s\S]{0,120}applyBar\(\)/);
+    expect(main).not.toMatch(/buildBtn\.hidden = /);
+  });
+  it('closes a side panel whose button the slim bar took away', () => {
+    expect(main).toMatch(/hudPanels\.close\(owner\)/);
+  });
+  it('Leave match uses the arena panel\'s own leave path, and the panel exposes it', () => {
+    expect(main).toMatch(/leaveMatchBtn[\s\S]{0,120}arenaPanel\.leave\(\)/);
+    expect(read('src/arena/panel.ts')).toMatch(/leave\(\) \{\s*this\.op\('leave'\);/);
+  });
+  it('Leave match is a filled red button with a white label that stays whole', () => {
+    expect(css).toMatch(/#bar button#leaveMatchBtn \{[^}]*background: var\(--red-fill\)[^}]*color: #fff/);
+    expect(html).toMatch(/id="leaveMatchBtn"[^>]*hidden/);
   });
 });

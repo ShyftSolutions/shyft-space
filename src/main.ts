@@ -44,6 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
+import { barButtons, focusTarget, type BarButtonId } from './hudSlots';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
@@ -226,8 +227,42 @@ const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
   },
   confirm: (text) => window.confirm(text),
 });
+const BAR_BUTTON_IDS: readonly BarButtonId[] = [
+  'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'buildBtn', 'adminBtn', 'keysBtn',
+];
+let barKey = '';
+/**
+ * Which buttons the bar shows (src/hudSlots.ts barButtons): the full bar, or in a match you play the slim one (mic, camera, Leave match, Keys, and Arena
+ * for the host). A watcher is not in the match and keeps the full bar. Writes the page only when the answer changed: `hidden` on the buttons and on a group
+ * with none showing, and body[data-match] for the style sheet.
+ */
+function applyBar(force = false) {
+  const inMatch = arena.inMatch();
+  const ctx = { inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild };
+  const key = JSON.stringify(ctx);
+  if (key === barKey && !force) return;
+  barKey = key;
+  const shown = new Set<string>(barButtons(ctx).flat());
+  for (const id of BAR_BUTTON_IDS) {
+    const el = $(id);
+    const hide = !shown.has(id);
+    if (el.hidden !== hide) el.hidden = hide;
+  }
+  for (const g of document.querySelectorAll<HTMLElement>('#bar .grp')) {
+    const hide = !Array.from(g.children).some((c) => c instanceof HTMLElement && !c.hidden);
+    if (g.hidden !== hide) g.hidden = hide;
+  }
+  document.body.toggleAttribute('data-match', inMatch);
+  // A side panel whose button the slim bar took away would be left without its opener: close it.
+  const owner = hudPanels.sideOwner();
+  const opener = owner ? focusTarget(owner) : null;
+  if (owner && opener && $(opener).hidden) hudPanels.close(owner);
+  updateHints();
+  scheduleHudLayout();
+}
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
+  applyBar();
   const locked = arena.inMatch();
   const why = locked ? 'Not during a match' : '';
   buildBtn.disabled = locked;
@@ -731,6 +766,12 @@ function setKeysCard(open: boolean) {
   keysBtn.classList.toggle('on', open);
   scheduleHudLayout(); // the bottom-right column's height is the notices' floor
 }
+// Leave match: the slim bar's one filled button, a picture and its words; it takes the same path as Leave in the Arena panel.
+$('leaveMatchBtn').append(Object.assign(document.createElement('span'), { className: 'lbl', textContent: 'Leave match' }));
+$('leaveMatchBtn').onclick = (e) => {
+  arenaPanel.leave();
+  blurAfterMouse(e);
+};
 keysBtn.onclick = (e) => {
   setKeysCard(keysCard.hidden);
   blurAfterMouse(e);
@@ -1214,7 +1255,6 @@ function onMessage(msg: ServerMsg) {
       session.tzOffsetMin = msg.tzOffsetMin ?? 0;
       session.clockOffset = msg.now === undefined ? 0 : msg.now - Date.now();
       setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
-      buildBtn.hidden = !session.canBuild;
       updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
       session.ice = msg.ice ?? [];
       session.sprites = msg.sprites ?? [];
@@ -1228,6 +1268,7 @@ function onMessage(msg: ServerMsg) {
       }
       if (msg.office) setOffice(msg.office);
       onWelcome();
+      applyBar(true); // your rights are known now: Build and Admin show for those who have them
       showKeysCardFirstTime();
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();
@@ -1369,7 +1410,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'building':
       session.canBuild = msg.canBuild;
-      buildBtn.hidden = !msg.canBuild;
+      applyBar();
       setBuilding(msg.enabled);
       if (!msg.canBuild) builder.buildingOff();
       break;

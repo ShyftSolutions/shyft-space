@@ -43,6 +43,11 @@ export class ArenaPanel {
     this.deps.send({ t: 'arena', op });
   }
 
+  /** Leaves the match you are in (the bar's Leave match button; the same message as Leave in the panel). */
+  leave() {
+    this.op('leave');
+  }
+
   /** Call when the match changes, and now and then for the countdown. */
   update() {
     const a = this.arena;
