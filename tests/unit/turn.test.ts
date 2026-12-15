@@ -12,8 +12,9 @@ describe('time-limited relay logins', () => {
   it('stops working one lifetime after now, in whole seconds', () => {
     const turn = { urls: ['turn:relay.example:3478'], secret: 's', ttlS: 3600 };
     const entry = relayIce(turn, 1_765_843_200_999, 'abcdef01');
+    // Exactly these three fields: nothing else of the relay settings, the secret least of all, goes to a browser.
+    expect(entry).toEqual({ urls: 'turn:relay.example:3478', ...relayLogin('s', 1_765_843_200 + 3600, 'abcdef01') });
     expect(entry.username).toBe(`${1_765_843_200 + 3600}:abcdef01`);
-    expect(entry.credential).toBe(relayLogin('s', 1_765_843_200 + 3600, 'abcdef01').credential);
   });
 
   it('keeps one address as a string and several as a list', () => {

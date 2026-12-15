@@ -296,9 +296,9 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
-| `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:` or `turns:`. Calls go directly between browsers over public STUN otherwise |
-| `TURN_USER`, `TURN_PASS` | Optional: one fixed login for the relay, the same for everyone. Not together with `TURN_SECRET` |
-| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. Never printed |
+| `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
+| `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
+| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
 | `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
@@ -342,19 +342,27 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
 - **Calls.** Calls go directly between browsers over public STUN. People on networks that block direct connections
   (strict company or hotel firewalls) need a TURN relay, a server that passes their audio and video along; without one
   their calls may not connect. The office does not run the relay: run one such as coturn next to it. The safer way is a
-  shared secret: set `TURN_URL` to the relay's addresses and `TURN_SECRET` to a long random value, and give coturn the
-  matching lines:
+  shared secret: set `TURN_URL` to the relay's addresses and `TURN_SECRET` to a long random value (`openssl rand -hex 32`),
+  and give coturn the matching lines. The last ones keep the relay out of the network it sits in: every member gets a
+  login, and a relay must never reach into that network for them.
 
   ```
   use-auth-secret
   static-auth-secret=<the same value as TURN_SECRET>
   realm=<your address>
+  no-multicast-peers
+  denied-peer-ip=10.0.0.0-10.255.255.255
+  denied-peer-ip=172.16.0.0-172.31.255.255
+  denied-peer-ip=192.168.0.0-192.168.255.255
+  denied-peer-ip=127.0.0.0-127.255.255.255
+  denied-peer-ip=169.254.0.0-169.254.255.255
   ```
 
   Every page that connects then gets its own login (a name made of its expiry and a random tag, never a person's name or
   id) that stops working `TURN_TTL_S` after the page connected (24 hours by default). A page left open longer needs a
   reload before it can start a new call through the relay; a restart of the office reconnects every page and renews them
-  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`) on the relay, plus its relay port range (coturn's
+  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
+  the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
 

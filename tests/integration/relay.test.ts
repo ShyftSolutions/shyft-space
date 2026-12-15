@@ -4,7 +4,7 @@ import { relayLogin } from '../../server/turn';
 import { connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
 
 const STUN = { urls: 'stun:stun.l.google.com:19302' };
-const turn = { urls: ['turn:relay.example:3478', 'turns:relay.example:5349'], secret: 'north-wind-secret', ttlS: 3600 };
+const turn = { urls: ['turn:relay.example:3478', 'turns:relay.example:5349'], secret: 'north-wind-secret-0123456789abcdef', ttlS: 3600 };
 
 const iceOf = (c: TestClient) => c.all('welcome')[0].ice!;
 
@@ -16,6 +16,11 @@ describe('time-limited relay logins in the welcome', () => {
     s = await startTestServer({ turn, clock: { startAt: Date.parse('2020-01-01T00:00:00Z') } });
   });
   afterAll(async () => {
+    // Nothing anyone received, the welcome included, carries the secret.
+    for (const c of open) {
+      expect(c.all('welcome')).toHaveLength(1);
+      for (const frame of c.log()) expect(JSON.stringify(frame)).not.toContain(turn.secret);
+    }
     open.forEach((c) => c.close());
     await s.close();
   });
@@ -36,7 +41,7 @@ describe('time-limited relay logins in the welcome', () => {
     const expiresAt = Number(expiry);
     expect(expiresAt).toBeGreaterThanOrEqual(Math.floor(before / 1000) + turn.ttlS - 2);
     expect(expiresAt).toBeLessThanOrEqual(Math.floor(after / 1000) + turn.ttlS + 2);
-    expect(entry.credential).toBe(relayLogin(turn.secret, expiresAt, tag).credential);
+    expect(entry).toEqual({ urls: turn.urls, ...relayLogin(turn.secret, expiresAt, tag) });
     return entry.username!;
   };
 

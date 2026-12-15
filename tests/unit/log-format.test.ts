@@ -4,6 +4,7 @@ import { readConfig, type Config } from '../../server/config';
 import { formatStartLine, who } from '../../server/log-format';
 
 const root = path.resolve(import.meta.dirname, '../..');
+const SECRET = 'sentinel-turn-secret-0123456789ab';
 
 function config(env: Record<string, string | undefined>): Config {
   const result = readConfig(env, root);
@@ -65,14 +66,27 @@ describe('the start line', () => {
 
 describe('the start line with time-limited relay logins', () => {
   it('says so with the lifetime and never shows the secret', () => {
-    const line = formatStartLine(config({ TURN_SECRET: 'sentinel-turn-secret', TURN_URL: 'turn:a.example:3478' }), { port: 3001, version: '1', helper: false });
+    const line = formatStartLine(config({ TURN_SECRET: SECRET, TURN_URL: 'turn:a.example:3478' }), { port: 3001, version: '1', helper: false });
     expect(line).toContain('TURN relay yes (time-limited, 24 h)');
-    expect(line).not.toContain('sentinel-turn-secret');
-    expect(formatStartLine(config({ TURN_SECRET: 's', TURN_URL: 'turn:a', TURN_TTL_S: '5400' }), { port: 1, version: '1', helper: false })).toContain(
+    expect(line).not.toContain(SECRET);
+    expect(formatStartLine(config({ TURN_SECRET: SECRET, TURN_URL: 'turn:a', TURN_TTL_S: '5400' }), { port: 1, version: '1', helper: false })).toContain(
       'TURN relay yes (time-limited, 90 min)',
     );
-    expect(formatStartLine(config({ TURN_SECRET: 's', TURN_URL: 'turn:a', TURN_TTL_S: '601' }), { port: 1, version: '1', helper: false })).toContain(
+    expect(formatStartLine(config({ TURN_SECRET: SECRET, TURN_URL: 'turn:a', TURN_TTL_S: '601' }), { port: 1, version: '1', helper: false })).toContain(
       'TURN relay yes (time-limited, 601 s)',
+    );
+  });
+});
+
+describe('the start line without a relay login', () => {
+  it('says no relay for STUN-only TURN_URL, even with a login set', () => {
+    for (const env of [{ TURN_URL: 'stun:a.example:3478' }, { TURN_URL: 'stun:a.example:3478', TURN_USER: 'u', TURN_PASS: 'p' }]) {
+      const line = formatStartLine(config(env), { port: 1, version: '1', helper: false });
+      expect(line).toContain('TURN relay no');
+      expect(line).not.toContain('fixed login');
+    }
+    expect(formatStartLine(config({ TURN_URL: 'stun:a,turns:a', TURN_USER: 'u', TURN_PASS: 'p' }), { port: 1, version: '1', helper: false })).toContain(
+      'TURN relay yes (fixed login)',
     );
   });
 });
