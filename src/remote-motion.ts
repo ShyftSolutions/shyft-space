@@ -1,11 +1,11 @@
 // How other people move on your screen. The server sends each person's place a few times a second; showing the newest
 // one with an easing chase makes them surge. Instead each place is kept with the time it arrived, and the picture is
-// drawn DELAY_MS in the past, interpolated between the two places around that moment. Nothing is guessed ahead of the
+// drawn DELAY_MS or more in the past, interpolated between the two places around that moment. Nothing is guessed ahead of the
 // newest place: with no newer sample a person stays where they were last seen. All pure: time is passed in.
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type { Dir } from './art';
 
-/** How far in the past people are shown (ms): enough to always have a place on each side of the shown moment. */
+/** How far in the past people are shown (ms), at the least: enough to have a place on each side of the shown moment for someone who reports every 66 ms. */
 export const DELAY_MS = 100;
 /** How many samples a person keeps. */
 export const RING_SIZE = 8;
@@ -13,7 +13,9 @@ export const RING_SIZE = 8;
 export const SNAP_TILES = 3;
 /** While holding at the newest sample, the last speed is kept this long (ms), so one late packet does not stutter the legs. */
 export const HOLD_SPEED_MS = 150;
-/** The sender sends at most every 66 ms; two samples further apart than HOLD_SPEED_MS mean they stood still in between. */
+/** A page sends its own place at most this often (ms). A little under two frames at 30 a second (and four at 60), so a frame that starts early does not have to wait for the next one. */
+export const SEND_GAP_MS = 63;
+/** The rhythm expected of someone who has not walked yet; two samples further apart than HOLD_SPEED_MS mean they stood still in between. */
 export const SEND_INTERVAL_MS = 66;
 /** Above this speed (tiles/s) a person counts as walking. */
 export const MOVING_SPEED = 0.2;
@@ -24,6 +26,8 @@ export const MAX_SPEED = WALK_SPEED * RUN_MULT;
 export interface Motion {
   /** Sample times (ms), strictly increasing: the receive time, nudged towards an even rhythm while the person keeps sending (see `pushSample`). */
   t: Float64Array;
+  /** When the movement towards each sample began (ms): the time of the one before it, or one gap of their rhythm earlier if they stood still in between. */
+  from: Float64Array;
   x: Float64Array;
   y: Float64Array;
   a: Float64Array;
@@ -36,8 +40,12 @@ export interface Motion {
   lastSpeed: number;
   /** When the newest message really arrived (ms); `t` of the newest sample may differ by the jitter that was smoothed away. */
   lastRecv: number;
-  /** The rhythm of sending (ms) as learned from the last messages. */
+  /** The rhythm of sending (ms) as learned from the last gaps; kept while they stand still, for their next walk. */
   interval: number;
+  /** How many gaps the rhythm was learned from. */
+  learned: number;
+  /** How far in the past they are shown now (ms), see `shownTime`. */
+  delay: number;
 }
 
 /** Where to draw someone; one object is reused for every call. */
@@ -52,6 +60,7 @@ export interface MotionOut {
 export function createMotion(): Motion {
   return {
     t: new Float64Array(RING_SIZE),
+    from: new Float64Array(RING_SIZE),
     x: new Float64Array(RING_SIZE),
     y: new Float64Array(RING_SIZE),
     a: new Float64Array(RING_SIZE),
@@ -61,6 +70,8 @@ export function createMotion(): Motion {
     lastSpeed: 0,
     lastRecv: 0,
     interval: SEND_INTERVAL_MS,
+    learned: 0,
+    delay: DELAY_MS,
   };
 }
 
@@ -81,72 +92,86 @@ export function steadyClock(prev: number, dtMs: number, now: number): number {
   return next + off * CLOCK_GAIN;
 }
 
-const slot = (m: Motion, i: number) => (m.head + i) % RING_SIZE;
+/** Someone who reports less often is shown further in the past: this many of their own gaps, so the next place is there in time. */
+const DELAY_GAPS = 1.5;
+/** The delay changes by at most this much of the time that passes: a walk is shown that much slower or faster meanwhile. */
+const DELAY_RATE = 0.15;
 
-/** When the movement towards sample `i + 1` starts: its own time, or one send interval before the next one if they stood still in between. */
-function segmentStart(m: Motion, i: number): number {
-  const tNext = m.t[slot(m, i + 1)];
-  const tHere = m.t[slot(m, i)];
-  return tNext - tHere > HOLD_SPEED_MS ? tNext - SEND_INTERVAL_MS : tHere;
+/**
+ * The moment to show this person at (for `sampleAt`), for a frame `dtMs` long at the steady clock's `clock`: at least
+ * DELAY_MS in the past, more for someone whose places arrive at a slower rhythm. Call it once a frame.
+ */
+export function shownTime(m: Motion, clock: number, dtMs: number): number {
+  const want = Math.max(DELAY_MS, m.interval * DELAY_GAPS);
+  const step = dtMs * DELAY_RATE;
+  m.delay += Math.min(step, Math.max(-step, want - m.delay));
+  return clock - m.delay;
 }
+
+const slot = (m: Motion, i: number) => (m.head + i) % RING_SIZE;
 
 function segmentSpeed(dist: number, ms: number): number {
   const v = (dist / ms) * 1000;
   return v > MAX_SPEED ? MAX_SPEED : v;
 }
 
-/** How much of a late or early arrival moves the sample's time (phase) and the learned rhythm (frequency). */
+/** How much of a late or early arrival stays in the sample's time, and the most that is smoothed away (ms): a gap that is off by more is a real one. */
 const PHASE_GAIN = 0.2;
-const RHYTHM_GAIN = 0.03;
+const MAX_NUDGE_MS = 16;
+/** How much the newest gap counts in the learned rhythm; the first ones count more, so a slow sender is known within a few steps. */
+const RHYTHM_GAIN = 0.1;
+/** A shorter gap (ms) is a late message with the next one right behind it, which says nothing about the rhythm. */
+const MIN_GAP_MS = SEND_GAP_MS / 2;
+/** After a network stall the places of that time arrive all at once; they are spread out so the person catches up at about this many times their speed instead of jumping. */
+const CATCH_UP = 2;
 
 /**
  * Adds a place received at time `t` (ms). A message at the same moment as the newest, or earlier, replaces it; a jump
  * over SNAP_TILES clears the ring. While someone keeps sending (gaps of at most HOLD_SPEED_MS) the sample's time is
- * the arrival time pulled towards the learned rhythm of sending, so network jitter of a few tens of ms does not turn
- * into a speed that wobbles; after a longer gap the time is the arrival time itself.
+ * the arrival time pulled towards their own rhythm of sending, so network jitter of a few tens of ms does not turn
+ * into a speed that wobbles; after a longer gap the time is the arrival time itself. A place is never timed closer than
+ * half of their rhythm after the one before, so a bunch that was held up is walked through, not jumped.
  */
 export function pushSample(m: Motion, t: number, x: number, y: number, a: number, moving: boolean): void {
   let at = t;
-  let replaced = false;
+  let from = t;
   if (m.count > 0) {
     const last = slot(m, m.count - 1);
-    if (t <= m.lastRecv) {
-      at = m.t[last]; // the newer message of the same moment wins
+    const prev = m.t[last];
+    const gap = t - m.lastRecv;
+    if (gap <= 0) { // the newer message of the same moment wins
+      at = prev;
+      from = m.from[last];
       m.count--;
-      replaced = true;
+    } else if (gap <= HOLD_SPEED_MS) {
+      if (gap >= MIN_GAP_MS) m.interval += Math.max(RHYTHM_GAIN, 1 / ++m.learned) * (gap - m.interval);
+      const nudge = (1 - PHASE_GAIN) * (prev + m.interval - t);
+      at = Math.max(prev + m.interval / CATCH_UP, t + Math.min(MAX_NUDGE_MS, Math.max(-MAX_NUDGE_MS, nudge)));
+      from = prev;
+    } else {
+      at = Math.max(prev + m.interval / CATCH_UP, t);
+      from = Math.max(prev, at - m.interval);
     }
   }
+  if (t > m.lastRecv) m.lastRecv = t;
   if (m.count > 0) {
     const last = slot(m, m.count - 1);
     if (Math.hypot(x - m.x[last], y - m.y[last]) > SNAP_TILES) m.count = 0;
-  }
-  if (!replaced) {
-    if (m.count > 0 && t - m.lastRecv <= HOLD_SPEED_MS) {
-      const prev = m.t[slot(m, m.count - 1)];
-      const predicted = prev + m.interval;
-      const err = t - predicted;
-      at = predicted + PHASE_GAIN * err;
-      if (at <= prev) at = prev + 1;
-      m.interval = Math.min(HOLD_SPEED_MS, Math.max(SEND_INTERVAL_MS / 2, m.interval + RHYTHM_GAIN * err));
-    } else {
-      m.interval = SEND_INTERVAL_MS;
-    }
-    m.lastRecv = t;
   }
   if (m.count === RING_SIZE) {
     m.head = (m.head + 1) % RING_SIZE;
     m.count--;
   }
-  const slotAt = slot(m, m.count);
-  m.t[slotAt] = at;
-  m.x[slotAt] = x;
-  m.y[slotAt] = y;
-  m.a[slotAt] = a;
-  m.moving[slotAt] = moving ? 1 : 0;
+  const s = slot(m, m.count);
+  m.t[s] = at;
+  m.from[s] = from;
+  m.x[s] = x;
+  m.y[s] = y;
+  m.a[s] = a;
+  m.moving[s] = moving ? 1 : 0;
   if (m.count > 0) {
     const prev = slot(m, m.count - 1);
-    const start = at - m.t[prev] > HOLD_SPEED_MS ? at - SEND_INTERVAL_MS : m.t[prev];
-    m.lastSpeed = segmentSpeed(Math.hypot(x - m.x[prev], y - m.y[prev]), at - start);
+    m.lastSpeed = segmentSpeed(Math.hypot(x - m.x[prev], y - m.y[prev]), at - from);
   } else {
     m.lastSpeed = 0;
   }
@@ -176,9 +201,9 @@ export function sampleAt(m: Motion, t: number, out: MotionOut): boolean {
     return true;
   }
   for (let i = n - 2; i >= 0; i--) {
-    const start = segmentStart(m, i);
-    if (t < start) continue;
     const a = slot(m, i), b = slot(m, i + 1);
+    const start = m.from[b];
+    if (t < start) continue;
     const span = m.t[b] - start;
     if (t >= m.t[b]) { // a stretch of standing still after a gap: hold at the later sample
       holdAt(m, i + 1, 0, out);

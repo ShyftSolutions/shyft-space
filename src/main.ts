@@ -32,7 +32,7 @@ import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, wh
 import { Raycaster, type Fx3D } from './render3d';
 import { defaultZoom, rescale, stepZoom } from './scale';
 import { handleSocialNotify, initStatus, refreshStatusUi, statusPrefs } from './status';
-import { DELAY_MS, MOVING_SPEED, createMotion, pushSample, sampleAt, steadyClock, type MotionOut } from './remote-motion';
+import { MOVING_SPEED, SEND_GAP_MS, createMotion, pushSample, sampleAt, shownTime, steadyClock, type MotionOut } from './remote-motion';
 import type { Player } from './types';
 import { statusBadge } from './status-badge';
 import { updateCustomObjects } from './custom-objects';
@@ -1400,7 +1400,7 @@ function sendState(force = false) {
   const changed =
     Math.abs(me.x - lastSent.x) > 0.01 || Math.abs(me.y - lastSent.y) > 0.01 ||
     Math.abs(me.a - lastSent.a) > 0.02 || me.mode !== lastSent.mode || me.moving !== lastSent.moving;
-  if (!force && (now - lastSent.at < 66 || (!changed && now - lastSent.at < 2000))) return;
+  if (!force && (now - lastSent.at < SEND_GAP_MS || (!changed && now - lastSent.at < 2000))) return;
   me.mode = mode;
   net.send({ t: 'state', x: me.x, y: me.y, a: me.a, mode, moving: me.moving });
   lastSent = { x: me.x, y: me.y, a: me.a, mode, moving: me.moving, at: now };
@@ -2090,14 +2090,13 @@ const shownOther: MotionOut = { x: 0, y: 0, a: 0, speed: 0 };
 let othersClock = 0;
 
 /**
- * Other people are shown `DELAY_MS` in the past, interpolated between the places the server reported, so they glide
- * evenly. Their legs follow their speed. Someone with no place yet is drawn at the last one known (`tx`, `ty`, `ta`).
+ * Other people are shown a moment in the past (`shownTime`), interpolated between the places the server reported, so
+ * they glide evenly. Their legs follow their speed. Someone with no place yet is drawn at the last one known (`tx`, `ty`, `ta`).
  */
 function updateOthers(dt: number) {
   othersClock = steadyClock(othersClock, dt * 1000, performance.now());
-  const at = othersClock - DELAY_MS;
   for (const p of others.values()) {
-    if (p.samples && sampleAt(p.samples, at, shownOther)) {
+    if (p.samples && sampleAt(p.samples, shownTime(p.samples, othersClock, dt * 1000), shownOther)) {
       p.x = shownOther.x;
       p.y = shownOther.y;
       p.a = shownOther.a;

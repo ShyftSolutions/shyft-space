@@ -326,7 +326,7 @@ describe('remote-motion: the ring', () => {
     const keys = Object.keys(m);
     const field = (k: string) => (m as unknown as Record<string, unknown>)[k];
     const stores = keys.filter((k) => typeof field(k) === 'object');
-    expect(stores.length).toBe(5);
+    expect(stores.length).toBe(6);
     const refs = stores.map(field);
     for (let i = 0; i < 50; i++) pushSample(m, i * 66, i * 0.1, 1, 0, true);
     expect(Object.keys(m)).toEqual(keys);
