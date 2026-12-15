@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BackupError, isFinishedCopy, isInBetween, keepNewest, main, makeCopy, readManifest, stampOf, verifyCopy } from '../../server/backup';
+import { BackupError, isFinishedCopy, isInBetween, keepNewest, main, makeCopy, plainLine, readManifest, stampOf, verifyCopy } from '../../server/backup';
 
 // A copy of everything the office saved: the stores' in-between files and the files they set aside are left out, a
 // manifest written last marks the copy finished, and --keep only ever removes finished copies.
@@ -126,6 +126,52 @@ describe('makeCopy', () => {
     expect(isFinishedCopy(first.dir)).toBe(true);
   });
 
+  it('refuses a --to inside the data folder when --from goes through a symlink, and creates nothing', () => {
+    const link = path.join(root, 'link-to-data');
+    fs.symlinkSync(from, link);
+    expect(() => makeCopy({ from: link, to: path.join(from, 'sub'), version: '0.1.0' })).toThrow(/inside the data folder/);
+    expect(() => makeCopy({ from: link, to: path.join(from, 'pointing', 'b'), version: '0.1.0' })).toThrow(/inside the data folder/);
+    expect(fs.existsSync(path.join(from, 'sub'))).toBe(false);
+    expect(fs.existsSync(path.join(from, 'pointing', 'b'))).toBe(false);
+  });
+
+  it('refuses a --to that is a symlink pointing into the data folder, and creates nothing', () => {
+    fs.mkdirSync(path.join(from, 'inner'));
+    const link = path.join(root, 'into-data');
+    fs.symlinkSync(path.join(from, 'inner'), link);
+    expect(() => makeCopy({ from, to: link, version: '0.1.0' })).toThrow(/inside the data folder/);
+    expect(() => makeCopy({ from, to: path.join(link, 'deeper'), version: '0.1.0' })).toThrow(/inside the data folder/);
+    const toData = path.join(root, 'to-data');
+    fs.symlinkSync(from, toData);
+    expect(() => makeCopy({ from, to: path.join(toData, 'copies'), version: '0.1.0' })).toThrow(/inside the data folder/);
+    expect(fs.readdirSync(path.join(from, 'inner'))).toEqual([]);
+    expect(fs.existsSync(path.join(from, 'copies'))).toBe(false);
+  });
+
+  it('allows <data>/backups reached through a symlinked --from, and still leaves it out of the copy', () => {
+    const link = path.join(root, 'link-to-data');
+    fs.symlinkSync(from, link);
+    makeCopy({ from: link, to: path.join(from, 'backups'), now: at('2026-12-15T01:00:00Z'), version: '0.1.0' });
+    const second = makeCopy({ from: link, to: path.join(link, 'backups'), now: at('2026-12-15T02:00:00Z'), version: '0.1.0' });
+    expect(fs.existsSync(path.join(second.dir, 'backups'))).toBe(false);
+    expect(readManifest(second.dir).files.map((f) => f.path).sort()).toEqual([...KEPT].sort());
+  });
+
+  it('leaves out a top-level lost+found, even one it cannot read, and counts it as left out', () => {
+    const lf = path.join(from, 'lost+found');
+    fs.mkdirSync(lf);
+    fs.writeFileSync(path.join(lf, '#1234'), 'orphan');
+    fs.chmodSync(lf, 0o000);
+    try {
+      const result = makeCopy({ from, to: path.join(root, 'b'), now: at('2026-12-15T01:00:00Z'), version: '0.1.0' });
+      expect(fs.existsSync(path.join(result.dir, 'lost+found'))).toBe(false);
+      expect(result.skipped).toBe(LEFT_OUT.length + 1);
+      expect(readManifest(result.dir).files.map((f) => f.path).sort()).toEqual([...KEPT].sort());
+    } finally {
+      fs.chmodSync(lf, 0o700);
+    }
+  });
+
   it('refuses a missing data folder and a copy that already exists', () => {
     expect(() => makeCopy({ from: path.join(root, 'nope'), to: path.join(root, 'b'), version: '0.1.0' })).toThrow(/does not exist/);
     const to = path.join(root, 'b');
@@ -160,6 +206,27 @@ describe('keepNewest', () => {
     expect(keepNewest(to, 2)).toEqual([]);
   });
 
+  it('never counts or removes a symlink named like a copy, or a folder whose manifest is not a manifest', () => {
+    const to = path.join(root, 'backups');
+    const precious = makeCopy({ from, to: path.join(root, 'elsewhere'), now: at('2000-01-01T00:00:00Z'), version: '0.1.0' }).dir;
+    fs.writeFileSync(path.join(precious, 'important.txt'), 'keep me');
+    fs.mkdirSync(to, { recursive: true });
+    fs.symlinkSync(precious, path.join(to, 'office-20000101T000000Z'));
+    fs.mkdirSync(path.join(to, 'office-20000102T000000Z'));
+    fs.writeFileSync(path.join(to, 'office-20000102T000000Z', 'MANIFEST.json'), '{}');
+    fs.writeFileSync(path.join(to, 'office-20000102T000000Z', 'hand-made.txt'), 'mine');
+    expect(isFinishedCopy(path.join(to, 'office-20000101T000000Z'))).toBe(false);
+    expect(isFinishedCopy(path.join(to, 'office-20000102T000000Z'))).toBe(false);
+
+    const one = makeCopy({ from, to, now: at('2026-12-14T01:00:00Z'), version: '0.1.0' });
+    const two = makeCopy({ from, to, now: at('2026-12-15T01:00:00Z'), version: '0.1.0' });
+    expect(keepNewest(to, 1)).toEqual([path.basename(one.dir)]);
+    expect(fs.existsSync(two.dir)).toBe(true);
+    expect(fs.lstatSync(path.join(to, 'office-20000101T000000Z')).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(precious, 'important.txt'), 'utf8')).toBe('keep me');
+    expect(fs.readFileSync(path.join(to, 'office-20000102T000000Z', 'hand-made.txt'), 'utf8')).toBe('mine');
+  });
+
   it('refuses a count below 1', () => {
     expect(() => keepNewest(path.join(root, 'b'), 0)).toThrow(BackupError);
   });
@@ -168,6 +235,15 @@ describe('keepNewest', () => {
 describe('stampOf', () => {
   it('is the UTC time to the second', () => {
     expect(stampOf(at('2026-01-02T03:04:05.999Z'))).toBe('20260102T030405Z');
+  });
+});
+
+describe('plainLine', () => {
+  it('cuts a log line before any quoted text, single or double, and hides the throwaway path', () => {
+    expect(plainLine(["Could not read pointing session abc.json (/t/x/data/pointing): Unexpected token 'S', \"Secret\" is not valid JSON"], '/t/x/data')).toBe(
+      'Could not read pointing session abc.json (<copy>/pointing): Unexpected token',
+    );
+    expect(plainLine(['layout.json is "broken"'], '/t')).toBe('layout.json is');
   });
 });
 
@@ -205,5 +281,14 @@ describe('main (the command)', () => {
       expect(lines, args.join(' ')).toHaveLength(1);
     }
     expect(fs.existsSync(path.join(from, 'x'))).toBe(false);
+  });
+
+  it('says --keep goes from 1 to 9999 when it is out of range', async () => {
+    for (const keep of ['0', '99999']) {
+      const { code, lines } = await run(['--to', path.join(root, 'b'), '--keep', keep], { DATA_DIR: from });
+      expect(code).toBe(1);
+      expect(lines).toEqual(['Backup failed: --keep must be a whole number from 1 to 9999']);
+    }
+    expect(fs.existsSync(path.join(root, 'b'))).toBe(false);
   });
 });
