@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BAR_H, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
 import { changedEntries } from '../../src/hudZones';
+import { HINT_ORDER, hintPriority, type HintId } from '../../src/hudText';
 
 describe('changedEntries (a pass writes only what changed)', () => {
   it('returns every value the first time and nothing the second', () => {
@@ -52,4 +53,29 @@ describe('the 2b pass settles in one step (topBand then centreZone, outputs fed 
       expect(first.row2Top).toBeGreaterThan(0);
     });
   }
+});
+
+describe('hintPriority (one hint at a time on the hint line)', () => {
+  const none = { deskHint: false, deskCue: false, lockHint: false };
+  it('is null when nothing wants to show', () => {
+    expect(hintPriority(none)).toBeNull();
+  });
+  it('shows the one that wants to', () => {
+    for (const id of HINT_ORDER) expect(hintPriority({ ...none, [id]: true })).toBe(id);
+  });
+  it('the desk hint beats the desk cue, and both beat "Click to look around"', () => {
+    expect(hintPriority({ deskHint: true, deskCue: true, lockHint: true })).toBe('deskHint');
+    expect(hintPriority({ deskHint: false, deskCue: true, lockHint: true })).toBe('deskCue');
+    expect(hintPriority({ deskHint: false, deskCue: false, lockHint: true })).toBe('lockHint');
+  });
+  it('lists each hint once, and answers with one of them for every combination', () => {
+    expect(new Set(HINT_ORDER).size).toBe(HINT_ORDER.length);
+    expect(HINT_ORDER).toHaveLength(3);
+    for (let m = 0; m < 8; m++) {
+      const wanted: Record<HintId, boolean> = { deskHint: !!(m & 1), deskCue: !!(m & 2), lockHint: !!(m & 4) };
+      const r = hintPriority(wanted);
+      if (m === 0) expect(r).toBeNull();
+      else expect(wanted[r as HintId]).toBe(true); // r is not null here (m > 0)
+    }
+  });
 });
