@@ -52,7 +52,8 @@ export function createPortal(opts: PortalOptions): SignInRuntime & { prepare(req
   const people = new WeakMap<http.IncomingMessage, Identity>();
 
   let retryAt = 0;
-  // Only a lookup that needs a fetch meets the pause: tokens signed with a key already here go on working.
+  // Only a lookup that needs a fetch meets the pause: tokens signed with a key already here go on working, until the
+  // set is an hour old.
   const fetchKeys: FetchImplementation = async (url, init) => {
     if (now() < retryAt) throw new KeysUnavailable();
     try {

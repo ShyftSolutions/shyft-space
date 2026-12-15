@@ -45,6 +45,11 @@ describe('who a portal token is about', () => {
     for (const name of [undefined, '', 5, EMAIL, ` ${EMAIL.toUpperCase()} `]) expect(who({ name, preferred_username: EMAIL }).name).toBe('Shyft colleague');
   });
 
+  it('shows no address as a name, also when it is not the token\'s own', () => {
+    for (const name of ['a.rivera@corp.example', ' A.Rivera@Corp.Example ', 'Alex <a.rivera@corp.example>']) expect(who({ name }).name, name).toBe('Shyft colleague');
+    for (const name of ['Alex @ Work', 'J. R. Rivera', '@lex Rivera']) expect(who({ name }).name).toBe(name);
+  });
+
   it('makes an admin only of the role the setting names', () => {
     expect(who({ app_role: 'admin' })).not.toHaveProperty('admin');
     expect(who({ app_role: 'admin' }, 'admin').admin).toBe(true);

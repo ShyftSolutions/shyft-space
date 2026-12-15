@@ -77,6 +77,8 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CLIENT_ID = /^[\x21-\x7e]{1,200}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ROLE = /^[\x21-\x7e]([\x20-\x7e]{0,62}[\x21-\x7e])?$/;
+/** An email address, also one inside a longer name. */
+const ADDRESS = /[^\s@]@[^\s@]+\.[^\s@]/;
 /** The role everyone who may use the office has at the portal. */
 export const MEMBER_ROLE = 'member';
 const OIDC_SETTINGS = ['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'SESSION_SECRET'];
@@ -348,9 +350,9 @@ export function portalIdentity(claims: Record<string, unknown>, adminRole: strin
   if (typeof sub !== 'string' || sub === '') return 'subject';
   if (!isTime(iat)) return 'issued-at';
   if (!isUuid(userId)) return 'user-id';
-  // An account with no name may carry its address there instead: that is not shown to everyone.
+  // An account may carry an address as its name, this one or another: no address is shown to everyone.
   const named = typeof claims.name === 'string' ? claims.name.trim().toLowerCase() : '';
-  const isAddress = [sub, email].some((v) => typeof v === 'string' && v.trim().toLowerCase() === named);
+  const isAddress = ADDRESS.test(named) || [sub, email].some((v) => typeof v === 'string' && v.trim().toLowerCase() === named);
   const endsAt = isTime(sessionExp) ? sessionExp * 1000 : undefined;
   return {
     memberId: userId.toLowerCase(),
