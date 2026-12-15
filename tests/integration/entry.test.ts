@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freePort } from './sign-in-helpers';
 
 // The real entry point, as the container runs it: `node --import tsx server/index.ts`, settings from the environment.
@@ -107,5 +107,11 @@ describe('the server entry point', () => {
     expect(lines[0]).toContain('SIGN_IN=off');
     expect(lines[0]).not.toContain('sentinel');
     expect(r.out()).toBe('');
+  }, 25_000);
+
+  it('SIGN_IN=off with a sign-in setting present starts, and the start line says what it ignores', async () => {
+    const r = run({ PORT: String(await freePort()), DATA_DIR: path.join(tmp, 'data'), SIGN_IN: 'off', OIDC_CLIENT_ID: 'sentinel-client-id' });
+    await vi.waitFor(() => expect(r.out()).toContain('sign-in off (SIGN_IN=off, ignoring OIDC_CLIENT_ID)'), { timeout: 20_000, interval: 50 });
+    expect(r.out()).not.toContain('sentinel');
   }, 25_000);
 });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readConfig, type Config } from '../../server/config';
 import { formatStartLine } from '../../server/log-format';
+import { ignoredSettings } from '../../server/sign-in';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const portal = {
@@ -134,6 +135,16 @@ describe('SIGN_IN=portal', () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toContain(name);
     expect(list[0].toLowerCase()).not.toContain('sentinel');
+  });
+
+  it('the start line names what SIGN_IN=off ignores, never a value, and nothing when there is nothing', () => {
+    const line = (env: Env) => formatStartLine(ok(env), { port: 3001, version: '1', helper: false, ignored: ignoredSettings(env) });
+    const all = line({ ...COMPANIONS, SIGN_IN: ' OFF ' });
+    expect(all).toContain(`sign-in off (SIGN_IN=off, ignoring ${Object.keys(COMPANIONS).join(', ')}) ·`);
+    for (const value of Object.values(COMPANIONS)) expect(all).not.toContain(value);
+    expect(line({ SIGN_IN: 'off', OIDC_CLIENT_ID: 'sentinel', SESSION_SECRET: ' ' })).toContain('sign-in off (SIGN_IN=off, ignoring OIDC_CLIENT_ID) ·');
+    for (const env of [{}, { SIGN_IN: 'off' }]) expect(line(env)).toContain('sign-in off ·');
+    expect(ignoredSettings(portal)).toEqual([]);
   });
 
   it('the start line says sign-in portal', () => {

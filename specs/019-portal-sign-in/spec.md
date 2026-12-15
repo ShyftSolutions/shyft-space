@@ -192,7 +192,7 @@ A developer can run a pretend portal and a load check through it.
 - **FR-001**: `SIGN_IN` MUST be `oidc`, `portal` or `off`. `SIGN_IN=portal` needs `SHYFT_PORTAL_ISSUER`, `SHYFT_PORTAL_JWKS_URL` and `SHYFT_APP_AUD`; `PORTAL_ADMIN_ROLE` is optional. This replaces the five-settings list of 016 FR-001.
 - **FR-002**: `SIGN_IN` unset or empty with any sign-in setting present MUST stop the start with one line naming the settings (never their values) and both ways out; `SIGN_IN=off` written out MUST start without sign-in and ignore the rest; the settings of both ways at once MUST stop the start. With no sign-in setting at all the office MUST be exactly today's. This replaces the "unset leaves every code path as today" sentence of 016 FR-001.
 - **FR-003**: The two addresses MUST be `https`, or `http` only on a loopback host, with no user name, password, query or `#` part. `SHYFT_APP_AUD` MUST match `^[a-z0-9][a-z0-9-]{0,62}$`. `PORTAL_ADMIN_ROLE` MUST be 1 to 64 plain characters and not `member`.
-- **FR-004**: The start line MUST say `sign-in portal` and never a setting's value.
+- **FR-004**: The start line MUST say `sign-in portal` and never a setting's value. With `SIGN_IN=off` written out and other sign-in settings present it MUST say `sign-in off` and name the settings it ignores.
 
 **The token**
 - **FR-005**: A token MUST be read from `Authorization: Bearer` only, never from the address, and checked once per request or upgrade.

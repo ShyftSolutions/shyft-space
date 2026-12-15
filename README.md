@@ -328,7 +328,7 @@ and the settings of a way are only for that way:
   `SESSION_SECRET`, `SHYFT_PORTAL_ISSUER`, `SHYFT_PORTAL_JWKS_URL`, `SHYFT_APP_AUD`, `PORTAL_ADMIN_ROLE`): the server
   refuses to start, with one line naming those settings. Otherwise an office that looks protected would run open.
 - `SIGN_IN=off` written out starts without sign-in and ignores the other sign-in settings: that is a choice, so it is not
-  refused.
+  refused. The start line then says `sign-in off` and names the settings it ignores.
 - The settings of both ways at once (for example `SIGN_IN=oidc` with `SHYFT_APP_AUD`): the server refuses to start, with
   one line naming the settings that do not belong.
 

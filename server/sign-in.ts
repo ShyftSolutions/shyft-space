@@ -118,6 +118,11 @@ export function missingSwitch(env: Env): string | undefined {
   return `SIGN_IN is not set, but these sign-in settings are: ${found.join(', ')}. Set SIGN_IN to oidc or portal to switch sign-in on, or set SIGN_IN=off to run without sign-in on purpose`;
 }
 
+/** SIGN_IN=off written out with sign-in settings present: their names, for the start line. It starts, and says so. */
+export function ignoredSettings(env: Env): string[] {
+  return (env.SIGN_IN ?? '').trim().toLowerCase() === 'off' ? present(env, [...OIDC_SETTINGS, ...PORTAL_SETTINGS]) : [];
+}
+
 /** Settings of the other way to sign in: a mix-up the office does not guess about. */
 function otherWay(env: Env, mode: 'oidc' | 'portal'): string | undefined {
   const found = present(env, mode === 'oidc' ? PORTAL_SETTINGS : OIDC_SETTINGS);
