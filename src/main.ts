@@ -1073,7 +1073,8 @@ function onMessage(msg: ServerMsg) {
       const p = others.get(msg.id);
       others.delete(msg.id);
       if (p) systemLine(`${p.name} left`);
-      senderLeft(msg.id, p?.memberId, p?.name ?? 'They');
+      // Same rule as the server: the knock lasts until the person's last tab goes.
+      senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
       refreshCallPanel();
       renderPeople();
       break;
