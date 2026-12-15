@@ -342,7 +342,10 @@ select {
 .person .st { width: 8px; height: 8px; margin-left: -2px; }
 .person .what { color: var(--muted); font-size: 13px; max-width: 140px; min-width: 0; flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .acts { margin-left: auto; display: flex; gap: 4px; }
-.person .tag, .person .acts { flex: none; }
+.person .tag { flex: none; }
+/* Three buttons must not make the list wider: the buttons take the room Wave and Ring need side by side (about 97 px with
+   their gap, as on main) and any space left on the name line; Go to wraps under them, right-aligned. */
+.person .acts { flex: 1 0 97px; min-width: 97px; contain: inline-size; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .person .acts button { font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); }
 
 #adminPanel {

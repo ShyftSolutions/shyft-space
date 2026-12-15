@@ -1,11 +1,12 @@
 import './style.css';
-import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { walkRules, type WalkContext } from '../shared/path';
 import { gainFor } from '../shared/proximity';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
   AvatarChoice, ChatScope, ClientMsg, ConversationInfo, ItemInfo, Link, PlayerState, PlayerStatus, ServerMsg, ViewMode,
 } from '../shared/protocol';
-import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
+import { awayText, devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
@@ -18,11 +19,11 @@ import { ShareStage, shareFullControl, stagePlan, type StageItem } from './share
 import {
   areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
+  noticeShown, officeSnapshot, onOfficeChange,
 } from './office-ui';
-import { noticeShown } from './office-ui';
-import { areaById } from '../shared/map';
 import { initReach } from './reach';
 import { initReachUi, offerCard } from './reach-ui';
+import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
 import { RejoinQuiet } from './rejoin';
@@ -91,6 +92,9 @@ if (location.search.includes('uicheck')) {
 
 const TURN_SPEED = 2.6; // radians per second
 const MOUSE_SENS = 0.0028;
+/** First person turns to face the way a Go to walk goes, but not for this long after the mouse was used. */
+const AUTO_TURN_PAUSE_MS = 1500;
+let lastMouseLookAt = -Infinity;
 let pitch = 0; // how far the view is tilted up (+) or down (-); only ever in this browser, level whenever first person opens
 let invertLook = readInvert();
 const NEARBY_RADIUS = 4;
@@ -557,6 +561,11 @@ window.addEventListener('keydown', (e) => {
     closeDeskCard();
     return;
   }
+  // A Go to walk stops first: the people list it was started from is often still open, and stays so.
+  if (e.key === 'Escape' && walker.active) {
+    stopWalk('esc');
+    return;
+  }
   // The people list closes with Esc, and the focus goes back to the place chip.
   if (e.key === 'Escape' && isPeopleOpen()) {
     setPeopleOpen(false);
@@ -582,6 +591,7 @@ window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   // While the pen is on the keys do not walk you around the office.
   if (shareStage.penOn && /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(e.code)) return;
+  if (walker.active && isMoveKey(e.code)) stopWalk('key'); // Go to: any movement key hands the walking back
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => {
@@ -739,6 +749,7 @@ function showPlayerCard(clientX: number | null, clientY: number | null) {
 document.addEventListener('mousemove', (e) => {
   if (mode === '3d' && document.pointerLockElement === canvas) {
     me.a += e.movementX * MOUSE_SENS;
+    if (turnsView(e.movementX, e.movementY)) lastMouseLookAt = performance.now();
     pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS);
     const card = $('playerCard');
     if (!card.hidden && Math.abs(Math.atan2(Math.sin(me.a - card3dAngle), Math.cos(me.a - card3dAngle))) > (5 * Math.PI) / 180) {
@@ -782,6 +793,7 @@ function toggleBuild() {
   if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
   keys.clear();
   pitch = 0;
+  stopWalk('build');
   if (!builder.active && mode === '3d') setMode('2d');
   builder.toggle();
   buildBtn.classList.toggle('on', builder.active);
@@ -1434,6 +1446,10 @@ function onMessage(msg: ServerMsg) {
       }
       // Same rule as the server: the knock lasts until the person's last tab goes.
       senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
+      if (walker.targetId === msg.id) {
+        stopWalk('stop');
+        onWalkEnded('left', false);
+      }
       refreshCallPanel();
       renderPeople();
       break;
@@ -1585,6 +1601,7 @@ function onMessage(msg: ServerMsg) {
       setBuilding(msg.enabled);
       break;
     case 'correct':
+      stopWalk('correct');
       me.x = msg.x;
       me.y = msg.y;
       blocked(msg.reason, msg.areaId, msg.deskId);
@@ -1592,6 +1609,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'teleport':
       // The server asked us to move (to our desk, or to an invitation); the move itself is ours to make.
+      stopWalk('teleport');
       me.x = msg.x;
       me.y = msg.y;
       if (msg.reason === 'arena') {
@@ -1693,7 +1711,7 @@ function renderPeople() {
   const near = new Set(
     list.filter((p) => p !== me && Math.hypot(p.x - me.x, p.y - me.y) < NEARBY_RADIUS).map((p) => p.id),
   );
-  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}`).join('|') + online;
+  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}${arena.teamOf(p.id) ? 'm' : ''}`).join('|') + online + (walker.targetId ?? '') + arena.inMatch() + builder.active;
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
 
@@ -1721,6 +1739,7 @@ function renderPeople() {
         const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title });
         b.onclick = onClick;
         acts.append(b);
+        return b;
       };
       act('Wave', `Wave at ${p.name}`, () => {
         net.send({ t: 'wave', to: p.id });
@@ -1730,6 +1749,19 @@ function renderPeople() {
         net.send({ t: 'ring', to: p.id });
         notice(`Ringing ${p.name}…`, { key: `ringing:${p.id}`, ttlMs: 2500 });
       });
+      // Not in a match (nobody can walk then), and not while building.
+      if (!arena.inMatch() && !arena.teamOf(p.id) && !builder.active) {
+        const stopping = walker.targetId === p.id;
+        const text = stopping ? 'Stop' : 'Go to';
+        const title = stopping ? `Stop walking to ${p.name}` : `Go to ${p.name}`;
+        const b = act(text, title, () => {
+          if (stopping) {
+            stopWalk('stop');
+            notice(`Stopped walking to ${p.name}`, { key: 'walk', ttlMs: 2000 });
+          } else startWalk(p);
+        });
+        b.setAttribute('aria-label', title);
+      }
       row.append(acts);
     }
     el.append(row);
@@ -1851,7 +1883,112 @@ onWorldChange((w) => {
   refreshDeskCard();
   lastPeopleKey = '';
   scheduleHudLayout(); // the office may have a new size: the minimap's room follows it
+  walker.replan();
 });
+onOfficeChange(() => walker.replan());
+
+// ------------------------------------------------------------- Go to (walk to a person)
+
+const walker = new WalkTo();
+
+/** The keys that hand the walking back to the person: movement, and in first person the turn keys too. */
+const isMoveKey = (code: string) => /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(code) || (mode === '3d' && (code === 'KeyQ' || code === 'KeyE'));
+
+function stopWalk(reason: WalkCancel) {
+  if (!walker.active) return;
+  walker.cancel(reason);
+  lastPeopleKey = '';
+  renderPeople();
+}
+
+/** Id and name of the person being walked to (kept for the notice when they are gone). */
+let walkId = '';
+let walkName = '';
+
+/**
+ * Starts walking to someone, or re-aims a walk already going. `goIn` names the room or desk the person said Go in for:
+ * the walk enters it only while they are still there (elsewhere private → the door again); the server
+ * still decides (Knock, locked). Anything that would end the walk at once is told right away instead.
+ */
+function startWalk(p: Player, goIn: WalkContext | null = null) {
+  if (arena.inMatch() || arena.teamOf(p.id) || builder.active) return;
+  walkId = p.id;
+  walkName = p.name;
+  const target = { x: p.tx, y: p.ty };
+  const rules = walkRules({ me, target, meMemberId: me.memberId, office: officeSnapshot(), goIn });
+  if (rules.isGoal(me.x, me.y)) {
+    stopWalk('stop');
+    onWalkEnded(rules.endReason, false);
+    return;
+  }
+  walker.start(p.id, performance.now(), { goIn, memberId: me.memberId });
+  lastPeopleKey = '';
+  renderPeople();
+  notice(`${goIn ? 'Going in to' : 'Walking to'} ${p.name} · any move key stops`, { key: 'walk', ttlMs: 3000 });
+  const away = awayText(p.name, p.status, Date.now());
+  if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+}
+
+/** What the walker says to do this frame (a direction and the most to move), or null when there is none. */
+function walkFrame(): { dir: { x: number; y: number }; maxDist: number } | null {
+  const id = walker.targetId;
+  if (!id) return null;
+  const p = others.get(id);
+  const r = walker.step({ me, target: p ? { x: p.tx, y: p.ty } : undefined, now: performance.now(), office: officeSnapshot() });
+  if (!r) return null;
+  if ('end' in r) {
+    onWalkEnded(r.end, r.moved);
+    return null;
+  }
+  return r;
+}
+
+/** A walk is over by itself (not cancelled): redraw the list and say how it ended. */
+function onWalkEnded(reason: WalkEndReason, moved: boolean) {
+  lastPeopleKey = '';
+  renderPeople();
+  const name = walkName;
+  const p = others.get(walkId);
+  switch (reason) {
+    case 'arrived': {
+      if (!moved) notice(`You're next to ${name}`, { key: 'walk', ttlMs: 2500 });
+      // Their status again, so a call that does not open is not taken for a failure.
+      const away = p ? awayText(p.name, p.status, Date.now()) : null;
+      if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+      break;
+    }
+    case 'door': {
+      const rules = p ? walkRules({ me, target: { x: p.tx, y: p.ty }, meMemberId: me.memberId, office: officeSnapshot() }) : null;
+      const goInCtx = rules?.targetContext ?? null;
+      const ctx = goInCtx ?? '';
+      let where = 'in a private space';
+      if (ctx.startsWith('area:')) where = `in ${areaById(ctx.slice(5))?.name ?? 'a private room'}`;
+      else if (ctx.startsWith('desk:')) {
+        const owner = officeSnapshot()?.desks.find((d) => d.id === ctx.slice(5))?.owner;
+        where = owner && owner.memberId === p?.memberId ? 'at their desk' : 'at a private desk';
+      }
+      const id = walkId;
+      notice(`${name} is ${where} — Go in`, {
+        key: 'walk',
+        ttlMs: 8000,
+        buttons: [{ label: 'Go in', onClick: () => { const q = others.get(id); if (q && goInCtx) startWalk(q, goInCtx); } }],
+      });
+      break;
+    }
+    case 'noPath':
+      notice(`Can't find a way to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'left':
+      notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
+      break;
+    case 'stuck':
+      notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'timeout':
+      notice(`Stopped walking to ${name}`, { key: 'walk', ttlMs: 3000 });
+      break;
+  }
+}
 
 // ------------------------------------------------------------- game loop
 
@@ -1875,16 +2012,39 @@ function update(dt: number) {
     vx = c * fwd - s * strafe;
     vy = s * fwd + c * strafe;
   }
+  // Go to: with no movement key held, the walker gives the direction. A key always wins.
+  let walkMax = Infinity;
+  let walkingTo = false;
+  if (walker.active) {
+    if (held('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight') || (mode === '3d' && held('KeyQ', 'KeyE')) || arena.inMatch()) {
+      stopWalk('key');
+    } else {
+      const w = walkFrame();
+      if (w) {
+        vx = w.dir.x;
+        vy = w.dir.y;
+        walkMax = w.maxDist;
+        walkingTo = true;
+        if (mode === '2d') me.a = Math.atan2(vy, vx);
+        else if (performance.now() - lastMouseLookAt > AUTO_TURN_PAUSE_MS) me.a = turnToward(me.a, Math.atan2(vy, vx), TURN_SPEED * dt);
+      }
+    }
+  }
   const len = Math.hypot(vx, vy);
   // A match holds you still in the buy phase, while tagged out, and in the top-down overview (the server holds you too).
   const walking = len > 0 && !arena.frozen(mode);
   me.moving = walking;
   if (walking) {
-    const step = (WALK_SPEED * run * dt) / len;
+    const step = Math.min(WALK_SPEED * run * dt, walkMax) / len;
     const next = moveWithCollision(me.x, me.y, vx * step, vy * step);
+    // Go to: the step guard. A step onto a room or desk I may not enter is not taken; the walker plans again.
+    const guarded = walkingTo && !walker.allows(me, next, officeSnapshot());
     // Do not walk into a room we expect to be turned away from; the server still decides.
-    const refused = predictEntry(me.x, me.y, next.x, next.y);
-    if (refused) {
+    const refused = guarded ? null : predictEntry(me.x, me.y, next.x, next.y);
+    if (guarded) {
+      me.moving = false;
+    } else if (refused) {
+      if (walkingTo) stopWalk('refused');
       if (refused === 'locked') blocked(refused, undefined, deskAt(next.x, next.y)?.id);
       else blocked(refused, areaAt(next.x, next.y)?.id);
       me.moving = false;
