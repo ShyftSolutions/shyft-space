@@ -45,6 +45,7 @@ import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
 import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
+import { relayIce, type TurnConfig } from './turn';
 
 export interface ServerOptions {
   port: number;
@@ -56,6 +57,8 @@ export interface ServerOptions {
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
+  /** TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts). */
+  turn?: TurnConfig;
   /** How often links are recomputed regardless of movement. */
   tickMs?: number;
   /**
@@ -242,7 +245,22 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
 };
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
-const cleanName = (n: unknown) => String(n ?? '').trim().slice(0, 24) || 'Guest';
+const NAME_MAX = 24;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
+ * paragraph separators, at most 24 UTF-16 units, cut only between whole characters.
+ */
+export function cleanName(n: unknown): string {
+  const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029]/gu, '').trim();
+  let out = '';
+  for (const { segment } of graphemes.segment(s)) {
+    if (out.length + segment.length > NAME_MAX) break;
+    out += segment;
+  }
+  return out.trim() || 'Guest';
+}
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
@@ -957,7 +975,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
         office: office.snapshot(),
         sprites: sprites.index,
-        ice,
+        ice: opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice,
         isAdmin: c.isAdmin,
         session: c.session,
         layoutRev: layouts.current.rev,

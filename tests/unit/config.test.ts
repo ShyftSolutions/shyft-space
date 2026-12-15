@@ -4,6 +4,8 @@ import { readConfig, type Config } from '../../server/config';
 import { clientAddress } from '../../server/client-address';
 
 const root = path.resolve(import.meta.dirname, '../..');
+/** A relay secret long enough to be accepted (32 characters). */
+const SECRET = 'north-wind-secret-0123456789abcd';
 
 function ok(env: Record<string, string | undefined>): Config {
   const result = readConfig(env, root);
@@ -33,6 +35,7 @@ describe('server settings from the environment', () => {
     expect(config.allowedOrigins).toEqual([]);
     expect(config.revision).toBe('unknown');
     expect(config.fakeDate).toBeUndefined();
+    expect(config.turn).toBeUndefined();
   });
 
   it('treats an empty PORT as unset', () => {
@@ -65,7 +68,88 @@ describe('server settings from the environment', () => {
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'turn:turn.example:3478', username: 'u', credential: 'p' },
     ]);
+    expect(ok({ TURN_URL: ' turns:turn.example:5349 ', TURN_USER: 'u', TURN_PASS: 'p' }).ice[1].urls).toBe(' turns:turn.example:5349 ');
     expect(ok({ TURN_URL: '', TURN_USER: 'u' }).ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
+    expect(ok({ TURN_URL: 'turn:turn.example:3478', TURN_USER: 'u', TURN_PASS: 'p' }).turn).toBeUndefined();
+  });
+
+  it('takes a STUN-only TURN_URL without a login, as before', () => {
+    expect(ok({ TURN_URL: 'stun:stun.example.org:3478' }).ice).toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.example.org:3478', username: undefined, credential: undefined },
+    ]);
+    expect(ok({ TURN_URL: 'stun:a.example:3478,stuns:a.example:5349' }).ice[1].urls).toEqual(['stun:a.example:3478', 'stuns:a.example:5349']);
+  });
+
+  it('refuses a relay address without a login, naming both ways to give one', () => {
+    for (const env of [
+      { TURN_URL: 'turn:a.example:3478' },
+      { TURN_URL: 'turns:a.example:5349', TURN_USER: 'u' },
+      { TURN_URL: 'stun:a.example:3478,turn:a.example:3478', TURN_PASS: 'p' },
+      { TURN_URL: 'turn:a.example:3478', TURN_SECRET: '' },
+      { TURN_URL: 'turn:a.example:3478', TURN_SECRET: '   ' },
+    ]) {
+      const list = errors(env);
+      expect(list).toHaveLength(1);
+      expect(list[0]).toContain('TURN_URL');
+      expect(list[0]).toContain('TURN_USER');
+      expect(list[0]).toContain('TURN_PASS');
+      expect(list[0]).toContain('TURN_SECRET');
+    }
+  });
+
+  it('takes several relay addresses separated by commas', () => {
+    expect(ok({ TURN_URL: 'turn:a.example:3478 , turns:a.example:5349', TURN_USER: 'u', TURN_PASS: 'p' }).ice).toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: ['turn:a.example:3478', 'turns:a.example:5349'], username: 'u', credential: 'p' },
+    ]);
+  });
+
+  it('with TURN_SECRET, keeps only STUN in the list and hands the relay over for fresh logins', () => {
+    const config = ok({ TURN_SECRET: `  ${SECRET} `, TURN_URL: 'turn:a.example:3478,turns:a.example:5349' });
+    expect(config.ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
+    expect(config.turn).toEqual({ urls: ['turn:a.example:3478', 'turns:a.example:5349'], secret: SECRET, ttlS: 86400 });
+    expect(ok({ TURN_SECRET: SECRET, TURN_URL: 'turn:a.example:3478' }).turn?.urls).toEqual(['turn:a.example:3478']);
+  });
+
+  it('with TURN_SECRET, takes only relay addresses', () => {
+    const list = errors({ TURN_SECRET: SECRET, TURN_URL: 'turn:a.example:3478,stun:a.example:3478' });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toContain('TURN_URL');
+    expect(list[0]).toContain('TURN_SECRET');
+  });
+
+  it('needs a TURN_SECRET of at least 32 characters and never repeats it', () => {
+    const short = SECRET.slice(0, 31);
+    const list = errors({ TURN_SECRET: short, TURN_URL: 'turn:a.example:3478' });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toContain('TURN_SECRET');
+    expect(list[0]).toContain('32');
+    expect(list[0]).toContain('openssl rand -hex 32');
+    expect(list[0]).not.toContain(short);
+    expect(ok({ TURN_SECRET: ` ${SECRET.slice(0, 32)} `, TURN_URL: 'turn:a.example:3478' }).turn?.secret).toBe(SECRET.slice(0, 32));
+  });
+
+  it('reads TURN_TTL_S from 600 to 172800 seconds, only with TURN_SECRET', () => {
+    const base = { TURN_SECRET: SECRET, TURN_URL: 'turn:a.example:3478' };
+    expect(ok({ ...base, TURN_TTL_S: '600' }).turn?.ttlS).toBe(600);
+    expect(ok({ ...base, TURN_TTL_S: ' 172800 ' }).turn?.ttlS).toBe(172800);
+    expect(ok({ ...base, TURN_TTL_S: '' }).turn?.ttlS).toBe(86400);
+    expect(ok({ TURN_TTL_S: 'nonsense' }).turn).toBeUndefined();
+    expect(ok({ TURN_SECRET: '   ', TURN_TTL_S: 'nonsense', TURN_USER: 'u' }).turn).toBeUndefined();
+  });
+
+  it('with TURN_SECRET, needs TURN_URL and refuses a fixed login too', () => {
+    const missing = errors({ TURN_SECRET: SECRET });
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toContain('TURN_SECRET');
+    expect(missing[0]).toContain('TURN_URL');
+    for (const extra of [{ TURN_USER: 'u' }, { TURN_PASS: 'p' }, { TURN_USER: 'u', TURN_PASS: 'p' }]) {
+      const list = errors({ TURN_SECRET: SECRET, TURN_URL: 'turn:a.example:3478', ...extra });
+      expect(list).toHaveLength(1);
+      expect(list[0]).toContain('TURN_SECRET');
+      expect(list[0]).toContain('TURN_USER');
+    }
   });
 
   it('reads the admin token, the clock and the hemisphere as today', () => {
@@ -109,6 +193,13 @@ describe('server settings from the environment', () => {
     ['OFFICE_FAKE_DATE', { OFFICE_FAKE_DATE: 'soon' }],
     ['SPRITES_DIR missing', { SPRITES_DIR: path.join(root, 'no-such-folder') }],
     ['SPRITES_DIR a file', { SPRITES_DIR: path.join(root, 'package.json') }],
+    ['TURN_URL not a relay', { TURN_URL: 'https://a.example:3478' }],
+    ['TURN_URL one bad in a list', { TURN_URL: 'turn:a.example:3478,https://a.example' }],
+    ['TURN_URL empty entry', { TURN_URL: 'turn:a.example:3478,,turns:a.example:5349' }],
+    ['TURN_TTL_S too short', { TURN_TTL_S: '599', TURN_SECRET: SECRET, TURN_URL: 'turn:a.example' }],
+    ['TURN_TTL_S too long', { TURN_TTL_S: '172801', TURN_SECRET: SECRET, TURN_URL: 'turn:a.example' }],
+    ['TURN_TTL_S not whole', { TURN_TTL_S: '3600.5', TURN_SECRET: SECRET, TURN_URL: 'turn:a.example' }],
+    ['TURN_TTL_S words', { TURN_TTL_S: 'a day', TURN_SECRET: SECRET, TURN_URL: 'turn:a.example' }],
   ];
   for (const [label, env] of bad) {
     it(`refuses ${label} with one error naming the setting`, () => {
@@ -130,6 +221,8 @@ describe('server settings from the environment', () => {
       TURN_URL: 'turn:sentinel-turn-url',
       TURN_USER: 'sentinel-turn-user',
       TURN_PASS: 'sentinel-turn-pass',
+      TURN_SECRET: 'sentinel-turn-secret',
+      TURN_TTL_S: 'sentinel-ttl',
       SESSION_SECRET: 'sentinel-session-secret',
       ITEM_AI_KEY: 'sentinel-item-key',
       OTHER_PASS: 'sentinel-other-pass',
@@ -148,5 +241,8 @@ describe('server settings from the environment', () => {
     expect(text).not.toContain('https://u');
     expect(errors({ PUBLIC_URL: 'not a url' })[0]).not.toContain('not a url');
     expect(errors({ PUBLIC_URL: 'ftp://x' })[0]).not.toContain('ftp://x');
+    expect(errors({ TURN_URL: 'https://sentinel-user:sentinel-pass@a.example' })[0]).not.toContain('sentinel');
+    expect(errors({ TURN_SECRET: 'sentinel-turn-secret' })[0]).not.toContain('sentinel');
+    expect(errors({ TURN_SECRET: 'sentinel-turn-secret', TURN_URL: 'turn:a', TURN_USER: 'sentinel-u' })[0]).not.toContain('sentinel');
   });
 });

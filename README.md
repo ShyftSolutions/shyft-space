@@ -316,7 +316,10 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
-| `TURN_URL`, `TURN_USER`, `TURN_PASS` | Optional TURN relay for people behind strict firewalls. Calls go directly between browsers over public STUN otherwise |
+| `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
+| `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
+| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
+| `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
 
@@ -348,16 +351,114 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   reconnect by themselves, so a restart costs everyone a few seconds, and a call in progress is cut off for that moment. Give
   the container a stop grace of at least 15 seconds.
 - **The data volume.** Mount a volume on `/data` (the image sets `DATA_DIR=/data`); everything saved is there. The image runs
-  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). Back the volume up like any
-  other disk. An older image refuses state written by a newer one, so keep the previous image and a copy of the volume
-  before upgrading if you may want to go back.
+  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). See Backups and going
+  back below.
 - **Read-only.** Nothing is written outside `/data`, so the container runs with `--read-only`.
 - **Logs.** The image logs ids only (`LOG_NAMES=0`); set `LOG_NAMES=1` to see display names. Chat text is never logged. The
   start line lists the settings in use, never a secret.
 - **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
   front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
-- **Calls.** Calls go directly between browsers over public STUN. People on strict networks may need a TURN relay
-  (`TURN_URL`, `TURN_USER`, `TURN_PASS`); without one their calls may not connect.
+- **Calls.** Calls go directly between browsers over public STUN. People on networks that block direct connections
+  (strict company or hotel firewalls) need a TURN relay, a server that passes their audio and video along; without one
+  their calls may not connect. The office does not run the relay: run one such as coturn next to it. The safer way is a
+  shared secret: set `TURN_URL` to the relay's addresses and `TURN_SECRET` to a long random value (`openssl rand -hex 32`),
+  and give coturn the matching lines. The last ones keep the relay out of the network it sits in: every member gets a
+  login, and a relay must never reach into that network for them.
+
+  ```
+  use-auth-secret
+  static-auth-secret=<the same value as TURN_SECRET>
+  realm=<your address>
+  no-multicast-peers
+  denied-peer-ip=10.0.0.0-10.255.255.255
+  denied-peer-ip=172.16.0.0-172.31.255.255
+  denied-peer-ip=192.168.0.0-192.168.255.255
+  denied-peer-ip=127.0.0.0-127.255.255.255
+  denied-peer-ip=169.254.0.0-169.254.255.255
+  ```
+
+  Every page that connects then gets its own login (a name made of its expiry and a random tag, never a person's name or
+  id) that stops working `TURN_TTL_S` after the page connected (24 hours by default). A page left open longer needs a
+  reload before it can start a new call through the relay; a restart of the office reconnects every page and renews them
+  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
+  the relay's TLS certificate) on the relay, plus its relay port range (coturn's
+  `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
+  `TURN_PASS`), still works; the start line says which one is in use.
+
+### Backups and going back
+
+Everything the office saves is in its data folder (`DATA_DIR`; `data/` in the repository, `/data` in the image): desk
+claims, rooms and settings (`office-state.json`), the published office and its drafts (`layout.json`), custom objects
+(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`). Saved characters
+are inside `office-state.json`.
+
+**Make a copy.** It is safe while the office runs: every file is written beside itself and renamed into place, so each
+file copied is whole.
+
+```sh
+npm run backup -- --to /path/to/backups
+npm run backup -- --to /path/to/backups --keep 7
+```
+
+This makes `/path/to/backups/office-<YYYYMMDDTHHMMSSZ>/` with the data folder's files and a `MANIFEST.json` (the time,
+the version, the commit, and each file's size and sha256). The manifest is written last: a folder without one is an
+unfinished copy. `--keep 7` then removes the oldest finished copies beyond the newest 7 and nothing else. `--from <folder>`
+copies another data folder than `DATA_DIR`. The copy leaves out a save that is half-way (`*.tmp`), a top-level
+`lost+found`, and files the office set aside as unreadable, so those are not in a copy. `<data folder>/backups` is always
+left out of the copy; it is also the only `--to` inside the data folder that is allowed (folders are compared as they
+really are, symlinks followed). Each step prints one line; the command ends 0, or 1 with one line saying what went wrong.
+
+**Check a copy.** This proves a copy can be started from:
+
+```sh
+npm run backup -- --check /path/to/backups/office-20261215T015500Z
+```
+
+It checks every file against the manifest, starts the office from a throwaway copy in the temp folder on a free port, asks
+`/health`, looks for a file the office could not read or set aside while starting, then stops it and removes the
+throwaway copy, also when it is stopped with Ctrl+C. The copy itself is only read. It prints `PASS` or `FAIL` lines
+naming the file, and ends 0 or 1. It needs a writable temp folder (`TMPDIR`): in a read-only container give it one
+(`--tmpfs /tmp` on `docker run`) or check a copy of the copy outside the container. A copy made at the very moment a
+custom object was removed can fail the check on that object; make a new copy.
+
+**Go back to a copy.**
+
+1. Stop the office (`docker stop office`, or Ctrl+C on `npm start`).
+2. Move the data folder aside, for example `mv data data.before-restore`; keep it until the office runs well again.
+3. Copy the chosen copy's contents in, without its manifest:
+
+   ```sh
+   mkdir data
+   cp -a /path/to/backups/office-20261215T015500Z/. data/
+   rm data/MANIFEST.json
+   ```
+
+4. Start the office and read its start line. A copy written by a newer version is refused with one line saying so: an
+   older image refuses data written by a newer one, so keep the previous image too when you upgrade.
+
+**In a container.** `docker exec office npm run backup -- --to /data/backups --keep 7` keeps copies on the data volume
+itself. That protects against a bad change (a broken office published, desks lost), not against losing the disk: also
+snapshot or copy the volume somewhere else, as for any other disk. Copies on the data volume use up to (keep + 1) times
+the data, since a new copy is made before the oldest is removed: size the volume for it, or point `--to` at another disk.
+
+To go back to a copy kept on the named volume (`-v office-data:/data`), stop the office and run a one-off container on
+the same volume. It moves everything except `backups` into a dated `before-restore-<time>` folder, copies the chosen copy
+in and removes its manifest; the copies in `/data/backups` stay where they are:
+
+```sh
+docker stop office
+docker run --rm -v office-data:/data -e COPY=office-20261215T015500Z --entrypoint sh shyft-office -c '
+  set -e; cd /data
+  test -f "backups/$COPY/MANIFEST.json" || { echo "no finished copy backups/$COPY"; exit 1; }
+  aside=before-restore-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$aside"
+  for f in *; do case "$f" in backups|before-restore-*|lost+found) ;; *) mv "$f" "$aside/" ;; esac; done
+  cp -a "backups/$COPY/." .
+  rm MANIFEST.json'
+docker start office
+```
+
+Read the start line, and once the office runs well remove the `before-restore-<time>` folder (otherwise the next copies
+carry it too).
 
 ## How it's put together
 

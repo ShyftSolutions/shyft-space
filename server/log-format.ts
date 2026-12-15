@@ -1,6 +1,6 @@
 /**
  * What the server writes to its log about itself and the people in the office. One line per event, never a secret
- * (ADMIN_TOKEN, TURN_USER, TURN_PASS, ITEM_AI_KEY), never chat text; display names only when LOG_NAMES is on.
+ * (ADMIN_TOKEN, TURN_USER, TURN_PASS, TURN_SECRET, ITEM_AI_KEY), never chat text; display names only when LOG_NAMES is on.
  */
 import type { Config } from './config';
 
@@ -11,6 +11,20 @@ function oneLine(text: string): string {
 
 const yesNo = (value: boolean) => (value ? 'yes' : 'no');
 const onOff = (value: boolean) => (value ? 'on' : 'off');
+
+/** A login lifetime in words: whole hours, else whole minutes, else seconds. */
+function lifetime(seconds: number): string {
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
+/** How calls reach the relay: fresh time-limited logins, one fixed login, or no relay. */
+function relay(config: Config): string {
+  if (config.turn) return `yes (time-limited, ${lifetime(config.turn.ttlS)})`;
+  const relays = config.ice.some((entry) => [entry.urls].flat().some((u) => /^\s*turns?:/i.test(u)));
+  return relays ? 'yes (fixed login)' : 'no';
+}
 
 /** The line the server prints once it listens: where, which build, and how it is set up, with yes/no for secrets. */
 export function formatStartLine(config: Config, run: { port: number; version: string; helper: boolean }): string {
@@ -24,7 +38,7 @@ export function formatStartLine(config: Config, run: { port: number; version: st
       `trust proxy ${onOff(config.trustProxy !== null)}`,
       `names in logs ${onOff(config.logNames)}`,
       `admin token ${yesNo(Boolean(config.adminToken))}`,
-      `TURN relay ${yesNo(config.ice.length > 1)}`,
+      `TURN relay ${relay(config)}`,
       `item helper ${yesNo(run.helper)}`,
       `allowed origins ${config.allowedOrigins.length}`,
     ].join(' · '),
