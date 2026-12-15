@@ -17,7 +17,8 @@
     "items:template": "tsx tools/item-template.ts",
     "items:check": "tsx tools/item-check.ts",
     "finishes:sheet": "tsx tools/finishes-sheet.ts",
-    "docker:smoke": "tsx tools/docker-smoke.ts"
+    "docker:smoke": "tsx tools/docker-smoke.ts",
+    "fake-issuer": "tsx tools/fake-oidc.ts"
   },
   "dependencies": {
     "openid-client": "6.9.1",
