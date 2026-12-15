@@ -18,7 +18,7 @@
     "items:check": "tsx tools/item-check.ts",
     "finishes:sheet": "tsx tools/finishes-sheet.ts",
     "docker:smoke": "tsx tools/docker-smoke.ts",
-    "backup": "tsx server/backup.ts"
+    "backup": "node --import tsx server/backup.ts"
   },
   "dependencies": {
     "tsx": "^4.20.0",
