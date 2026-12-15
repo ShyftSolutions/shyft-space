@@ -1,0 +1,205 @@
+// Signing in with the pretend provider: /auth/start, /auth/callback and /auth/sign-out, and every way they refuse.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ALEX, meOf, SAM, setCookies, signInAs, startSignedInOffice, walkSignIn, type SignedInOffice } from './sign-in-helpers';
+
+let office: SignedInOffice | undefined;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await office?.close();
+  office = undefined;
+});
+
+const MIN = 60_000;
+
+describe('signing in', () => {
+  it('goes to the provider with PKCE S256 and no email scope, and comes back signed in', async () => {
+    office = await startSignedInOffice();
+    const walk = await walkSignIn(office.port, 'alex');
+
+    expect(walk.start.status).toBe(302);
+    const to = new URL(walk.start.headers.get('location')!);
+    expect(`${to.origin}${to.pathname}`).toBe(`${office.issuer.url}/authorize`);
+    expect(to.searchParams.get('client_id')).toBe('office');
+    expect(to.searchParams.get('response_type')).toBe('code');
+    expect(to.searchParams.get('redirect_uri')).toBe(`http://localhost:${office.port}/auth/callback`);
+    expect(to.searchParams.get('scope')).toBe('openid profile');
+    expect(to.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(to.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(to.searchParams.get('state')).toBeTruthy();
+    expect(to.searchParams.get('nonce')).toBeTruthy();
+
+    const flow = setCookies(walk.start).get('shyft-office-flow')!;
+    expect(flow.header).toMatch(/^shyft-office-flow=[^;]+; HttpOnly; SameSite=Lax; Path=\/auth; Max-Age=600$/);
+    expect(setCookies(walk.start).get('shyft-office-note')?.header).toContain('Max-Age=0');
+
+    expect(walk.callback.status).toBe(303);
+    expect(walk.callback.headers.get('location')).toBe('/');
+    const cookies = setCookies(walk.callback);
+    expect(cookies.get('shyft-office-session')!.header).toMatch(/^shyft-office-session=[^;]+; HttpOnly; SameSite=Lax; Path=\/; Max-Age=86400$/);
+    expect(cookies.get('shyft-office-flow')!.header).toContain('Max-Age=0');
+    expect(cookies.get('shyft-office-note')!.header).toContain('Max-Age=0');
+
+    expect(await meOf(office.port, walk.cookie)).toEqual({
+      status: 200,
+      body: { signIn: 'on', signedIn: true, memberId: ALEX, name: 'Alex Rivera' },
+    });
+  });
+
+  it('lower-cases the account id', async () => {
+    office = await startSignedInOffice();
+    const cookie = await signInAs(office.port, 'sam');
+    expect((await meOf(office.port, cookie)).body.memberId).toBe(SAM);
+  });
+
+  it('answers /api/me 401 signed out with no cookie', async () => {
+    office = await startSignedInOffice();
+    expect(await meOf(office.port)).toEqual({ status: 401, body: { signIn: 'on', signedIn: false } });
+  });
+
+  const expectFailed = async (walk: { callback: Response; cookie: string }, port: number) => {
+    expect(walk.callback.status).toBe(303);
+    expect(walk.callback.headers.get('location')).toBe('/');
+    expect(walk.cookie).toBe('');
+    const note = setCookies(walk.callback).get('shyft-office-note')!;
+    expect(note.value).toBe('failed');
+    expect(setCookies(walk.callback).get('shyft-office-flow')!.header).toContain('Max-Age=0');
+    expect(await meOf(port, `shyft-office-note=${note.value}`)).toEqual({ status: 401, body: { signIn: 'on', signedIn: false, note: 'failed' } });
+  };
+
+  it('fails on a state that does not match', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expectFailed(await walkSignIn(office.port, 'alex', { callbackUrl: (u) => u.searchParams.set('state', 'other') }), office.port);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('sign-in failed: state');
+  });
+
+  it('fails without the flow cookie, or with one older than 10 minutes', async () => {
+    let clock = Date.now();
+    office = await startSignedInOffice({ now: () => clock });
+    await expectFailed(await walkSignIn(office.port, 'alex', { flowCookie: () => '' }), office.port);
+    const late = await walkSignIn(office.port, 'alex', {
+      callbackUrl: () => {
+        clock += 11 * MIN;
+      },
+    });
+    await expectFailed(late, office.port);
+  });
+
+  it('fails on a reused code', async () => {
+    office = await startSignedInOffice();
+    const walk = await walkSignIn(office.port, 'alex');
+    expect(walk.cookie).not.toBe('');
+    const again = await fetch(walk.callbackUrl, { redirect: 'manual', headers: { cookie: walk.flowCookie } });
+    await expectFailed({ callback: again, cookie: '' }, office.port);
+  });
+
+  it('fails when the provider refuses (access_denied)', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expectFailed(await walkSignIn(office.port, 'deny'), office.port);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('sign-in failed: provider-error');
+  });
+
+  it('fails when the office has the wrong client secret', async () => {
+    office = await startSignedInOffice({ clientSecret: 'wrong-secret' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expectFailed(await walkSignIn(office.port, 'alex'), office.port);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('sign-in failed: exchange');
+  });
+
+  it('refuses a subject that is not a UUID with a plain page and one log line naming the fix', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const walk = await walkSignIn(office.port, 'hashed');
+    expect(walk.callback.status).toBe(403);
+    expect(await walk.callback.text()).toBe("This office needs the sign-in provider's subject mode set to user UUID.");
+    expect(walk.cookie).toBe('');
+    await walkSignIn(office.port, 'hashed');
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('subject'));
+    expect(lines).toEqual(["sign-in refused: the provider's subject is not a user UUID (set the provider's subject mode to user UUID)"]);
+  });
+
+  it('answers 503 while the provider cannot be reached, and works once it can', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    office.issuer.setDown(true);
+    const down = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual' });
+    expect(down.status).toBe(503);
+    expect(await down.text()).toBe("Shyft sign-in can't be reached right now. Try again in a minute.");
+    expect(warn).toHaveBeenCalledTimes(1);
+    office.issuer.setDown(false);
+    expect((await meOf(office.port, await signInAs(office.port, 'alex'))).body.signedIn).toBe(true);
+  });
+
+  it('limits /auth/start and /auth/callback to 120 a minute per address', async () => {
+    office = await startSignedInOffice();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const base = `http://localhost:${office.port}`;
+    for (const p of ['/auth/callback?code=x&state=y', '/auth/start']) {
+      const statuses: number[] = [];
+      for (let i = 0; i < 121; i++) {
+        const res = await fetch(`${base}${p}`, { redirect: 'manual' });
+        await res.arrayBuffer();
+        statuses.push(res.status);
+      }
+      expect(statuses.slice(0, 120).every((s) => s !== 429), p).toBe(true);
+      expect(statuses[120], p).toBe(429);
+    }
+  });
+
+  it('accepts provider clocks up to 30 s apart: 20 s ahead signs in, 60 s ahead does not', async () => {
+    office = await startSignedInOffice({ issuer: { clockOffsetS: 20 } });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await walkSignIn(office.port, 'alex')).cookie).not.toBe('');
+    office.issuer.setClockOffset(60);
+    await expectFailed(await walkSignIn(office.port, 'alex'), office.port);
+  });
+
+  it('signs in someone without name claims as "Shyft colleague", with one log line', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cookie = await signInAs(office.port, 'noname');
+    expect((await meOf(office.port, cookie)).body.name).toBe('Shyft colleague');
+    await signInAs(office.port, 'noname');
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(['sign-in: the provider sends no name claim (turn on "Include claims in id_token")']);
+  });
+
+  it('answers 404 for any other /auth path', async () => {
+    office = await startSignedInOffice();
+    expect((await fetch(`http://localhost:${office.port}/auth/elsewhere`)).status).toBe(404);
+  });
+});
+
+describe('signing out', () => {
+  it('needs POST and the office\'s own Origin', async () => {
+    office = await startSignedInOffice();
+    const cookie = await signInAs(office.port, 'alex');
+    const url = `http://localhost:${office.port}/auth/sign-out`;
+    expect((await fetch(url, { method: 'GET', headers: { cookie }, redirect: 'manual' })).status).toBe(405);
+    expect((await fetch(url, { method: 'POST', headers: { cookie }, redirect: 'manual' })).status).toBe(403);
+    expect((await fetch(url, { method: 'POST', headers: { cookie, origin: 'http://evil.example' }, redirect: 'manual' })).status).toBe(403);
+    expect((await meOf(office.port, cookie)).body.signedIn).toBe(true);
+  });
+
+  it('clears the cookie, leaves a note, and the note goes at the next /auth/start', async () => {
+    office = await startSignedInOffice();
+    const cookie = await signInAs(office.port, 'alex');
+    const res = await fetch(`http://localhost:${office.port}/auth/sign-out`, {
+      method: 'POST',
+      headers: { cookie, origin: `http://localhost:${office.port}` },
+      redirect: 'manual',
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/');
+    const set = setCookies(res);
+    expect(set.get('shyft-office-session')!.header).toContain('Max-Age=0');
+    expect(set.get('shyft-office-note')!.value).toBe('signed-out');
+    // The old cookie, kept by someone, is dead too.
+    expect(await meOf(office.port, `${cookie}; shyft-office-note=signed-out`)).toEqual({
+      status: 401,
+      body: { signIn: 'on', signedIn: false, note: 'signed-out' },
+    });
+    const start = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual', headers: { cookie: 'shyft-office-note=signed-out' } });
+    expect(setCookies(start).get('shyft-office-note')!.header).toContain('Max-Age=0');
+  });
+});
