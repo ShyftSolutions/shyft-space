@@ -2,7 +2,7 @@
 // pure functions that change it. Every function returns a new design; the old one is never touched, so undo can keep it.
 import type { CatalogItem } from '../../shared/catalog';
 import {
-  GROUP_IDS, KINDS, STEP, clampItem, heightLimit, validateItem,
+  GROUP_IDS, KINDS, MAX_PARTS, NAME_MAX, STEP, clampItem, heightLimit, validateItem,
   type Group, type ItemDefinition, type Kind, type Part, type Pattern, type Season,
 } from '../../shared/items';
 
@@ -177,6 +177,27 @@ export function setFootprint(d: Design, footprint: [number, number]): Design {
   return next;
 }
 
+/** The line shown beside the disabled add buttons once the design has all the parts it may have. */
+export const partsLimitNote = (d: Design): string => (d.parts.length >= MAX_PARTS ? `Limit reached: ${MAX_PARTS} parts` : '');
+
+/** The line shown when a part asked for a height (or a top) above what the kind allows and was cut back. Floor art is always flat, so it never asks. */
+export function heightClampNote(d: Design, asked: { z: number; h: number }): string {
+  if (d.kind === 'floorart') return '';
+  const limit = heightLimit(d.kind);
+  return asked.h > limit + 1e-6 || asked.z + asked.h > limit + 1e-6 ? `Height kept at ${limit}` : '';
+}
+
+/** The name a saved copy gets: "<name> (copy)", then "(copy 2)", "(copy 3)"… the first not in `taken`, so the catalog never shows two cards with one name. */
+export function copyName(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const base = name.trim().replace(/ \(copy(?: \d+)?\)$/, '');
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' (copy)' : ` (copy ${n})`;
+    const candidate = base.slice(0, NAME_MAX - suffix.length).trimEnd() + suffix;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
 export const setName = (d: Design, name: string): Design => ({ ...d, name });
 export const setGroup = (d: Design, group: Group): Design => (GROUP_IDS.includes(group) ? { ...d, group, ...(group === 'seasonal' ? { season: d.season ?? 'winter' } : {}) } : d);
 export const setSeason = (d: Design, season: Season | undefined): Design => {
@@ -185,3 +206,33 @@ export const setSeason = (d: Design, season: Season | undefined): Design => {
 };
 export const setBlocks = (d: Design, blocks: boolean): Design => (d.kind === 'floor' ? { ...d, blocks } : d);
 export const setHang = (d: Design, hang: number): Design => (d.kind === 'wall' ? { ...d, hang: r2(clamp(snap(hang), 0, 0.8)) } : d);
+
+export interface ButtonRule { shown: boolean; enabled: boolean; primary: boolean }
+export interface StudioButtons {
+  save: ButtonRule;
+  copy: ButtonRule;
+  delete: ButtonRule;
+  saveLabel: 'Save' | 'Save changes';
+  /** The line under the notes when the open item is someone else's; null when there is nothing to say. */
+  madeBy: string | null;
+}
+
+/**
+ * Which bottom-bar buttons show. A new design: Save (copy waits until there is something to copy). An item the person may
+ * change (their own, an admin, or just saved here): Save changes, Save as copy, Delete item. Anyone else's item: only
+ * Save as copy, as the main button, with a line saying who made it (no line while the maker is not known yet).
+ * The server still decides who may change an item; this only keeps buttons that would be refused out of sight.
+ */
+export function studioButtons(i: { editing: boolean; canChange: boolean; busy: boolean; codes: readonly string[]; maker?: string }): StudioButtons {
+  const ok = !i.busy && i.codes.length === 0;
+  if (!i.editing) {
+    return { save: { shown: true, enabled: ok, primary: true }, copy: { shown: true, enabled: false, primary: false }, delete: { shown: false, enabled: false, primary: false }, saveLabel: 'Save', madeBy: null };
+  }
+  if (i.canChange) {
+    return { save: { shown: true, enabled: ok, primary: true }, copy: { shown: true, enabled: ok, primary: false }, delete: { shown: true, enabled: true, primary: false }, saveLabel: 'Save changes', madeBy: null };
+  }
+  return {
+    save: { shown: false, enabled: false, primary: false }, copy: { shown: true, enabled: ok, primary: true }, delete: { shown: false, enabled: false, primary: false },
+    saveLabel: 'Save changes', madeBy: i.maker ? `Made by ${i.maker}. Save a copy to make your own version.` : null,
+  };
+}

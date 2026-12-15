@@ -8,6 +8,7 @@ import { studioDefinitions } from '../items-client';
 import { validateObjectMeta, validateObjectSheet } from '../../shared/objects';
 import { NO_WALL, cloneLayout, rotFootprint, type Face, type Layout, type PlacedObject } from '../../shared/layout';
 import { checkLayout, type Problem } from '../../shared/layout-check';
+import { withBoxedInSpawn } from './spawn';
 import { mergeLayouts, type Clash, type Side } from '../../shared/layout-merge';
 import { compileWorld, type World } from '../../shared/world';
 import { buildMapCanvas, type MapView, type Renderer2D } from '../render2d';
@@ -331,7 +332,7 @@ export class Builder {
   private setLayout(layout: Layout, save = true) {
     this.layout = layout;
     this.world = compileWorld(layout, currentCatalog());
-    this.problems = checkLayout(layout, currentCatalog(), this.world);
+    this.problems = withBoxedInSpawn(checkLayout(layout, currentCatalog(), this.world), layout, this.world.block);
     this.size = { w: layout.w, h: layout.h };
     this.host.renderer.setWorld(this.world);
     if (this.selected && !layout.objects.some((o) => o.id === this.selected)) this.selected = null;
@@ -458,7 +459,7 @@ export class Builder {
     } else if (r.status === 409) {
       await this.beginMerge(r.body.currentRev);
     } else if (r.status === 422) {
-      this.problems = r.body.problems;
+      this.problems = withBoxedInSpawn(r.body.problems, this.layout, this.world.block);
       this.tell('The office can’t be published yet.');
     } else if (r.status === 429) {
       this.tell('Wait a moment before publishing again.');

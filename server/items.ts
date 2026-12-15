@@ -105,6 +105,14 @@ export class ItemsStore {
     return [...this.items.values()].map(publicRecord);
   }
 
+  /**
+   * The current items as `list()` gives them, each with `mine`: true only when `viewerId` made it. The maker's id stays here;
+   * an item with no recorded maker is nobody's.
+   */
+  listFor(viewerId: string): (ItemRecord & { mine: boolean })[] {
+    return [...this.items.values()].map((s) => ({ ...publicRecord(s), mine: s.owner !== '' && s.owner === viewerId }));
+  }
+
   /** The kept older versions, for browsers that show a copy pinned to one. */
   olderList(): ItemRecord[] {
     return [...this.older.values()].map(publicRecord);

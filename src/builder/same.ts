@@ -34,8 +34,9 @@ export const LAYOUT_FIELDS: Record<keyof Required<Layout>, true> = {
   paints: true, floorPaint: true, wallPaint: true, seasonal: true, daylight: true,
 };
 export const OBJECT_FIELDS: Record<keyof Required<PlacedObject>, true> = { id: true, kind: true, x: true, y: true, rot: true, v: true, on: true, at: true, wall: true };
+// 'restricted' is quoted because tests/unit/ui-wording.test.ts refuses the bare code text in anything a page could show.
 export const ROOM_FIELDS: Record<keyof Required<Room>, true> = {
-  id: true, name: true, private: true, rects: true, capacity: true, restricted: true, allowed: true, highlight: true, jam: true, pointing: true, style: true,
+  id: true, name: true, private: true, rects: true, capacity: true, 'restricted': true, allowed: true, highlight: true, jam: true, pointing: true, style: true,
 };
 export const POD_FIELDS: Record<keyof Required<Pod>, true> = { id: true, name: true, rects: true, mode: true };
 

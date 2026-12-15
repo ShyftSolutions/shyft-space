@@ -3,6 +3,7 @@ import { statusId } from '../shared/status';
 import { markDevice } from './a11y';
 import { stripShown } from './callStrip';
 import { icon, type IconName } from './icons';
+import { shareNoteText } from './shareStage';
 import { statusBadge } from './status-badge';
 /** One person in the conversation panel. */
 export interface TileInfo {
@@ -23,7 +24,8 @@ export interface TileInfo {
 }
 
 /** What the Share screen button shows. */
-export type ShareControl = 'idle' | 'picking' | 'sharing' | { unavailable: string };
+/** `unavailable` is the reason, shown under the heading and as the button's tooltip; `label` replaces "Unavailable" on the button. */
+export type ShareControl = 'idle' | 'picking' | 'sharing' | { unavailable: string; label?: string };
 
 /** How the bar's Share screen button looks and answers for a state of the share control (Q8: greyed, with the reason in the tip, never hidden). */
 export interface ShareButtonState {
@@ -103,6 +105,8 @@ export class CallPanel {
   private banner = document.createElement('div');
   private bannerVideo = document.createElement('video');
   private bannerNote = document.createElement('span');
+  /** Why Share screen can't be pressed, in words on the panel (the tooltip alone is not enough). */
+  private shareNote = document.createElement('div');
   private openBtn = document.createElement('button');
   private ownOpen = false;
   /** The pointing board is open: the panel is one row of small tiles. */
@@ -128,6 +132,8 @@ export class CallPanel {
     this.customizeBtn.hidden = true;
     this.head.append(this.headText, this.customizeBtn);
 
+    this.shareNote.className = 'shareNote';
+    this.shareNote.hidden = true;
     this.banner.className = 'shareBanner';
     this.banner.hidden = true;
     this.bannerVideo.autoplay = true;
@@ -192,6 +198,13 @@ export class CallPanel {
     });
   }
 
+  /** Why nobody else can share right now (three people already do), as a line under the banner; the Share button itself is on the bar. */
+  setShareNote(state: ShareControl) {
+    const note = shareNoteText(state);
+    this.shareNote.hidden = !note;
+    this.shareNote.textContent = note;
+  }
+
   /** Shows (or, with null, hides) the "You are sharing" banner with a small preview of your own screen. */
   setSharingBanner(stream: MediaStream | null, alone: boolean, open = false) {
     this.banner.hidden = !stream;
@@ -219,6 +232,7 @@ export class CallPanel {
     this.head.classList.toggle('full', full && kind !== 'desk');
     this.root.prepend(this.head);
     this.head.after(this.banner);
+    this.banner.after(this.shareNote);
 
     const live = new Set(tiles.map((t) => t.id));
     for (const [id, t] of this.tiles) {

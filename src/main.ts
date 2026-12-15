@@ -9,11 +9,11 @@ import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftTe
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
-import { CallPanel, ShareButton, type TileInfo } from './callPanel';
+import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
 import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
-import { ShareStage, stagePlan, type StageItem } from './shareStage';
+import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
   areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
@@ -50,7 +50,7 @@ import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
-import {
+import { MAX_SHARES_NOTE,
   KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, firstFew, shareUnavailable, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
@@ -128,6 +128,7 @@ const shareStage = new ShareStage($('shareStage'));
 const studio = new Studio({
   notice: (text) => notice(text, { key: 'studio', ttlMs: 3000 }),
   onItemChanged: (id) => builder.itemSaved(id),
+  isAdmin: () => session.isAdmin,
 });
 const builder = new Builder({
   openStudio: (seed) => void studio.open(seed),
@@ -147,7 +148,7 @@ const builder = new Builder({
     buildBtn.classList.remove('on');
   },
 });
-onItemsChanged(() => builder.refreshPanel());
+onItemsChanged(() => { builder.refreshPanel(); studio.refreshBar(); });
 onHelperStatus(() => studio.refresh());
 // Jam Rooms: the card, the music and the shared player. All of it stays idle until the server says we are inside one.
 const jamMixer = new Mixer();
@@ -1230,7 +1231,7 @@ const SHARE_ENDED: Record<string, string> = {
 /** The Share screen button, the banner and the viewers' stage, as of now. */
 function refreshShare() {
   const shares = conversation?.shares ?? [];
-  let control: 'idle' | 'picking' | 'sharing' | { unavailable: string } = shareStatus;
+  let control: ShareControl = shareStatus;
   if (shareStatus === 'idle') {
     const why = shareUnavailable({
       secure: window.isSecureContext,
@@ -1243,6 +1244,8 @@ function refreshShare() {
     if (why) control = { unavailable: why };
   }
   shareButton.set(control);
+  // With three shares running, the call panel also says it in plain sight (the button's tip needs a hover).
+  callPanel.setShareNote((typeof control === 'object' && control.unavailable === MAX_SHARES_NOTE && shareFullControl(shares.length)) || control);
   const sharing = shareStatus === 'sharing' && shares.some((sh) => sh.sharer === me.id);
   if (!sharing) selfLarge = false;
   callPanel.setSharingBanner(shareStatus === 'sharing' ? media.localScreen() : null, !conversation || conversation.members.length < 2, selfLarge);

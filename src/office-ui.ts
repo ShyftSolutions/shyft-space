@@ -641,7 +641,7 @@ function renderAdmin() {
   helperBox.onchange = () => deps.send({ t: 'admin', op: 'helper', enabled: helperBox.checked });
   helperLabel.append(document.createTextNode('Builders can ask the AI helper for a first draft '), helperBox);
   helper.append(Object.assign(document.createElement('b'), { textContent: 'Item helper' }), helperLabel);
-  if (unavailable) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'No service is set up on this server (set ITEM_AI_KEY and restart).' }));
+  if (unavailable) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'The item helper is switched off on this server.' }));
   else if (helperEnabled) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'What builders type or upload for the helper is sent to the AI service set up on this server.' }));
   panel.append(helper);
 
@@ -669,7 +669,7 @@ function renderAdmin() {
   if (!restricted.length) {
     panel.append(Object.assign(document.createElement('div'), {
       className: 'sys',
-      textContent: 'No restricted areas. Set restricted: true on an area in shared/map.ts.',
+      textContent: 'No room is set to “Knock to enter” yet. A builder can tick it on a room.',
     }));
     return;
   }
