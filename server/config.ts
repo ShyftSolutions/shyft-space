@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
+import { parseFrameAncestors } from './safety-headers';
 import type { TurnConfig } from './turn';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
@@ -32,6 +33,8 @@ export interface Config {
   adminToken?: string;
   /** ALLOWED_ORIGINS plus the origin of PUBLIC_URL. */
   allowedOrigins: string[];
+  /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame (none by default). */
+  frameAncestors: string[];
   /** STUN and, with TURN_URL and no TURN_SECRET, those addresses with their fixed login. */
   ice: IceServer[];
   /** With TURN_SECRET: the relay each page gets its own time-limited logins for (server/turn.ts). */
@@ -120,6 +123,9 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   if (publicOrigin && !allowedOrigins.includes(publicOrigin)) allowedOrigins.push(publicOrigin);
 
+  const frame = parseFrameAncestors(env.FRAME_ANCESTORS);
+  if (!frame.ok) errors.push(frame.error);
+
   // TURN_URL: one address, or several separated by commas, each stun:, stuns:, turn: or turns:. Never repeated in an
   // error (it could hold a password).
   let turnUrls: string[] | undefined;
@@ -189,6 +195,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       revision,
       adminToken: env.ADMIN_TOKEN,
       allowedOrigins,
+      frameAncestors: frame.ok ? frame.origins : [],
       ice,
       turn,
       fakeDate,
