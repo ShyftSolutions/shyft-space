@@ -439,7 +439,7 @@ export class DeskLookPanel {
     if (rect) {
       const c = [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]].map(([fx, fy]) => turnPoint(fx, fy, hw, hd, t.placed.obj.rot));
       const px = c.map(([cx]) => (t.placed.x + cx - x0) * TILE), py = c.map(([, cy]) => (t.placed.y + cy - y0) * TILE);
-      pc.strokeStyle = '#f1c453';
+      pc.strokeStyle = '#8f9aff'; // the interface's accent-soft (src/style.css): marks and rings
       pc.lineWidth = 1;
       pc.setLineDash([3, 2]);
       pc.strokeRect(Math.min(...px) + 0.5, Math.min(...py) + 0.5, Math.max(...px) - Math.min(...px) - 1, Math.max(...py) - Math.min(...py) - 1);

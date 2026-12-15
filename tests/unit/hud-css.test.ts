@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESK_CUE_LINE_H, LOCK_HINT_LINE_H } from '../../src/hudLayout';
 import { Z_SCALE } from '../../src/hudSlots';
+import { STATUS_PRESETS } from '../../shared/status';
 
 const root = path.resolve(__dirname, '../..');
 const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -377,5 +378,54 @@ describe('the desk cue', () => {
     expect(cue).toMatch(/(?:^|[;\s])gap\s*:\s*10px/);
     const btn = rules(css).filter((r) => r.selector === '#deskCue .cueBtn').map((r) => r.body).join(';');
     expect(btn).not.toMatch(/margin/);
+  });
+});
+
+describe('the calm look: colours come from tokens (FR14)', () => {
+  // #ahFlash is the arena's muzzle flash, a game effect over the world and not interface chrome.
+  const outsideRoot = rules(css).filter((r) => r.selector !== ':root' && r.selector !== '#ahFlash');
+
+  it('draws no hex colour outside :root except white, black and the status colours of shared/status.ts', () => {
+    const allowed = new Set(['#fff', '#ffffff', '#000', '#000000', ...Object.values(STATUS_PRESETS).map((p) => p.color.toLowerCase())]);
+    const bad: string[] = [];
+    for (const r of outsideRoot) {
+      for (const h of r.body.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []) if (!allowed.has(h.toLowerCase())) bad.push(`${r.selector} ${h}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('uses only neutral shades or a token colour in rgba()', () => {
+    const allowed = new Set(['0, 0, 0', '255, 255, 255', '143, 154, 255', '229, 83, 75', '64, 186, 68']);
+    const bad: string[] = [];
+    for (const r of outsideRoot) {
+      for (const m of r.body.matchAll(/rgba\(\s*(\d+,\s*\d+,\s*\d+)\s*,/g)) if (!allowed.has(m[1])) bad.push(`${r.selector} rgba(${m[1]})`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('keeps the navy and yellow of the old look out of :root', () => {
+    const rootBody = rules(css).find((r) => r.selector === ':root')?.body ?? '';
+    expect(rootBody).not.toMatch(/#f1c453|#14152a|#1a1c2c|#3d4268/i);
+  });
+
+  it('uses the plain accent only as a fill behind a white label', () => {
+    for (const r of outsideRoot) {
+      for (const decl of r.body.split(';')) {
+        if (!/var\(--accent\)/.test(decl)) continue;
+        expect(decl.trim(), r.selector).toMatch(/^background(-color)?\s*:\s*var\(--accent\)\s*$/);
+        expect(r.body, `${r.selector} needs a white label`).toMatch(/(^|[;\s])color\s*:\s*#fff\s*(;|$)/);
+      }
+    }
+  });
+
+  it('draws no focus ring or on-state outline in the plain accent', () => {
+    for (const r of outsideRoot) {
+      if (!/:focus|\.on\b|\[aria-pressed/.test(r.selector)) continue;
+      expect(r.body, r.selector).not.toMatch(/var\(--accent\)(?!-)/);
+    }
+  });
+
+  it('makes a filled red button with --red-fill, never --red', () => {
+    for (const r of outsideRoot) expect(r.body, r.selector).not.toMatch(/background(-color)?\s*:\s*var\(--red\)/);
   });
 });
