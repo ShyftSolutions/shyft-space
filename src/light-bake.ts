@@ -6,13 +6,13 @@ import type { World } from '../shared/world';
 import { TEX, hash } from './art';
 
 export const LIGHT_MIN = 0.8;
-export const LIGHT_MAX = 1.08;
+export const LIGHT_MAX = 1.05;
 /** How far a lamp or window reaches, in tiles. */
 const REACH = 6;
 const LAMP = 1;
 const WINDOW = 1.3;
 /** How far the light typically strays from 1 (its standard deviation), before the limits above. */
-const SPREAD = 0.07;
+const SPREAD = 0.06;
 
 /** Whether the ceiling over this tile is a lit lamp panel. */
 export const isLampTile = (x: number, y: number) => hash(x * 3, y * 5) < 0.18;
@@ -167,5 +167,6 @@ export function wallShadeTexels(world: World, x: number, y: number): Float32Arra
 // ------------------------------------------------------------------ far things
 
 /** What far things fade to where a theme would fade them to black: a warm grey, so a long view stays calm, not dark. */
-export const WARM_FADE = '#3a3234';
-export const fadeColour = (themeFog: string) => (themeFog === '#000000' ? WARM_FADE : themeFog);
+export const WARM_FADE = { r: 0x3a, g: 0x32, b: 0x34 };
+/** Whether a theme's far things fade warm: only where it would fade to black. Themes with a colour of their own keep it. */
+export const fadesWarm = (themeFog: string) => themeFog === '#000000';

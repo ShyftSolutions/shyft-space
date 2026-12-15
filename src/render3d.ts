@@ -12,7 +12,7 @@ import { isStyleMat, materialFor } from './materials';
 import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
 import { FloorBaker } from './floor-bake';
-import { fadeColour, isLampTile, roomLightAt } from './light-bake';
+import { WARM_FADE, fadesWarm, isLampTile, roomLightAt } from './light-bake';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
 import { fillFace, fillFloorCeiling, fog, isNeutral, shadeLit, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
@@ -133,20 +133,20 @@ export class Raycaster {
   private lightAt(px: number, py: number): Light {
     const world = this.world;
     const pts: [number, number, number][] = [[0, 0, 0.6], [0.5, 0, 0.1], [-0.5, 0, 0.1], [0, 0.5, 0.1], [0, -0.5, 0.1]];
-    let r = 0, g = 0, b = 0, fr = 0, fg = 0, fb = 0;
+    let r = 0, g = 0, b = 0, fr = 0, fg = 0, fb = 0, warm = 0;
     for (const [dx, dy, wt] of pts) {
       const t = themeById(world.styleAt(Math.floor(px + dx), Math.floor(py + dy))).light;
-      const fade = this.baker.enabled ? fadeColour(t.fog) : t.fog;
       r += t.r * wt;
       g += t.g * wt;
       b += t.b * wt;
-      const n = parseInt(fade.slice(1), 16);
+      const n = parseInt(t.fog.slice(1), 16);
       fr += ((n >> 16) & 255) * wt;
       fg += ((n >> 8) & 255) * wt;
       fb += (n & 255) * wt;
+      if (this.baker.enabled && fadesWarm(t.fog)) warm += wt;
     }
     const e = this.extraLight;
-    return { r: r * e.r, g: g * e.g, b: b * e.b, fr, fg, fb };
+    return { r: r * e.r, g: g * e.g, b: b * e.b, fr, fg, fb, ...(warm ? { far: { r: WARM_FADE.r * warm, g: WARM_FADE.g * warm, b: WARM_FADE.b * warm } } : {}) };
   }
 
   /** The world this view draws; the office's own unless a caller handed in another (the desk preview). */
@@ -219,7 +219,7 @@ export class Raycaster {
 
     const light = this.lightAt(px, py);
     const plain = isNeutral(light);
-    const lit = (c: number, f: number) => (plain ? shadeLit(c, f) : shadeRGB(c, f, light));
+    const lit = (c: number, f: number, away: number) => (plain ? shadeLit(c, f) : shadeRGB(c, f, light, away));
 
     // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
     // so each half has its own row distances.
@@ -274,13 +274,14 @@ export class Raycaster {
       const cellAt = (my * MAP_W + mx) * 4 + face;
       const tex = (onMap && this.wallFaces[cellAt]) || this.defaultWall;
       const plain = (onMap && this.plainFaces[cellAt]) || this.defaultWall;
-      const f = fog(dist) * (side === 1 ? 0.82 : 1) * room(hitX, hitY);
+      const clear = fog(dist), away = 1 - clear;
+      const f = clear * (side === 1 ? 0.82 : 1) * room(hitX, hitY);
       for (let y = y0; y < y1; y++) {
         const z = eye + (horizon - (y + 0.5)) / unit; // height on the wall at this pixel
         const t = z <= 1 ? tex : plain;
         const v = z <= 1 ? 1 - z : 1 - (z - 1 - Math.floor(z - 1));
         const ty = Math.min(TEX - 1, Math.max(0, (v * TEX) | 0));
-        pix[y * w + x] = lit(t.data[ty * TEX + tx], f);
+        pix[y * w + x] = lit(t.data[ty * TEX + tx], f, away);
         depth[y * w + x] = dist32;
       }
     }
@@ -341,7 +342,8 @@ export class Raycaster {
       const left = screenX - sw / 2;
       // Feet on the floor: the empty rows under a frame's feet go below the floor line (people by their standing frame, so a step does not bob; pets measured; plants none).
       const sink = s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
-      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, fog(tY) * room(s.x, s.y), !!s.player && dims(s.player.status), lit, sink);
+      const clear = fog(tY);
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, 1 - clear), sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));

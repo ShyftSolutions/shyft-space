@@ -122,3 +122,16 @@ describe('light a little over 1', () => {
     expect(t.pix[mid]).toBe(shade(0xff3366cc, fog(3) * (0.85 * 0.9)) >>> 0);
   });
 });
+
+describe('the fade by distance alone', () => {
+  const far = { ...NEUTRAL_LIGHT, far: { r: 58, g: 50, b: 52 } };
+  it('leaves the shaded side of something near as it was, and tints something far', () => {
+    for (const [y, away] of [[7.8, 1 - fog(0.2)], [2, 1 - fog(6)]]) {
+      const t = target(), plain = target();
+      fillFace(t, wall(y, 0.72), cam, K, half, solid(0xff204020), 0.5, far);
+      fillFace(plain, wall(y, 0.72), cam, K, half, solid(0xff204020));
+      const added = (t.pix[mid] & 255) - (plain.pix[mid] & 255);
+      expect(Math.abs(added - 58 * away)).toBeLessThanOrEqual(1);
+    }
+  });
+});

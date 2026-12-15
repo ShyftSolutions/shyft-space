@@ -35,21 +35,26 @@ export interface Light {
   fr: number;
   fg: number;
   fb: number;
+  /** A second fade, by distance alone: the shaded side of something near keeps its colour. */
+  far?: { r: number; g: number; b: number };
 }
+const NO_FADE = { r: 0, g: 0, b: 0 };
 export const NEUTRAL_LIGHT: Light = { r: 1, g: 1, b: 1, fr: 0, fg: 0, fb: 0 };
 export const isNeutral = (l: Light) =>
-  Math.abs(l.r - 1) < 1e-6 && Math.abs(l.g - 1) < 1e-6 && Math.abs(l.b - 1) < 1e-6 && l.fr < 1e-6 && l.fg < 1e-6 && l.fb < 1e-6;
+  Math.abs(l.r - 1) < 1e-6 && Math.abs(l.g - 1) < 1e-6 && Math.abs(l.b - 1) < 1e-6 && l.fr < 1e-6 && l.fg < 1e-6 && l.fb < 1e-6 && !l.far;
 
 /**
  * Darkens by `f` like `shade`, tints by the light, and fades toward the fog color by the light that is lost (`1 − f`).
  * With neutral light and black fog it gives exactly the pixels `shade` does. A factor a
  * little over 1 takes a touch of the fog color away instead: a channel stops at 0 and 255, so it never spills into the next.
+ * `away` (`1 − fog(distance)`) is how much of the light's `far` color is added.
  */
-export function shadeRGB(c: number, f: number, l: Light) {
+export function shadeRGB(c: number, f: number, l: Light, away = 0) {
   const lose = 1 - f;
-  const r = Math.max(0, Math.min(255, (c & 255) * f * l.r + l.fr * lose));
-  const g = Math.max(0, Math.min(255, ((c >>> 8) & 255) * f * l.g + l.fg * lose));
-  const b = Math.max(0, Math.min(255, ((c >>> 16) & 255) * f * l.b + l.fb * lose));
+  const far = l.far ?? NO_FADE;
+  const r = Math.max(0, Math.min(255, (c & 255) * f * l.r + l.fr * lose + far.r * away));
+  const g = Math.max(0, Math.min(255, ((c >>> 8) & 255) * f * l.g + l.fg * lose + far.g * away));
+  const b = Math.max(0, Math.min(255, ((c >>> 16) & 255) * f * l.b + l.fb * lose + far.b * away));
   return 0xff000000 | (b << 16) | (g << 8) | r;
 }
 
@@ -118,7 +123,8 @@ export function fillFloorCeiling(p: FloorPass): void {
       }
     } else {
       const lose = 1 - f;
-      const fr = light.fr * lose, fg = light.fg * lose, fb = light.fb * lose;
+      const far = light.far ?? NO_FADE;
+      const fr = (light.fr + far.r) * lose, fg = (light.fg + far.g) * lose, fb = (light.fb + far.b) * lose;
       for (let x = 0; x < w; x++) {
         const cx = Math.floor(fx), cy = Math.floor(fy);
         const t = ((fy - cy) * TEX) & mask, s = ((fx - cx) * TEX) & mask;
@@ -198,8 +204,9 @@ export function fillFace(t: Target, face: Face, cam: Cam, K: number, horizon: nu
       depth[idx] = d;
       const u = (luw + (ruw - luw) * tt) * d, v = (lvw + (rvw - lvw) * tt) * d;
       const tx = ((u - Math.floor(u)) * tex.w) | 0, ty = ((v - Math.floor(v)) * tex.h) | 0;
-      const lit = fog(d) * faceLight;
-      pix[idx] = plain ? dim(tex.data[ty * tex.w + tx], lit) : shadeRGB(tex.data[ty * tex.w + tx], lit, light);
+      const left = fog(d);
+      const lit = left * faceLight;
+      pix[idx] = plain ? dim(tex.data[ty * tex.w + tx], lit) : shadeRGB(tex.data[ty * tex.w + tx], lit, light, 1 - left);
     }
   }
 }

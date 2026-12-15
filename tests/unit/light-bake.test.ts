@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { compileDefault } from '../../shared/map';
 import type { World } from '../../shared/world';
 import { TEX } from '../../src/art';
-import { LIGHT_MAX, LIGHT_MIN, WARM_FADE, bakeLight, fadeColour, falloff, roomLightAt, wallShade, wallShadeTexels } from '../../src/light-bake';
+import { LIGHT_MAX, LIGHT_MIN, WARM_FADE, bakeLight, fadesWarm, falloff, roomLightAt, wallShade, wallShadeTexels } from '../../src/light-bake';
 
 /** Just the parts of a world the light reads. */
 const rows = (...grid: string[]) => ({ w: grid[0].length, h: grid.length, grid }) as unknown as World;
@@ -67,7 +67,7 @@ describe('room light', () => {
       expect(c).toBeGreaterThanOrEqual(LIGHT_MIN - 1e-6);
       expect(c).toBeLessThanOrEqual(LIGHT_MAX + 1e-6);
     }
-    expect(max - min).toBeGreaterThan(0.15); // lamps can be told from corners
+    expect(max - min).toBeGreaterThan(0.12); // lamps can be told from corners
     expect(bakeLight(w).corners).toEqual(m.corners);
   });
 
@@ -98,9 +98,9 @@ describe('the shade along walls', () => {
 });
 
 describe('far things', () => {
-  it('fade to a warm grey where the theme says black, and to the theme colour otherwise', () => {
-    expect(WARM_FADE).toBe('#3a3234');
-    expect(fadeColour('#000000')).toBe(WARM_FADE);
-    expect(fadeColour('#dfe6ea')).toBe('#dfe6ea');
+  it('fade warm only where the theme would fade them to black', () => {
+    expect(WARM_FADE).toEqual({ r: 0x3a, g: 0x32, b: 0x34 });
+    expect(fadesWarm('#000000')).toBe(true);
+    expect(fadesWarm('#dfe6ea')).toBe(false);
   });
 });

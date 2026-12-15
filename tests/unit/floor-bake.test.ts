@@ -68,13 +68,15 @@ describe('room light in the cells', () => {
     expect(after[5 * w.w + 9]).toBe(cells[5 * w.w + 9]);
   });
 
-  it('stops at white under a lamp, on the floor and the ceiling', () => {
+  it('stops at white under a lamp, and never brightens the ceiling', () => {
     const w = worldWith();
     const cells = cellsFor(w, 0xffffffff), light = flat(w, 1.08);
-    for (const t of [shadeFloorCells(w, cells, w.w, light)[5 * w.w + 5], lightCeilCells(w, cells, light, w.w)[5 * w.w + 5]]) {
-      expect(t).not.toBe(cells[5 * w.w + 5]);
-      expect(Array.from(t.data).every((c) => c === 0xffffffff)).toBe(true);
-    }
+    const t = shadeFloorCells(w, cells, w.w, light)[5 * w.w + 5];
+    expect(t).not.toBe(cells[5 * w.w + 5]);
+    expect(Array.from(t.data).every((c) => c === 0xffffffff)).toBe(true);
+    const ceil = cellsFor(w);
+    expect(lightCeilCells(w, ceil, light, w.w)[5 * w.w + 5]).toBe(ceil[5 * w.w + 5]);
+    expect(red(lightCeilCells(w, ceil, flat(w, 0.9), w.w)[5 * w.w + 5].data[0])).toBe(Math.round(0x80 * 0.9));
   });
 
   it('mixes the light between tile corners, so two tiles meet without a step', () => {

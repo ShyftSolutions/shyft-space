@@ -41,13 +41,14 @@ function groundRects(world: World): [number, number, number, number][] {
 
 /**
  * A copy of `src` with every texel multiplied by the light there (mixed between the tile's four corners), the wall shade
- * and one minus the contact shadow, each channel stopping at 255; `src` itself when there is nothing to do.
+ * and one minus the contact shadow, each channel stopping at 255; `src` itself when there is nothing to do. Corner light
+ * above `most` counts as `most`.
  */
-function shadeCell(src: Texture, light: LightMap | undefined, tx: number, ty: number, ao: Float32Array | null, dark?: Float32Array): Texture {
+function shadeCell(src: Texture, light: LightMap | undefined, tx: number, ty: number, ao: Float32Array | null, dark?: Float32Array, most = Infinity): Texture {
   let nw = 1, ne = 1, sw = 1, se = 1;
   if (light) {
     const i = ty * (light.w + 1) + tx, j = i + light.w + 1;
-    [nw, ne, sw, se] = [light.corners[i], light.corners[i + 1], light.corners[j], light.corners[j + 1]];
+    [nw, ne, sw, se] = [light.corners[i], light.corners[i + 1], light.corners[j], light.corners[j + 1]].map((v) => Math.min(most, v));
   }
   if (!ao && !dark && nw === 1 && ne === 1 && sw === 1 && se === 1) return src;
   const data = new Uint32Array(src.data);
@@ -70,9 +71,12 @@ function shadeCell(src: Texture, light: LightMap | undefined, tx: number, ty: nu
 
 const onWall = (world: World, idx: number, mapW: number) => isWall(world.grid[Math.floor(idx / mapW)][idx % mapW]);
 
-/** Ceiling cells with the room light multiplied in: new Textures over the open floor, the same ones over walls. */
+/**
+ * Ceiling cells with the room light multiplied in, never brighter than they are (near white already: more would wash the
+ * glow out of the lamps). The same Textures where nothing changes, and over walls.
+ */
 export const lightCeilCells = (world: World, cells: readonly Texture[], light: LightMap, mapW = MAP_W): Texture[] =>
-  cells.map((c, idx) => (onWall(world, idx, mapW) ? c : shadeCell(c, light, idx % mapW, Math.floor(idx / mapW), null)));
+  cells.map((c, idx) => (onWall(world, idx, mapW) ? c : shadeCell(c, light, idx % mapW, Math.floor(idx / mapW), null, undefined, 1)));
 
 /**
  * Floor cells with contact shadows and, given a light map, room light and wall shade multiplied in last (over the floor
