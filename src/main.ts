@@ -15,10 +15,11 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
+import { RejoinQuiet } from './rejoin';
 import { session } from './session';
 import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
@@ -261,6 +262,11 @@ let dpr = window.devicePixelRatio || 1;
 /** Device pixels per art pixel: always a whole number (see scale.ts). */
 let zoom = defaultZoom(dpr);
 let online = false;
+/** Set once the first connection opens, so a first visit shows no connection notice. */
+let hadBeenOnline = false;
+/** True from the loss until the connection is back (failed retries report the loss again). */
+let connectionLost = false;
+const rejoinQuiet = new RejoinQuiet();
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
@@ -1066,7 +1072,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'join':
       others.set(msg.player.id, toPlayer(msg.player));
-      systemLine(`${msg.player.name} joined`);
+      if (!rejoinQuiet.isReturning(msg.player.memberId, Date.now())) systemLine(`${msg.player.name} joined`);
       renderPeople();
       break;
     case 'leave': {
@@ -1741,7 +1747,22 @@ async function start() {
   net.onMessage = onMessage;
   net.onStatus = (isOnline) => {
     online = isOnline;
-    if (!isOnline) {
+    if (isOnline) {
+      if (connectionLost) {
+        connectionLost = false;
+        rejoinQuiet.back(Date.now());
+        dropNotice('conn');
+        notice('Back online', { key: 'conn', ttlMs: 3000 });
+        systemLine('Back online');
+      }
+      hadBeenOnline = true;
+    } else {
+      if (hadBeenOnline && !connectionLost) {
+        connectionLost = true;
+        notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
+        systemLine('Connection lost');
+      }
+      rejoinQuiet.lost([...others.values()].map((p) => p.memberId), Date.now()); // ids change per connection; member ids do not
       others.clear();
       arena.onArena({ t: 'arena', match: null });
       jamClient.onMessage({ t: 'jam', room: null });
@@ -1796,6 +1817,12 @@ async function start() {
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
   net.connect(joinMsg);
   renderPeople();
+  // The browser knows before the socket does: network gone, network back, the page waking from sleep.
+  window.addEventListener('offline', () => net.drop());
+  window.addEventListener('online', () => net.checkNow());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') net.checkNow();
+  });
 
   let last = performance.now();
   let hudTimer = 0;
