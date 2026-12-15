@@ -330,6 +330,14 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   machine (build it with `--build-arg GIT_SHA=$(git rev-parse --short HEAD)`: the check expects that commit in `/health`)
   instead of building one. It reports the image's architecture and size, and never removes it. It cannot be combined with
   `SMOKE_PLATFORM`.
+- **The image on every merge.** The workflow `.github/workflows/image.yml` runs on every push to `main` (and by hand from the
+  Actions tab): it installs from the lockfile, runs the typecheck and the tests, builds the image for `linux/amd64`, runs
+  `npm run docker:smoke` on that very image, and then pushes it to a private Amazon ECR repository tagged with the full commit
+  SHA. The push needs two repository secrets, `IMAGE_REPOSITORY` (the repository address, no tag) and `IMAGE_PUSH_ROLE` (the
+  role to assume; the push job logs in with GitHub's OIDC token, so no keys are stored). Without them the push is skipped with a
+  note in the run summary and everything else still runs. The run logs are public, so the push job masks what it reads from the
+  two settings, and the summary shows the tag and digest only. A commit that already has its tag in the registry is not pushed
+  again.
 - **Health.** `GET /health` answers `{"ok":true,"version":…,"commit":…,"uptime_s":…}` without reading the disk. `GET /ready` answers
   200, or 503 once the server has been told to stop. Point a cluster's readiness probe at `/ready`.
 - **One copy only.** Every live thing (who is where, calls being set up, a Pointing Room, the arena) lives in the one process,
