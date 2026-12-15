@@ -15,7 +15,7 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
@@ -1391,6 +1391,8 @@ function onMessage(msg: ServerMsg) {
         rejoinQuiet.forget(p.memberId); // after leaving, their next join is news
         systemLine(`${p.name} left`);
       }
+      // Same rule as the server: the knock lasts until the person's last tab goes.
+      senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
       refreshCallPanel();
       renderPeople();
       break;
