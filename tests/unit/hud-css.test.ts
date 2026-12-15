@@ -260,6 +260,30 @@ describe('the overlay takes clicks only on its pieces', () => {
   });
 });
 
+describe('build mode: a drag that starts on the call panel reaches the furniture under it', () => {
+  const r = rules(css);
+  const panel = r.filter((x) => /^body\.building #callPanel\b/.test(x.selector));
+  const lets = panel.find((x) => /pointer-events\s*:\s*none/.test(x.body));
+  const gives = panel.find((x) => /pointer-events\s*:\s*auto/.test(x.body));
+
+  it('the panel and everything in it lets the mouse through while building', () => {
+    expect(lets, 'a body.building #callPanel rule with pointer-events: none').toBeDefined();
+    expect(lets!.selector).toMatch(/body\.building #callPanel\s*,\s*body\.building #callPanel \*/);
+  });
+
+  it('the buttons and every other control that takes a click keep pointer-events: auto', () => {
+    expect(gives, 'a body.building #callPanel rule with pointer-events: auto').toBeDefined();
+    for (const control of ['button', 'a', 'input', 'select', 'textarea', '[role="button"]']) {
+      expect(gives!.selector, control).toContain(control);
+    }
+  });
+
+  it('the controls are given back after the panel is let through (same weight, later in the sheet)', () => {
+    expect(css.indexOf(gives!.selector)).toBeGreaterThan(css.indexOf(lets!.selector));
+    expect(lets!.selector).not.toMatch(/:where/);
+  });
+});
+
 describe('the --hud-* values src/hudZones.ts writes', () => {
   const zonesSrc = fs.readFileSync(path.join(root, 'src/hudZones.ts'), 'utf8');
   const written = [...new Set([...zonesSrc.matchAll(/'(--hud-[a-z0-9-]+)'\s*:/g)].map((m) => m[1]))];

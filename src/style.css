@@ -578,6 +578,10 @@ button.off { color: var(--muted); text-decoration: line-through; }
 }
 #callPanel .head { flex-basis: 100%; display: flex; justify-content: center; align-items: center; gap: 10px; font: 800 12px/1.4 var(--font); color: var(--muted); text-align: center; }
 #callPanel .head.full { color: var(--accent-soft); }
+/* Build mode starts a drag on the canvas' mousedown, so a press on a call tile must not stop at the panel: the panel and what is in it
+   let the mouse through, and only the controls (tile buttons, Customize desk, Open, Stop sharing, the fold chip's button) take it back. */
+body.building #callPanel, body.building #callPanel * { pointer-events: none; }
+body.building #callPanel :is(button, a, input, select, textarea, [role="button"]), body.building #callPanel :is(button, a, input, select, textarea, [role="button"]) * { pointer-events: auto; }
 .tile {
   position: relative;
   width: 132px;
