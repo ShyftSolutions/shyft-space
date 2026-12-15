@@ -122,12 +122,15 @@ const MAX_NUDGE_MS = 16;
 const RHYTHM_GAIN = 0.1;
 /** A shorter gap (ms) is a late message with the next one right behind it, which says nothing about the rhythm. */
 const MIN_GAP_MS = SEND_GAP_MS / 2;
+/** After a network stall the places of that time arrive all at once; they are spread out so the person catches up at about this many times their speed instead of jumping. */
+const CATCH_UP = 3;
 
 /**
  * Adds a place received at time `t` (ms). A message at the same moment as the newest, or earlier, replaces it; a jump
  * over SNAP_TILES clears the ring. While someone keeps sending (gaps of at most HOLD_SPEED_MS) the sample's time is
  * the arrival time pulled towards their own rhythm of sending, so network jitter of a few tens of ms does not turn
- * into a speed that wobbles; after a longer gap the time is the arrival time itself.
+ * into a speed that wobbles; after a longer gap the time is the arrival time itself. A place is never timed closer than
+ * a third of their rhythm after the one before, so a bunch that was held up is walked through, not jumped.
  */
 export function pushSample(m: Motion, t: number, x: number, y: number, a: number, moving: boolean): void {
   let at = t;
@@ -143,10 +146,10 @@ export function pushSample(m: Motion, t: number, x: number, y: number, a: number
     } else if (gap <= HOLD_SPEED_MS) {
       if (gap >= MIN_GAP_MS) m.interval += Math.max(RHYTHM_GAIN, 1 / ++m.learned) * (gap - m.interval);
       const nudge = (1 - PHASE_GAIN) * (prev + m.interval - t);
-      at = Math.max(prev + 1, t + Math.min(MAX_NUDGE_MS, Math.max(-MAX_NUDGE_MS, nudge)));
+      at = Math.max(prev + m.interval / CATCH_UP, t + Math.min(MAX_NUDGE_MS, Math.max(-MAX_NUDGE_MS, nudge)));
       from = prev;
     } else {
-      at = Math.max(prev + 1, t);
+      at = Math.max(prev + m.interval / CATCH_UP, t);
       from = Math.max(prev, at - m.interval);
     }
   }

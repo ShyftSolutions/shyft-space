@@ -139,6 +139,34 @@ describe('someone walking on a network that delays each report by up to 40 ms', 
   });
 });
 
+describe('someone walking when the network stops for a moment, so that the reports of that time arrive in one bunch', () => {
+  const STALL_FROM = 1200;
+  /** Once in every walk: what was sent during the stall arrives at its end, 0.02 ms apart, and nothing overtakes it. */
+  function stalled(list: Report[], ms: number): Report[] {
+    let last = -1;
+    return list.map((r) => {
+      const phase = (r.at - LATENCY) % CYCLE;
+      const held = phase >= STALL_FROM && phase < STALL_FROM + ms;
+      last = Math.max(held ? r.at - phase + STALL_FROM + ms : r.at, last + 0.02);
+      return { ...r, at: last };
+    });
+  }
+
+  it.each([150, 200, 400])('%i ms: they catch up at a run instead of jumping', (ms) => {
+    const both = SEEDS.map((s) => ({
+      now: watch(stalled(reports(steady(60, 1), SEND_GAP_MS, 10, s), ms), 'new', 150, 2900, s),
+      before: watch(stalled(reports(steady(60, 1), OLD_SEND_GAP, 10, s), ms), 'old', 150, 2900, s),
+    }));
+    if (process.env.SHOW) for (const b of both) console.log(`stall ${ms} | new ${line(b.now)} | old ${line(b.before)}`);
+    for (const { now } of both) {
+      expect(now.fastest).toBeLessThan(4);
+      expect(now.backwards).toBe(0);
+    }
+    const off = (k: 'now' | 'before') => both.reduce((a, b) => a + b[k].off, 0) / both.length;
+    expect(off('now')).toBeLessThan(off('before') + 0.05);
+  });
+});
+
 describe('shownTime: how far in the past someone is shown', () => {
   /** Reports every `gap` ms for `count` times from `start`, with a frame's `shownTime` in between; returns the delays seen. */
   function walk(m: ReturnType<typeof createMotion>, start: number, gap: number, count: number): number[] {
