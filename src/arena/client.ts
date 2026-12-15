@@ -35,6 +35,8 @@ export interface ArenaDeps {
   /** Called when anything the HUD shows changed. */
   onChange(): void;
   onSound(kind: ArenaSound): void;
+  /** Called once, when the server's summary first lists us as a player (a Start or Join was accepted). */
+  onJoined(): void;
 }
 
 export class ArenaClient {
@@ -124,6 +126,7 @@ export class ArenaClient {
 
   onArena(msg: Extract<ServerMsg, { t: 'arena' }>) {
     const prev = this.match;
+    const wasIn = this.inMatch();
     const now = performance.now();
     if (prev && msg.match) {
       for (const id of prev.alive) {
@@ -142,6 +145,7 @@ export class ArenaClient {
     } else if (msg.match.phase === 'buy') {
       this.taggedBy = null;
     }
+    if (!wasIn && this.inMatch()) this.deps.onJoined();
     this.deps.onChange();
   }
 
