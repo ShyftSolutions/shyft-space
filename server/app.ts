@@ -244,7 +244,19 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
 };
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
-const cleanName = (n: unknown) => String(n ?? '').trim().slice(0, 24) || 'Guest';
+const NAME_MAX = 24;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** A display name: no control characters, at most 24 UTF-16 units, cut only between whole characters. */
+export function cleanName(n: unknown): string {
+  const s = String(n ?? '').replace(/\p{Cc}/gu, '').trim();
+  let out = '';
+  for (const { segment } of graphemes.segment(s)) {
+    if (out.length + segment.length > NAME_MAX) break;
+    out += segment;
+  }
+  return out.trim() || 'Guest';
+}
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
