@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BOARD_GAP, BOARD_MARGIN, BOARD_MIN_BODY, boardBox, boardReserves, boxesOverlap } from '../../src/pointing/layout';
+import { BOARD_GAP, BOARD_MARGIN, BOARD_MIN_BODY, BOARD_MIN_W, boardBox, boardReserves, boxesOverlap } from '../../src/pointing/layout';
 import { BAR_H, HINT_LINE_H, HUD_GAP, HUD_INSET, MINIMAP_FRAME, MINIMAP_SCALE, aboveBar, topRightColumn } from '../../src/hudLayout';
 
 // Where the Pointing board sits in the new layout: below the place chip row, above the hint line over the bar, left of the top-right column in
@@ -123,6 +123,98 @@ describe('boardBox', () => {
     const { reserves } = reservesFor(page, '2d');
     const box = boardBox(page, { x: 100, y: 64, w: 600, h: 76 }, reserves);
     expect(bottom(box)).toBeLessThanOrEqual(page.h - aboveBar(BAR_H));
+  });
+});
+
+// FC1.3 (ui-redesign fix cycle 1, R1): the board ends left of the open side panel (Status, Pets, Arena, Admin, Keys), so its close button is never
+// under one. Spec 015 puts panels above the board; the board only makes room while one is open.
+describe('boardBox with a side panel open (FC1.3)', () => {
+  const KEYS_W = 360; // the widest side panel (the Keys card)
+  const sideOf = (page: { w: number; h: number }, view: '2d' | '3d', w = KEYS_W) => {
+    const { col } = reservesFor(page, view);
+    return { x: page.w - HUD_INSET - w, y: col.slotTop, w, h: 300 };
+  };
+  const withSide = (page: { w: number; h: number }, view: '2d' | '3d', side: { x: number; y: number; w: number; h: number } | null) => {
+    const { col } = reservesFor(page, view);
+    return { col, reserves: boardReserves({ chip: CHIP(), viewSwitch: col.viewSwitch, minimap: col.minimap, side }) };
+  };
+
+  it('the reserves carry the side box, or null without one (the box of today)', () => {
+    const page = { w: 1280, h: 720 };
+    const side = sideOf(page, '2d');
+    expect(withSide(page, '2d', side).reserves.side).toEqual(side);
+    expect(reservesFor(page, '2d').reserves.side).toBeNull();
+    expect(boardBox(page, null, withSide(page, '2d', null).reserves)).toEqual(boardBox(page, null, reservesFor(page, '2d').reserves));
+  });
+  for (const page of [{ w: 1024, h: 768 }, { w: 1280, h: 720 }, { w: 1440, h: 900 }, { w: 900, h: 700 }]) for (const view of ['2d', '3d'] as const) {
+    it(`${page.w}x${page.h} ${view}: the board's right edge is left of the side panel by BOARD_GAP, and never under it`, () => {
+      const side = sideOf(page, view);
+      const { reserves } = withSide(page, view, side);
+      const box = boardBox(page, null, reserves);
+      expect(right(box)).toBeLessThanOrEqual(side.x - BOARD_GAP);
+      expect(boxesOverlap(box, side)).toBe(false);
+      expect(box.w).toBeGreaterThanOrEqual(BOARD_MIN_W);
+    });
+  }
+  it('map view: the board ends at side.x - BOARD_GAP exactly when the panel is the nearest thing at the right', () => {
+    const page = { w: 1440, h: 900 };
+    const side = sideOf(page, '2d');
+    expect(right(boardBox(page, null, withSide(page, '2d', side).reserves))).toBe(side.x - BOARD_GAP);
+  });
+  it('a narrower side panel (Status) leaves more of the board; closing the panel gives the whole width back', () => {
+    const page = { w: 1440, h: 900 };
+    const wide = boardBox(page, null, withSide(page, '2d', sideOf(page, '2d', 360)).reserves);
+    const narrow = boardBox(page, null, withSide(page, '2d', sideOf(page, '2d', 260)).reserves);
+    const none = boardBox(page, null, withSide(page, '2d', null).reserves);
+    expect(narrow.w - wide.w).toBe(100);
+    expect(none.w - narrow.w).toBe(260 + BOARD_GAP);
+  });
+  it('F2: 900x700, both views, the widest panel: the board keeps at least BOARD_MIN_W (480), its head and bar wrap and its body scrolls inside', () => {
+    expect(BOARD_MIN_W).toBe(480);
+    for (const view of ['2d', '3d'] as const) {
+      const page = { w: 900, h: 700 };
+      const side = sideOf(page, view);
+      const box = boardBox(page, null, withSide(page, view, side).reserves);
+      expect(box.w, view).toBeGreaterThanOrEqual(480);
+      expect(box.x, view).toBe(BOARD_MARGIN);
+      expect(right(box), view).toBeLessThanOrEqual(side.x - BOARD_GAP);
+    }
+  });
+  it('below the supported sizes: when less than BOARD_MIN_W would remain the board keeps 480 and the panel lies over it, as it does today', () => {
+    const page = { w: 700, h: 600 };
+    const side = sideOf(page, '2d');
+    const box = boardBox(page, null, withSide(page, '2d', side).reserves);
+    expect(box.w).toBe(BOARD_MIN_W);
+    expect(right(box)).toBeLessThanOrEqual(page.w - BOARD_MARGIN);
+  });
+  it('the floor never makes the board wider than it was without the panel (a page narrower than 480 + margins)', () => {
+    const page = { w: 400, h: 600 };
+    const side = sideOf(page, '2d', 200);
+    const without = boardBox(page, null, withSide(page, '2d', null).reserves);
+    expect(boardBox(page, null, withSide(page, '2d', side).reserves).w).toBe(without.w);
+  });
+  it('first person: the side panel and the switch/small map column together never leave the board under either', () => {
+    const page = { w: 1024, h: 768 };
+    const side = sideOf(page, '3d', 300);
+    const { col, reserves } = withSide(page, '3d', side);
+    const box = boardBox(page, null, reserves);
+    expect(boxesOverlap(box, side)).toBe(false);
+    expect(boxesOverlap(box, col.viewSwitch)).toBe(false);
+    expect(boxesOverlap(box, col.minimap!)).toBe(false);
+  });
+});
+
+describe('the board reads the side zone and re-places when a side panel opens or closes (FC1.3)', () => {
+  const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../..', f), 'utf8');
+  it('src/pointing/board.ts measures the side zone and watches it', () => {
+    const board = read('src/pointing/board.ts');
+    expect(board).toMatch(/side: rect\(this\.deps\.side\)/);
+    expect(board).toMatch(/deps\.side/);
+  });
+  it('src/main.ts hands it the side zone and asks for a new place on every side change', () => {
+    const main = read('src/main.ts');
+    expect(main).toMatch(/side: document\.querySelector<HTMLElement>\('\[data-hud-zone="side"\]'\)!/);
+    expect(main).toMatch(/hudPanels\.onSideChange\(\(\) => pointingBoard\.place\(\)\)/);
   });
 });
 

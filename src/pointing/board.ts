@@ -29,6 +29,8 @@ export interface BoardDeps {
   /** The view switch and the small map (first person): the board never covers them (src/pointing/layout.ts). */
   viewSwitch: HTMLElement;
   minimap: HTMLElement;
+  /** The side zone (the open side panel is its one visible piece): the board ends left of it and is placed again when it changes. */
+  side: HTMLElement;
   /** The picture of a player (by the id the office already broadcasts), for the people list. */
   avatarOf(player: string): HTMLCanvasElement | undefined;
   /** What the board may cover: each one that the open board actually overlaps is made `inert`, so keys and focus cannot reach it. */
@@ -136,7 +138,7 @@ export class PointingBoard {
     window.addEventListener('resize', () => this.place());
     if (typeof ResizeObserver !== 'undefined') {
       const watch = new ResizeObserver(() => this.place());
-      for (const e of [deps.callPanel, deps.viewSwitch, deps.minimap, ...deps.topLine]) watch.observe(e);
+      for (const e of [deps.callPanel, deps.viewSwitch, deps.minimap, deps.side, ...deps.topLine]) watch.observe(e);
     }
   }
 
@@ -327,7 +329,7 @@ export class PointingBoard {
 
   /**
    * Puts the board between the place chip row and the hint line over the bar, under the call panel, and (src/pointing/layout.ts) left of the top-right
-   * column in first person or under the switch row in the map view. Reads boxes only while the board is open and one of them changed.
+   * column in first person or under the switch row in the map view, and left of the open side panel. Reads boxes only while the board is open and one of them changed.
    */
   place() {
     if (!this.opened) return;
@@ -341,6 +343,7 @@ export class PointingBoard {
       chip: lowest,
       viewSwitch: rect(this.deps.viewSwitch),
       minimap: rect(this.deps.minimap),
+      side: rect(this.deps.side),
     });
     const b = boardBox({ w: window.innerWidth, h: window.innerHeight }, rect(this.deps.callPanel), reserves);
     const key = `${b.x},${b.y},${b.w},${b.h}`;

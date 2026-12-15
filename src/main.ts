@@ -162,6 +162,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   topLine: [$('placeChip'), document.querySelector<HTMLElement>('[data-hud-zone="pills"]')!], // the board starts under them (a zone of the page's own markup)
   viewSwitch: $('viewToggle'), // the view switch and the small map are never under the board
   minimap: $('minimap'),
+  side: document.querySelector<HTMLElement>('[data-hud-zone="side"]')!, // a zone of the page's own markup: the board ends left of the open side panel
   notice: (text) => notice(text, { key: 'pointing-import', ttlMs: 4000 }),
   // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
   // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
@@ -178,6 +179,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   },
 });
 const pointingCue = new PointingCue($('pointingCue'), pointingBoard, pointingClient);
+hudPanels.onSideChange(() => pointingBoard.place()); // the board narrows while a side panel is open and widens when it closes (src/pointing/layout.ts)
 pointingClient.onChange = (kind) => {
   pointingBoard.onClientChange(kind);
   pointingCue.render();
