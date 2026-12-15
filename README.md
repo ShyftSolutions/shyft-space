@@ -331,9 +331,8 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   reconnect by themselves, so a restart costs everyone a few seconds, and a call in progress is cut off for that moment. Give
   the container a stop grace of at least 15 seconds.
 - **The data volume.** Mount a volume on `/data` (the image sets `DATA_DIR=/data`); everything saved is there. The image runs
-  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). Back the volume up like any
-  other disk. An older image refuses state written by a newer one, so keep the previous image and a copy of the volume
-  before upgrading if you may want to go back.
+  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). See Backups and going
+  back below.
 - **Read-only.** Nothing is written outside `/data`, so the container runs with `--read-only`.
 - **Logs.** The image logs ids only (`LOG_NAMES=0`); set `LOG_NAMES=1` to see display names. Chat text is never logged. The
   start line lists the settings in use, never a secret.
@@ -365,6 +364,56 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
+
+### Backups and going back
+
+Everything the office saves is in its data folder (`DATA_DIR`; `data/` in the repository, `/data` in the image): desk
+claims, rooms and settings (`office-state.json`), the published office and its drafts (`layout.json`), custom objects
+(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`).
+
+**Make a copy.** It is safe while the office runs: every file is written beside itself and renamed into place, so each
+file copied is whole.
+
+```sh
+npm run backup -- --to /path/to/backups
+npm run backup -- --to /path/to/backups --keep 7
+```
+
+This makes `/path/to/backups/office-<YYYYMMDDTHHMMSSZ>/` with the data folder's files and a `MANIFEST.json` (the time,
+the version, the commit, and each file's size and sha256). The manifest is written last: a folder without one is an
+unfinished copy. `--keep 7` then removes the oldest finished copies beyond the newest 7 and nothing else. `--from <folder>`
+copies another data folder than `DATA_DIR`. The copy leaves out a save that is half-way (`*.tmp`) and files the office set
+aside as unreadable. A `--to` inside the data folder is refused, except `<data folder>/backups`, which is then left out
+of the copy. Each step prints one line; the command ends 0, or 1 with one line saying what went wrong.
+
+**Check a copy.** This proves a copy can be started from:
+
+```sh
+npm run backup -- --check /path/to/backups/office-20261215T015500Z
+```
+
+It checks every file against the manifest, starts the office from a throwaway copy in the temp folder on a free port, asks
+`/health`, looks for a file the office could not read or set aside while starting, then stops it and removes the
+throwaway copy. The copy itself is only read. It prints `PASS` or `FAIL` lines naming the file, and ends 0 or 1.
+
+**Go back to a copy.**
+
+1. Stop the office (`docker stop office`, or Ctrl+C on `npm start`).
+2. Move the data folder aside, for example `mv data data.before-restore`; keep it until the office runs well again.
+3. Copy the chosen copy's contents in, without its manifest:
+
+   ```sh
+   mkdir data
+   cp -a /path/to/backups/office-20261215T015500Z/. data/
+   rm data/MANIFEST.json
+   ```
+
+4. Start the office and read its start line. A copy written by a newer version is refused with one line saying so: an
+   older image refuses data written by a newer one, so keep the previous image too when you upgrade.
+
+**In a container.** `docker exec office npm run backup -- --to /data/backups --keep 7` keeps copies on the data volume
+itself. That protects against a bad change (a broken office published, desks lost), not against losing the disk: also
+snapshot or copy the volume somewhere else, as for any other disk.
 
 ## How it's put together
 
