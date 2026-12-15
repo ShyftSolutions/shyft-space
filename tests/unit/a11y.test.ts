@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { markDevice, markOn } from '../../src/a11y';
+import { ICON_NAMES, icon, type IconName } from '../../src/icons';
 
 function fake() {
   const classes = new Set<string>();
@@ -103,4 +104,32 @@ describe('page', () => {
       expect(tag(id), id).toContain(`aria-label="${label}"`);
     }
   });
+});
+
+describe('icons', () => {
+  // The new bar's pictures (ui-redesign Task 3.2), on top of the ones the share and call panels already use.
+  const BAR_ICONS: IconName[] = ['mic', 'cam', 'screen', 'chat', 'desk', 'face', 'paw', 'flag', 'keys', 'map', 'eye', 'place', 'people', 'admin', 'leave', 'lock', 'build'];
+
+  it('has every picture the bar and the top row need', () => {
+    for (const name of BAR_ICONS) expect(ICON_NAMES, name).toContain(name);
+  });
+  it('lists each name once and has a picture behind each', () => {
+    expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
+    for (const name of ICON_NAMES) expect(icon(name), name).not.toBe('');
+  });
+  for (const name of ICON_NAMES) {
+    it(`${name}: hidden from screen readers, drawn in the button's colour, no style of its own`, () => {
+      const svg = icon(name);
+      expect(svg.startsWith('<svg ')).toBe(true);
+      expect(svg.endsWith('</svg>')).toBe(true);
+      expect(svg).toContain('aria-hidden="true"');
+      expect(svg).toContain('focusable="false"');
+      expect(svg).toContain('viewBox="0 0 24 24"');
+      // never a colour of its own: the button's CSS sets `stroke: currentColor` and the state colours reach every icon
+      expect(svg).not.toMatch(/\b(fill|stroke|stop-color|color)\s*=\s*"(?!none"|currentColor")/i);
+      expect(svg).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+      expect(svg).not.toMatch(/\b(style|title|aria-label)\s*=/);
+      expect(svg).not.toMatch(/<(script|image|text)\b/i);
+    });
+  }
 });
