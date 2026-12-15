@@ -244,7 +244,7 @@ A developer can run a pretend portal and a load check through it.
 - **SC-006**: 25 bots in five groups of five are linked as they should be, directly and through the pretend portal.
 - **SC-007**: The page makes no request outside `/apps/<name>/` behind the portal (a test fails on any new bare address in the page).
 - **SC-008**: After the card shows, no request or socket follows for 30 seconds and every camera, microphone and share track has ended. *(Browser run: open.)*
-- **SC-009**: The docker image loads the token library and starts in portal mode (`npm run docker:smoke`). *(Not run yet.)*
+- **SC-009**: The docker image loads the token library and starts in portal mode (`npm run docker:smoke`).
 - **SC-010**: A real portal's token has the shape the office reads. *(Only a real portal can show.)*
 
 ## Assumptions

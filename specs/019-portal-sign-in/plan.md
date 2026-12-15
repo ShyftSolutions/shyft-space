@@ -25,10 +25,11 @@ A second way to sign in: the office runs behind a company portal at `/apps/<name
 - Unit: `tests/unit/portal-config.test.ts` (settings, both ways, the refusals), `portal-claims.test.ts` (who a token is about), `page.test.ts` (prefix taking off and writing in), `base.test.ts`, `addresses-scan.test.ts` (fails on any new bare `/api`, `/sprites`, `/objects`, `/ws` address or direct storage use), `portal-session.test.ts`, `portal-client.test.ts`, `signed-out.test.ts`, `net-close-hook.test.ts`, `bots-options.test.ts`; `tests/unit/config.test.ts` has the one edit the new rule needs.
 - Integration, new: `tests/integration/fake-portal.test.ts` (the pretend portal), `portal-sign-in.test.ts` (every token fault, key rotation and outages, refused sockets, both prefix ways, limits per person, roles, session mismatch), `portal-privacy.test.ts` (nothing of the token but the name leaves the server), `bots-portal.test.ts`, with `portal-helpers.ts`.
 - Unedited and green: `sign-in-off`, `sign-in-flow`, `socket-limits` and `net.test.ts`.
-- Full checks on the last code commit: `npm run typecheck`, `npm test` (294 files, 4309 tests) and `npm run build`, all clean.
+- Full checks on the last code commit: `npm run typecheck`, `npm test` (294 files, 4311 tests) and `npm run build`, all clean.
 - Load check: `npm run bots -- --count 25 --groups 5x5` passes directly and through the pretend portal; the slowest link recompute on the way was 4.51 ms (budget 20 ms).
 - Browser runs through the pretend portal, two people with a pretend camera and microphone, the prefix kept and taken off, both views: all steps pass (both join under their account names, video on both sides within 1.1 s of coming into range, a sprite sheet and an uploaded object load, drafts survive a reload, nothing asked outside the prefix, the card, the notice, the devices off, no connection for 30 s after the card, back by itself after 1011 and 1012). The same build at the root with sign-in off asks nothing new.
-- Not yet done: `npm run docker:smoke` (its two new steps are only type-checked), `npm run dev` on this branch, the users' try, anything against a real portal.
+- `npm run docker:smoke` passes: the image starts in portal mode (`/health` 200, `/` 401 without a token), and one sign-in setting without `SIGN_IN` stops it with one line.
+- Not yet done: `npm run dev` on this branch, the users' try, anything against a real portal.
 
 **Target Platform**: desktop Chromium, Firefox, Safari; the office behind a reverse proxy or portal
 
