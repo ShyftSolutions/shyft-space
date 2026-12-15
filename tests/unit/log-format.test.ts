@@ -57,9 +57,23 @@ describe('the start line', () => {
       expect(line).not.toContain(secret);
     }
     expect(line).toContain('admin token yes');
-    expect(line).toContain('TURN relay yes');
+    expect(line).toContain('TURN relay yes (fixed login)');
     expect(line).not.toContain('\n');
     expect(line).not.toContain('\r');
+  });
+});
+
+describe('the start line with time-limited relay logins', () => {
+  it('says so with the lifetime and never shows the secret', () => {
+    const line = formatStartLine(config({ TURN_SECRET: 'sentinel-turn-secret', TURN_URL: 'turn:a.example:3478' }), { port: 3001, version: '1', helper: false });
+    expect(line).toContain('TURN relay yes (time-limited, 24 h)');
+    expect(line).not.toContain('sentinel-turn-secret');
+    expect(formatStartLine(config({ TURN_SECRET: 's', TURN_URL: 'turn:a', TURN_TTL_S: '5400' }), { port: 1, version: '1', helper: false })).toContain(
+      'TURN relay yes (time-limited, 90 min)',
+    );
+    expect(formatStartLine(config({ TURN_SECRET: 's', TURN_URL: 'turn:a', TURN_TTL_S: '601' }), { port: 1, version: '1', helper: false })).toContain(
+      'TURN relay yes (time-limited, 601 s)',
+    );
   });
 });
 

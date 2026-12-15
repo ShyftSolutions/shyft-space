@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
+import type { TurnConfig } from './turn';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
@@ -31,8 +32,10 @@ export interface Config {
   adminToken?: string;
   /** ALLOWED_ORIGINS plus the origin of PUBLIC_URL. */
   allowedOrigins: string[];
-  /** STUN and, with TURN_URL, the TURN relay. */
+  /** STUN and, with TURN_URL and no TURN_SECRET, the TURN relay with its fixed login. */
   ice: IceServer[];
+  /** With TURN_SECRET: the relay that gets a fresh time-limited login in every welcome (server/turn.ts). */
+  turn?: TurnConfig;
   /** OFFICE_FAKE_DATE in ms: the server's clock starts there and runs on. */
   fakeDate?: number;
   /** OFFICE_HEMISPHERE: `south`, anything else `north`. */
@@ -42,6 +45,9 @@ export interface Config {
 export type ConfigResult = { ok: true; config: Config } | { ok: false; errors: string[] };
 
 const REVISION = /^[A-Za-z0-9._-]{1,64}$/;
+const TURN_TTL_DEFAULT_S = 86400;
+const TURN_TTL_MIN_S = 600;
+const TURN_TTL_MAX_S = 172800;
 
 /** Turns the environment into settings, or every problem with it. `root` is the repository folder. */
 export function readConfig(env: Record<string, string | undefined>, root: string): ConfigResult {
@@ -113,9 +119,39 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   if (publicOrigin && !allowedOrigins.includes(publicOrigin)) allowedOrigins.push(publicOrigin);
 
-  // Today's list: Google's STUN server, plus a TURN relay when TURN_URL is set.
+  // TURN_URL: one relay address, or several separated by commas, each turn: or turns:. Never repeated in an error
+  // (it could hold a password).
+  let turnUrls: string[] | undefined;
+  const turnUrlText = set('TURN_URL');
+  if (turnUrlText !== undefined) {
+    const list = turnUrlText.split(',').map((u) => u.trim());
+    if (list.every((u) => /^turns?:\S+$/i.test(u))) turnUrls = list;
+    else errors.push('TURN_URL must be one or more relay addresses separated by commas, each starting with turn: or turns:');
+  }
+
+  // TURN_SECRET: the relay's shared secret; every welcome then carries a fresh login that lasts TURN_TTL_S.
+  let turn: TurnConfig | undefined;
+  const turnSecret = set('TURN_SECRET')?.trim() || undefined;
+  if (turnSecret !== undefined) {
+    let ttlS = TURN_TTL_DEFAULT_S;
+    const ttlText = set('TURN_TTL_S')?.trim();
+    if (ttlText !== undefined) {
+      const value = /^\d{1,7}$/.test(ttlText) ? Number(ttlText) : NaN;
+      if (value >= TURN_TTL_MIN_S && value <= TURN_TTL_MAX_S) ttlS = value;
+      else errors.push(`TURN_TTL_S must be a whole number of seconds from ${TURN_TTL_MIN_S} to ${TURN_TTL_MAX_S}, not ${JSON.stringify(set('TURN_TTL_S'))}`);
+    }
+    if (turnUrlText === undefined) errors.push('TURN_SECRET needs TURN_URL, the relay address the logins are for');
+    else if (set('TURN_USER') !== undefined || set('TURN_PASS') !== undefined) {
+      errors.push('TURN_SECRET and TURN_USER/TURN_PASS are two ways to log in to the relay: choose one way and leave the other unset');
+    }
+    if (turnUrls) turn = { urls: turnUrls, secret: turnSecret, ttlS };
+  }
+
+  // Today's list: Google's STUN server, plus a TURN relay with its fixed login when TURN_URL is set without TURN_SECRET.
   const ice: IceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
-  if (env.TURN_URL) ice.push({ urls: env.TURN_URL, username: env.TURN_USER, credential: env.TURN_PASS });
+  if (turnUrls && !turnSecret) {
+    ice.push({ urls: turnUrls.length === 1 ? (env.TURN_URL as string) : turnUrls, username: env.TURN_USER, credential: env.TURN_PASS });
+  }
 
   // OFFICE_FAKE_DATE starts the server's clock at that date and time and lets it run on (for checking seasons and daylight).
   let fakeDate: number | undefined;
@@ -141,6 +177,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       adminToken: env.ADMIN_TOKEN,
       allowedOrigins,
       ice,
+      turn,
       fakeDate,
       hemisphere,
     },
