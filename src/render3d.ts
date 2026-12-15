@@ -4,23 +4,27 @@
 import { MAP_H, MAP_W, getWorld, isWall, tileAt } from '../shared/map';
 import type { World } from '../shared/world';
 import {
-  TEX, hash, makeCanvas, makeMaterials,
+  TEX, makeCanvas, makeMaterials,
   type Dir, type SpriteArt, type Texture,
 } from './art';
 import { viewTexture } from './custom-objects';
 import { isStyleMat, materialFor } from './materials';
 import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
+import { FloorBaker } from './floor-bake';
+import { WARM_FADE, fadesWarm, isLampTile, roomLightAt } from './light-bake';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
-import { fillFace, fillFloorCeiling, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
+import { fadeShare, fillFace, fillFloorCeiling, fog, isNeutral, onlyFades, shadeFar, shadeLit, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
 import { withPalette } from './art';
 import { paletteFor } from './palette';
 import { hopHeight } from '../shared/jump';
-import { DIM_ALPHA, dims } from '../shared/status';
+import { dims } from '../shared/status';
+import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, personSinkRows, type FloorView } from './billboard';
 import { horizonRow } from './look';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
+import { petTexture } from './pets-art';
 
 const FACE_INDEX = { n: 0, e: 1, s: 2, w: 3 } as const;
 const PLANE = 0.66; // camera plane half-width -> ~67 degree field of view
@@ -48,14 +52,8 @@ export interface Label {
   player: Player;
 }
 
-/** `top` laid over `under` at `alpha` (both packed ABGR pixels); the result is opaque. */
-function fade(under: number, top: number, alpha: number): number {
-  const mixc = (shift: number) => Math.round(((top >>> shift) & 255) * alpha + ((under >>> shift) & 255) * (1 - alpha));
-  return ((255 << 24) | (mixc(16) << 16) | (mixc(8) << 8) | mixc(0)) >>> 0;
-}
-
-/** Which side of a remote avatar faces the camera. */
-function facingDir(p: Player, viewX: number, viewY: number): Dir {
+/** Which side of a person or pet, standing at (x, y) and facing `a`, the camera sees. */
+function facingDir(p: { x: number; y: number; a: number }, viewX: number, viewY: number): Dir {
   let rel = p.a - Math.atan2(viewY - p.y, viewX - p.x);
   rel = Math.atan2(Math.sin(rel), Math.cos(rel));
   if (Math.abs(rel) < Math.PI / 4) return 'down';
@@ -115,8 +113,13 @@ export class Raycaster {
   /** Filled by each render: where each visible pet or plant landed on the (small) framebuffer, and how far it is. */
   companionLabels: { x: number; y: number; bottom: number; unit: number; d: number; companion: Companion }[] = [];
 
-  constructor() {
+  /** Room light and contact shadows baked into copies of the floor and ceiling cells, once per world change, first person only. */
+  private readonly baker: FloorBaker;
+
+  /** `bake: false` (the desk-look thumbnail) draws the plain cells and never bakes. */
+  constructor(opts: { bake?: boolean } = {}) {
     [this.canvas, this.ctx] = makeCanvas(1, 1);
+    this.baker = new FloorBaker({ enabled: opts.bake ?? true });
     this.rebuild();
   }
 
@@ -130,7 +133,7 @@ export class Raycaster {
   private lightAt(px: number, py: number): Light {
     const world = this.world;
     const pts: [number, number, number][] = [[0, 0, 0.6], [0.5, 0, 0.1], [-0.5, 0, 0.1], [0, 0.5, 0.1], [0, -0.5, 0.1]];
-    let r = 0, g = 0, b = 0, fr = 0, fg = 0, fb = 0;
+    let r = 0, g = 0, b = 0, fr = 0, fg = 0, fb = 0, warm = 0;
     for (const [dx, dy, wt] of pts) {
       const t = themeById(world.styleAt(Math.floor(px + dx), Math.floor(py + dy))).light;
       r += t.r * wt;
@@ -140,9 +143,10 @@ export class Raycaster {
       fr += ((n >> 16) & 255) * wt;
       fg += ((n >> 8) & 255) * wt;
       fb += (n & 255) * wt;
+      if (this.baker.enabled && fadesWarm(t.fog)) warm += wt;
     }
     const e = this.extraLight;
-    return { r: r * e.r, g: g * e.g, b: b * e.b, fr, fg, fb };
+    return { r: r * e.r, g: g * e.g, b: b * e.b, fr, fg, fb, ...(warm ? { far: { r: WARM_FADE.r * warm, g: WARM_FADE.g * warm, b: WARM_FADE.b * warm } } : {}) };
   }
 
   /** The world this view draws; the office's own unless a caller handed in another (the desk preview). */
@@ -177,7 +181,7 @@ export class Raycaster {
         const lit = jamTiles.has(y * MAP_W + x) ? jamTint(cell) : cell;
         this.floorCells.push(pointingTiles.has(y * MAP_W + x) ? pointingTint(lit) : lit);
         const ceil = ceilingTextures(world.styleAt(x, y));
-        this.ceilCells.push(hash(x * 3, y * 5) < 0.18 ? ceil.light : ceil.plain);
+        this.ceilCells.push(isLampTile(x, y) ? ceil.light : ceil.plain);
         if (isWall(world.grid[y][x])) {
           for (const face of ['n', 'e', 's', 'w'] as const) {
             this.wallFaces[(y * MAP_W + x) * 4 + FACE_INDEX[face]] = wallFaceTexture(world, x, y, face);
@@ -186,6 +190,7 @@ export class Raycaster {
         }
       }
     }
+    this.baker.invalidate(world, this.floorCells, this.ceilCells); // baked at the next first-person render, not here
   }
 
   resize(viewW: number, viewH: number) {
@@ -213,14 +218,19 @@ export class Raycaster {
     const planeX = -dirY * PLANE, planeY = dirX * PLANE;
 
     const light = this.lightAt(px, py);
-    const plain = isNeutral(light);
-    const lit = (c: number, f: number) => (plain ? shade(c, f) : shadeRGB(c, f, light));
+    const far = light.far;
+    const lit: (c: number, f: number, away: number) => number = isNeutral(light) ? shadeLit
+      : far && onlyFades(light) ? (c, f, away) => shadeFar(c, f, far.r * away, far.g * away, far.b * away)
+      : (c, f, away) => shadeRGB(c, f, light, away);
 
     // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
     // so each half has its own row distances.
+    const cells = this.baker.get();
+    const roomLight = cells.light;
+    const room = (x: number, y: number) => (roomLight ? roomLightAt(roomLight, x, y) : 1);
     fillFloorCeiling({
       pix, w, h, px, py, dirX, dirY, planeX, planeY, K, horizon, eye, ceilingZ: CEILING_Z, mapW: MAP_W, mapH: MAP_H,
-      floorCells: this.floorCells, ceilCells: this.ceilCells, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
+      floorCells: cells.floor, ceilCells: cells.ceil, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
     });
 
     // Walls: one DDA ray per column.
@@ -253,7 +263,8 @@ export class Raycaster {
       const top = horizon - (CEILING_Z - eye) * unit, bottom = horizon + eye * unit;
       const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(h, Math.ceil(bottom));
 
-      let wallX = side === 0 ? py + dist * rdy : px + dist * rdx;
+      const hitX = px + dist * rdx, hitY = py + dist * rdy;
+      let wallX = side === 0 ? hitY : hitX;
       wallX -= Math.floor(wallX);
       let tx = Math.floor(wallX * TEX);
       if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = TEX - 1 - tx;
@@ -265,13 +276,14 @@ export class Raycaster {
       const cellAt = (my * MAP_W + mx) * 4 + face;
       const tex = (onMap && this.wallFaces[cellAt]) || this.defaultWall;
       const plain = (onMap && this.plainFaces[cellAt]) || this.defaultWall;
-      const f = fog(dist) * (side === 1 ? 0.82 : 1);
+      const clear = fog(dist), away = fadeShare(clear);
+      const f = clear * (side === 1 ? 0.82 : 1) * room(hitX, hitY);
       for (let y = y0; y < y1; y++) {
         const z = eye + (horizon - (y + 0.5)) / unit; // height on the wall at this pixel
         const t = z <= 1 ? tex : plain;
         const v = z <= 1 ? 1 - z : 1 - (z - 1 - Math.floor(z - 1));
         const ty = Math.min(TEX - 1, Math.max(0, (v * TEX) | 0));
-        pix[y * w + x] = lit(t.data[ty * TEX + tx], f);
+        pix[y * w + x] = lit(t.data[ty * TEX + tx], f, away);
         depth[y * w + x] = dist32;
       }
     }
@@ -286,11 +298,12 @@ export class Raycaster {
       if (dx * dx + dy * dy > range * range) continue;
       if (cam.invDet * (-cam.planeY * dx + cam.planeX * dy) < -2) continue; // well behind us
       if (outsideView(cam, m.cx, m.cy, this.meshRadii[mi])) continue; // wholly outside the field of view: nothing of it can be on screen
+      const here = room(m.litAt?.x ?? m.cx, m.litAt?.y ?? m.cy); // one light for the whole piece, so its boxes never differ where they meet
       const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
       for (const face of m.faces) {
         if (!faceVisible(face, px, py, eye)) continue;
         const tex = mats[face.mat] ?? viewTexture(face.mat, now) ?? (isStyleMat(face.mat) ? materialFor(face.mat) : null);
-        if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light); // a custom sheet that is still loading has no texture yet
+        if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light, here); // a custom sheet that is still loading has no texture yet
       }
     }
 
@@ -302,13 +315,22 @@ export class Raycaster {
       sprites.push({ x: p.x, y: p.y, art, player: p, d: (p.x - px) ** 2 + (p.y - py) ** 2 });
     }
     for (const c of this.companions) {
-      sprites.push({ x: c.x, y: c.y, art: { tex: c.tex, w: c.size, h: c.size }, companion: c, d: (c.x - px) ** 2 + (c.y - py) ** 2 });
+      const tex = c.pet ? petTexture(c.pet.kind, c.pet.color, facingDir({ x: c.x, y: c.y, a: c.pet.a }, px, py), c.pet.pose, c.pet.step) : c.tex;
+      if (!tex) continue;
+      sprites.push({ x: c.x, y: c.y, art: { tex, w: c.size, h: c.size }, companion: c, d: (c.x - px) ** 2 + (c.y - py) ** 2 });
     }
     sprites.sort((a, b) => b.d - a.d);
     this.companionLabels = [];
 
     const labels: Label[] = [];
     const invDet = 1 / (planeX * dirY - dirX * planeY);
+    // Soft ovals on the floor under people and pets (not plants), before any picture so none is darkened by one.
+    const floorView: FloorView = { px, py, dirX, dirY, planeX, planeY, K, horizon, eye };
+    for (const s of sprites) {
+      if (s.companion && !('pet' in s.companion.target)) continue;
+      const k = ovalShrink(hopHeight(s.player?.jumpAt, now));
+      drawFloorOval(pix, depth, w, h, floorView, s.x, s.y, (s.art.w / 2) * k, (s.art.w / 4) * k);
+    }
     for (const s of sprites) {
       const dx = s.x - px, dy = s.y - py;
       const tX = invDet * (dirY * dx - dirX * dy);
@@ -320,20 +342,10 @@ export class Raycaster {
       const bottom = horizon + unit * (eye - hopHeight(s.player?.jumpAt, now)); // feet on the floor, or in the air mid-jump
       const top = bottom - sh;
       const left = screenX - sw / 2;
-      const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(w, Math.ceil(left + sw));
-      const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(h, Math.ceil(bottom));
-      const { tex } = s.art;
-      const f = fog(tY);
-      const faint = !!s.player && dims(s.player.status);
-      for (let x = x0; x < x1; x++) {
-        const tx = Math.min(tex.w - 1, Math.floor(((x - left) * tex.w) / sw));
-        for (let y = y0; y < y1; y++) {
-          if (tY >= depth[y * w + x]) continue;
-          const ty = Math.min(tex.h - 1, Math.floor(((y - top) * tex.h) / sh));
-          const c = tex.data[ty * tex.w + tx];
-          if (c >>> 24 > 127) pix[y * w + x] = faint ? fade(pix[y * w + x], lit(c, f), DIM_ALPHA) : lit(c, f);
-        }
-      }
+      // Feet on the floor: the empty rows under a frame's feet go below the floor line (people by their standing frame, so a step does not bob; pets measured; plants none).
+      const sink = s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
+      const clear = fog(tY), away = fadeShare(clear);
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, away), sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));
