@@ -851,6 +851,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   wss.on('connection', (ws, req) => {
     const socketNo = ++socketCount;
     const identity = upgradeIds.get(req);
+    if (signIn && !identity) {
+      // Fail closed: with sign-in on, a member id never comes from the page.
+      ws.close(SIGNED_OUT_CLOSE, 'sign in');
+      return;
+    }
     if (signIn && identity) {
       const runtime = signIn;
       socketIds.set(ws, identity);
