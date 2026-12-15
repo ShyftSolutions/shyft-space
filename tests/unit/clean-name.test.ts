@@ -49,7 +49,7 @@ describe('cleanName', () => {
   });
 
   it('removes line and paragraph separators', () => {
-    expect(cleanName('A B C')).toBe('ABC');
+    expect(cleanName('A\u2028B\u2029C')).toBe('ABC');
   });
 
   it('keeps twelve whole emoji (24 units)', () => {
