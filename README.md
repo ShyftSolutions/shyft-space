@@ -78,7 +78,8 @@ other than localhost the browser will not allow the camera, though chat and walk
   team to 5 round wins takes the match. Money comes from tags, and more from winning (some for losing). Players only
   meet each other: they are kept out of meeting rooms and other people's desks, can't build, share a screen or change
   character, and their voice is separate from the rest of the office. Everyone else keeps working, and is never hit or
-  told anything private; they see team rings, tracers and a banner. Admins can switch the Arena off in the Admin panel.
+  told anything private; they see team rings, tracers and a banner. Admins can switch the Arena off in the Admin panel;
+  while it's off, Start match and Join are gone for everyone and the Arena panel says so.
 - **Jam rooms.** Walk into a Jam Room (the Kitchen is one) and music starts for everyone inside, in step with each other:
   an original generated "Office Lofi" station plays by default, with no audio files, and works offline. A **Now playing**
   card shows who is listening. To queue a song, **paste a link** into the card and press Enter: YouTube links work

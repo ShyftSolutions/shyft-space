@@ -1286,6 +1286,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           office.save();
         }
         if (!msg.enabled) arena.shutdown();
+        broadcast(arena.summary()); // everyone's Arena panel shows the switch, with or without a match
         for (const o of conns.values()) sendAdminState(o);
       } else if (msg.op === 'areaAllowed' && areaById(String(msg.areaId)) && Array.isArray(msg.memberIds)) {
         const ids = msg.memberIds.filter(isUuid).slice(0, 200);
@@ -1441,6 +1442,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!within('arena', me.id)) return;
       const fail = (text: string | null) => text && send(ws, { t: 'notify', kind: 'error', text });
       if (msg.op === 'start' || msg.op === 'join') {
+        // A refused start or join changes nothing: asked before the share is touched.
+        const no = arena.refusal(msg.op, me.id);
+        if (no) return void fail(no);
         // Joining stops a screen share first: the share cannot go on inside a match.
         if (shares.stop(me.id)) {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
