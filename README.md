@@ -1,6 +1,6 @@
 # Shyft Office
 
-A virtual office in the spirit of Gather. Walk a pixel-art office in a top-down view, or press **Tab** to drop into a
+A virtual office in the spirit of Gather. Walk a pixel-art office in a top-down view, or press **V** to drop into a
 first-person view of the same space. Walk up to someone and a video call opens. Walk into a meeting room for a private
 one. Claim a desk as your home base. Draw your own character in any pixel-art tool and wear it in the office.
 
@@ -23,13 +23,22 @@ other than localhost the browser will not allow the camera, though chat and walk
 
 ## Using the office
 
+- **The screen.** One bar runs along the bottom in both views: your picture (**Status**), the microphone, camera and
+  **Share screen** buttons, **Chat**, then **Desk**, your character, Pets and plants and the Arena, then **Build**,
+  **Admin** (admins) and **Keys**. Every button has a tip with its name and key. At the top left a chip says where you are
+  (the area or room, with a lock and "Private" in a private room) and how many people are here; click it to open the people
+  list, with the ring and wave buttons. The view switch (**Map** / **First person**) is at the top right, with a small map
+  under it in first person. **Keys** (or **?**) opens a card with the keys for the view you are in; it opens by itself the
+  first time you join on a browser. **Chat** is closed to begin with, showing only the last two lines and a count of what you
+  have not read; **Enter** or the Chat button opens it and **Esc** closes it. The same one-line spot above the bar shows the one hint that matters now: *Press F* at a
+  desk you face, *Your desk · Customize desk* on your own, or *Click to look around* in first person.
 - **Meetings open by themselves.** Walk within three tiles of someone (with no wall between you) and you are in a
   conversation: you see and hear each other, fading with distance. Walk away and it closes. Anyone who comes near
   either of you joins. Your mic and camera start **off**; turn them on with **M** and **C**.
 - **Private areas** (the meeting rooms) hold one meeting for everyone inside, however far apart they stand. Nobody
   outside can hear, see or read it. A room can have a size limit, or be restricted: others can **knock** and anyone
   inside can let them in.
-- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button). **G** walks you back to your desk. You can
+- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button in the bar). **G** walks you back to your desk. You can
   **lock** your desk (only people you invite can join) and **invite** someone. By default you faintly overhear
   neighbours at nearby desks; an admin can switch a pod to *cubicle* mode, where each desk is private.
 - **At your desk.** Step onto a desk space (a 3×3 block: the 3-tile desk, the chair in the middle of the next row, and the floor behind it) and it lights up with a
@@ -37,10 +46,10 @@ other than localhost the browser will not allow the camera, though chat and walk
   video view opens with your own tile and mic and camera buttons, headed "Your desk", "<name>'s desk" or "Free desk", even if you are alone, like Gather's desks; walk off and it
   closes. The same one-tile view opens when you walk alone into a meeting room (headed with the room's name). Anyone invited into a locked desk appears as a tile. Your mic and camera stay off until you turn them on. Switch the
   automatic opening off in the Desk card ("Show my video view when I'm at a desk or in a meeting room"); it is remembered on that device.
-- **Screen sharing.** In a conversation, at a desk or in a meeting room, press **Share screen** in the call panel and pick a
+- **Screen sharing.** In a conversation, at a desk or in a meeting room, press **Share screen** in the bar and pick a
   screen, window or tab. Everyone in the same conversation sees it large above the tiles (up to three people can share at
   once; the newest is large and the others are thumbnails you can click). It goes only where your camera goes: a meeting
-  room, locked desk or overheard pod neighbour never sees it. It stops with **Stop sharing**, the browser's own stop bar, or
+  room, locked desk or overheard pod neighbour never sees it. It stops with the same button (it reads **Stop sharing** while you share), the browser's own stop bar, or
   when you leave the conversation or turn on Do Not Disturb. **Full window** fills the browser window. Sharing a Chrome tab
   can include its sound, with its own mute and volume for each viewer. It needs a secure (https or localhost) address.
 - **Drawing on a share.** Everyone watching a share, and the sharer, can draw on it at once. Turn on the pen (the pencil button
@@ -49,7 +58,7 @@ other than localhost the browser will not allow the camera, though chat and walk
   others draw** to switch it off. Esc puts the pen down. The sharer draws through **Open** on their banner, which shows
   their own screen large in the app (a web page can't draw over the real desktop). Ink goes only to the people who see the
   share, and nothing is stored.
-- **Status.** Click **Status** and pick one of nine in one click (Recent shows your last three): Available, Busy, Do Not
+- **Status.** Click your picture in the bar (the **Status** button) and pick one of nine in one click (Recent shows your last three): Available, Busy, Do Not
   Disturb, In a meeting, Focusing, Lunch, Coffee break, Away and Out for the day. **Customize** adds a note, an emoji and
   a time limit. The icon shows over your head in both views, and Lunch, Coffee break, Away and Out for the day fade your
   avatar. Do Not Disturb, Focusing and the four away statuses keep conversations from opening around you; Do Not Disturb
@@ -57,11 +66,13 @@ other than localhost the browser will not allow the camera, though chat and walk
   you are asked first). Available shows as **In a meeting** automatically while you share a screen, are in a conversation
   of three or more, or are in a private room with someone (turn it off in the Status menu). Nothing ever sets Away by
   itself. **Ctrl+U** (**⌘+U** on a Mac) toggles Do Not Disturb. People can still **ring** you (accept and you land
-  next to them) or **wave**: use the buttons next to a name in the people list. They are told when you are away.
-- **Office Arena.** Press **Arena** and **Start match** for a round-based team game played right in the office, in first
+  next to them) or **wave**: use the buttons next to a name in the people list (click the chip at the top left to open it). They are told when you are away.
+- **Office Arena.** Press **Arena** in the bar and **Start match** for a round-based team game played right in the office, in first
   person. Others press **Join** (from the Arena button or the banner everyone sees). Up to 10 can play, split into the
   Blue and Orange teams. The host presses **Begin** (it needs 2 players) and can **Stop** the match (everyone goes back
-  where they stood), **Reset** it to round 1, and anyone can **Leave**. Each round has a 15 s buy phase, then a 2 min
+  where they stood), **Reset** it to round 1, and anyone can **Leave** (the red **Leave match** button in the bar does the same).
+  While you are in a match the bar is slim: microphone, camera, **Leave match** (and **Arena** for the host) and **Keys**; the
+  full bar is back when you leave or the match ends. Each round has a 15 s buy phase, then a 2 min
   play phase; **click** to fire, **B** opens the shop in the buy phase and hold **K** for the scoreboard. Tag the other
   team out (18 damage a shot with the free Stapler Popper; better blasters and a vest cost money) to win the round: first
   team to 5 round wins takes the match. Money comes from tags, and more from winning (some for losing). Players only
@@ -102,17 +113,24 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Look | n/a | mouse (click to lock): look around, up and down to about 60°; ←/→, Q/E turn |
 | Run | Shift | Shift |
 | Jump | Space | Space |
-| Switch view | Tab or V | Tab or V |
+| Switch view | V (or the Map / First person switch) | V (or the switch) |
+| Move between the bar's buttons | Tab, Shift+Tab (Space or Enter presses the focused one) | Tab, Shift+Tab (not while the mouse is locked) |
+| Keys card | ? or the Keys button | ? or the Keys button |
 | Chat | Enter (to *Nearby* or the whole office) | Enter |
 | Mic / camera | M / C | M / C |
 | Desk | click a desk · G walks to yours | F opens the desk in front of you · G |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
-| Close the open panel | Esc (one panel at a time: Status, Pets, Arena or Admin; focus goes back to its button) | Esc |
+| Close the open panel | Esc (one at a time: Status, Pets, Arena or Admin, the Keys card, the people list or chat; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
 | Arena (in a match) | overview only: no moving or firing | click fires · B shop · hold K scoreboard |
 
-Looking up and down is mouse only. "Invert mouse up/down" is in the "Click to look around" hint.
+With a bar button focused by Tab, Space and Enter press that button (they do not jump or open chat); walking, **M**, **C**, **G**, **V**
+and the other letter keys still work, and Esc puts the focus back in the game. Click a button with the mouse and the keys are the
+game's again at once.
+
+Looking up and down is mouse only. "Invert mouse up/down" is in the "Click to look around" hint. The interface font (Inter) is
+bundled with the app, so the page asks no outside font service for anything.
 
 ## Making your own characters
 
