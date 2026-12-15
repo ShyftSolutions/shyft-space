@@ -1,6 +1,7 @@
 // Image check: `npm run docker:smoke`
 //
-// Builds the image from the Dockerfile for this machine's own platform, runs it and checks it end to end: /health and
+// Builds the image from the Dockerfile for this machine's own platform (or, with SMOKE_IMAGE, takes one you built), runs
+// it and checks it end to end: /health and
 // /ready, two people who see each other, a desk claim that survives `docker stop` (close code 1012, exit 0) and
 // `docker start`, a start under a read-only root, a bad setting that stops with one line, the user id and the files
 // in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
@@ -12,9 +13,14 @@
 //   (SMOKE_NET unset)           the container is published as 127.0.0.1:<SMOKE_PORT, default 3390>:3001 only.
 //   SMOKE_PLATFORM=linux/amd64  build only, for that platform (task 5.4, not a gate): reports the image's architecture
 //                               and size, runs nothing.
+//   SMOKE_IMAGE=<local image>   checks that image (a name or name:tag already on this machine, built with
+//                               `--build-arg GIT_SHA=$(git rev-parse --short HEAD)`) instead of building one: the same
+//                               checks, its architecture and size reported as after a build. It is never removed, and
+//                               it cannot be combined with SMOKE_PLATFORM (that one builds).
 //
 // Everything it creates is named shyft-office-smoke-<random> (containers, volume, image tag). At the end it removes
-// those names and nothing else; it never prunes. The pinned base image and the build cache stay on the machine.
+// those names and nothing else; it never prunes (and never removes SMOKE_IMAGE). The pinned base image and the build
+// cache stay on the machine.
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +35,7 @@ const root = path.resolve(import.meta.dirname, '..');
 
 const net = process.env.SMOKE_NET || undefined;
 const platform = process.env.SMOKE_PLATFORM || undefined;
+const givenImage = process.env.SMOKE_IMAGE || undefined;
 const portText = process.env.SMOKE_PORT || '3390';
 const port = /^\d{1,5}$/.test(portText) ? Number(portText) : NaN;
 
@@ -38,6 +45,10 @@ function usage(message: string): never {
 }
 if (net !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(net)) usage('SMOKE_NET is not a docker network name');
 if (platform !== undefined && !/^linux\/(amd64|arm64)$/.test(platform)) usage('SMOKE_PLATFORM must be linux/amd64 or linux/arm64');
+if (givenImage !== undefined && !/^[a-z0-9][a-z0-9._\/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$/.test(givenImage)) {
+  usage('SMOKE_IMAGE is not a local image name (name or name:tag)');
+}
+if (givenImage !== undefined && platform !== undefined) usage('SMOKE_IMAGE and SMOKE_PLATFORM cannot be used together (SMOKE_PLATFORM builds an image)');
 if (!(port >= 1024 && port <= 65535)) usage('SMOKE_PORT must be a whole number from 1024 to 65535');
 
 const INTERNAL_PORT = 3001;
@@ -51,10 +62,16 @@ const APP_FILES = ['dist', 'node_modules', 'package-lock.json', 'package.json', 
 
 const id = crypto.randomBytes(4).toString('hex');
 const base = `shyft-office-smoke-${id}`;
-const image = `${base}:smoke`;
+const smokeTag = `${base}:smoke`;
+/** The image the containers run: the given one, or the one this run builds. */
+const image = givenImage ?? smokeTag;
 const volume = `${base}-data`;
 const containers: string[] = [];
 const ownName = new RegExp(`^${base}(-[a-z]+)?(:smoke)?$`);
+const shortCommit = () =>
+  new Promise<string>((resolve) => {
+    execFile('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }, (error, stdout) => resolve(error ? 'unknown' : stdout.trim() || 'unknown'));
+  });
 
 function ours(name: string): string {
   if (!ownName.test(name)) throw new Error(`refusing to touch ${name}: not a name this run created`);
@@ -243,13 +260,13 @@ const claimedBy = (c: Client, memberId: string) => c.office?.desks.some((d) => d
 // --- the run ------------------------------------------------------------------------------------------------
 
 async function build(): Promise<{ arch: string; megabytes: number }> {
-  const sha = await new Promise<string>((resolve) => {
-    execFile('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }, (error, stdout) => resolve(error ? 'unknown' : stdout.trim() || 'unknown'));
-  });
-  const args = ['build', '--progress=plain', '--build-arg', `GIT_SHA=${sha}`, '-t', ours(image), ...(platform ? ['--platform', platform] : []), root];
-  const r = await docker(args, 25 * 60_000);
-  must(r.code === 0, `docker build failed:\n${lastLines(`${r.err}${r.out}`, 25)}`);
-  built = true;
+  const sha = await shortCommit();
+  if (!givenImage) {
+    const args = ['build', '--progress=plain', '--build-arg', `GIT_SHA=${sha}`, '-t', ours(smokeTag), ...(platform ? ['--platform', platform] : []), root];
+    const r = await docker(args, 25 * 60_000);
+    must(r.code === 0, `docker build failed:\n${lastLines(`${r.err}${r.out}`, 25)}`);
+    built = true;
+  }
   const i = await docker(['image', 'inspect', '-f', '{{.Architecture}} {{.Size}}', image]);
   must(i.code === 0, `docker image inspect failed: ${firstLine(i.err)}`);
   const [arch, size] = i.out.trim().split(' ');
@@ -266,7 +283,7 @@ async function run() {
 
   let arch = '';
   await step(
-    platform ? `build for ${platform}` : 'build for this machine (no --platform)',
+    givenImage ? 'use the image SMOKE_IMAGE names (no build)' : platform ? `build for ${platform}` : 'build for this machine (no --platform)',
     async () => {
       const b = await build();
       arch = b.arch;
@@ -375,9 +392,9 @@ async function cleanup() {
   if (v.code === 0) gone.push(volume);
   else if (!/no such volume/i.test(v.err)) trouble.push(`${volume}: ${firstLine(v.err)}`);
   if (built) {
-    const i = await docker(['rmi', ours(image)]);
-    if (i.code === 0) gone.push(image);
-    else if (!/No such image/i.test(i.err)) trouble.push(`${image}: ${firstLine(i.err)}`);
+    const i = await docker(['rmi', ours(smokeTag)]);
+    if (i.code === 0) gone.push(smokeTag);
+    else if (!/No such image/i.test(i.err)) trouble.push(`${smokeTag}: ${firstLine(i.err)}`);
   }
   report(trouble.length === 0, 'cleanup removed this run\'s own containers, volume and image tag', trouble.length ? trouble.join('; ') : `${gone.length} removed`);
 
@@ -385,7 +402,7 @@ async function cleanup() {
   const left = [
     await docker(['ps', '-a', '-q', '--filter', `name=${base}`]),
     await docker(['volume', 'ls', '-q', '--filter', `name=${base}`]),
-    await docker(['images', '-q', image]),
+    await docker(['images', '-q', smokeTag]),
   ].some((r) => r.out.trim() !== '');
   report(!left, `nothing named ${base} is left on the machine`);
 }
@@ -411,13 +428,13 @@ async function finish(exitCode: number) {
   await cleanup();
   await whatStays();
   const ok = failures === 0 && exitCode === 0;
-  console.log(`${ok ? 'SMOKE PASS' : 'SMOKE FAIL'} (${base}${net ? `, network ${net}` : `, 127.0.0.1:${port}`}${platform ? `, ${platform} build only` : ''})`);
+  console.log(`${ok ? 'SMOKE PASS' : 'SMOKE FAIL'} (${base}${net ? `, network ${net}` : `, 127.0.0.1:${port}`}${platform ? `, ${platform} build only` : ''}${givenImage ? ', checked the given image' : ''})`);
   process.exit(ok ? 0 : 1);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void finish(130));
 
-console.log(`docker-smoke: ${base}; ${net ? `network ${net}, nothing published` : `published on 127.0.0.1:${port} only`}${platform ? `; ${platform} build only` : ''}`);
+console.log(`docker-smoke: ${base}; ${net ? `network ${net}, nothing published` : `published on 127.0.0.1:${port} only`}${platform ? `; ${platform} build only` : ''}${givenImage ? `; checking the image ${givenImage}, which is left in place` : ''}`);
 try {
   await run();
   await finish(0);

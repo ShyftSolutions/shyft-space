@@ -326,6 +326,10 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   container and checks the desk is still claimed, then removes everything it made. It publishes nothing but
   `127.0.0.1:3390` (`SMOKE_PORT` changes the port), or, with `SMOKE_NET=<a docker network>`, joins that network and publishes no
   port. `SMOKE_PLATFORM=linux/amd64` only builds for that platform.
+- **Check an image you built.** `SMOKE_IMAGE=<name:tag> npm run docker:smoke` runs the same checks on an image already on this
+  machine (build it with `--build-arg GIT_SHA=$(git rev-parse --short HEAD)`: the check expects that commit in `/health`)
+  instead of building one. It reports the image's architecture and size, and never removes it. It cannot be combined with
+  `SMOKE_PLATFORM`.
 - **Health.** `GET /health` answers `{"ok":true,"version":…,"commit":…,"uptime_s":…}` without reading the disk. `GET /ready` answers
   200, or 503 once the server has been told to stop. Point a cluster's readiness probe at `/ready`.
 - **One copy only.** Every live thing (who is where, calls being set up, a Pointing Room, the arena) lives in the one process,
