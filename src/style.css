@@ -343,9 +343,9 @@ select {
 .person .what { color: var(--muted); font-size: 13px; max-width: 140px; min-width: 0; flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .acts { margin-left: auto; display: flex; gap: 4px; }
 .person .tag { flex: none; }
-/* Three buttons must not make the list wider: the buttons take the room Wave and Ring need side by side (98 px with their gap in this
-   font, 104 to spare) and any space left on the name line; Go to wraps under them, right-aligned, never the two on top of each other. */
-.person .acts { flex: 1 0 104px; min-width: 104px; contain: inline-size; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
+/* Wave, Ring and Go to are one piece that never breaks or shrinks: next to the person when both fit, else together on a second line under
+   them, at the right (.person wraps). */
+.person .acts { flex: none; flex-wrap: nowrap; }
 .person .acts button { font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); }
 
 #adminPanel {
@@ -369,7 +369,8 @@ select {
   overflow: auto;
 }
 #people .head { font: 800 12px/1.4 var(--font); color: var(--muted); margin-bottom: 6px; }
-.person { display: flex; align-items: center; gap: 8px; }
+.person { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.person .info { flex: 0 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; }
 .person .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .person.near { color: var(--accent-soft); }

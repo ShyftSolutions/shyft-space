@@ -1728,10 +1728,13 @@ function renderPeople() {
     dot.style.background = p.look.shirt;
     const state = statusBadge(p.status);
     const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name, title: p.name });
-    row.append(dot, state, label);
-    if (p.mode === '3d') row.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
+    // Who it is, as one piece: the buttons stay on its line, or go under it together when there is no room for both.
+    const info = Object.assign(document.createElement('span'), { className: 'info' });
+    info.append(dot, state, label);
+    if (p.mode === '3d') info.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
     const what = [p.status.text, timeLeftText(p.status, Date.now())].filter(Boolean).join(' · ');
-    if (what) row.append(Object.assign(document.createElement('span'), { className: 'what', textContent: what, title: what }));
+    if (what) info.append(Object.assign(document.createElement('span'), { className: 'what', textContent: what, title: what }));
+    row.append(info);
     if (p !== me && online) {
       const acts = document.createElement('span');
       acts.className = 'acts';

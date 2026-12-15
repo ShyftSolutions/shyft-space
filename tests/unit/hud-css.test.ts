@@ -356,12 +356,14 @@ describe('the people list: a name stays readable next to Wave and Ring (FC2.10)'
     // its last letter; at 10000 the name's share of any overflow is under 1/64 px (a layout unit), so it gives way only after the text has given all.
     expect(shrink).toBeGreaterThanOrEqual(10000);
     expect(decl('.person .tag')).toMatch(/flex\s*:\s*none/);
-    // Wave, Ring and Go to: never narrower than Wave and Ring side by side (98 px in Inter, so 104), shrink 0; Go to wraps under them, so the name loses no room to it.
+    // Wave, Ring and Go to are one unbreakable piece: they stay on one line, and wrap as a whole under the person's own line when both do not fit.
     const acts = decl('.person .acts');
-    expect(acts).toMatch(/flex\s*:\s*1 0 104px/);
-    expect(acts).toMatch(/min-width\s*:\s*104px/);
-    expect(acts).toMatch(/flex-wrap\s*:\s*wrap/);
-    expect(acts).not.toMatch(/flex-shrink/);
+    expect(acts).toMatch(/flex\s*:\s*none/);
+    expect(acts).toMatch(/flex-wrap\s*:\s*nowrap/);
+    expect(decl('.person')).toMatch(/flex-wrap\s*:\s*wrap/);
+    const info = decl('.person .info');
+    expect(info).toMatch(/min-width\s*:\s*0/);
+    expect(info).toMatch(/max-width\s*:\s*100%/);
   });
   it('a very long name still ends in an ellipsis, and it is the last part to shrink', () => {
     const name = decl('.person .pname');
