@@ -15,9 +15,15 @@ export interface Target {
 /** Nearest depth drawn, in tiles. */
 export const NEAR = 0.15;
 
-/** Darkens a packed color by a factor. */
+/** Darkens a packed color by a factor of at most 1. */
 export function shade(c: number, f: number) {
   const r = (c & 255) * f, g = ((c >>> 8) & 255) * f, b = ((c >>> 16) & 255) * f;
+  return 0xff000000 | (b << 16) | (g << 8) | r;
+}
+
+/** `shade` where room light is in the factor, which can take it a little over 1: a channel stops at 255 instead of spilling over. */
+export function shadeLit(c: number, f: number) {
+  const r = Math.min(255, (c & 255) * f), g = Math.min(255, ((c >>> 8) & 255) * f), b = Math.min(255, ((c >>> 16) & 255) * f);
   return 0xff000000 | (b << 16) | (g << 8) | r;
 }
 
@@ -36,13 +42,14 @@ export const isNeutral = (l: Light) =>
 
 /**
  * Darkens by `f` like `shade`, tints by the light, and fades toward the fog color by the light that is lost (`1 − f`).
- * With neutral light and black fog it gives exactly the pixels `shade` does.
+ * With neutral light and black fog it gives exactly the pixels `shade` does. A factor a
+ * little over 1 takes a touch of the fog color away instead: a channel stops at 0 and 255, so it never spills into the next.
  */
 export function shadeRGB(c: number, f: number, l: Light) {
   const lose = 1 - f;
-  const r = Math.min(255, (c & 255) * f * l.r + l.fr * lose);
-  const g = Math.min(255, ((c >>> 8) & 255) * f * l.g + l.fg * lose);
-  const b = Math.min(255, ((c >>> 16) & 255) * f * l.b + l.fb * lose);
+  const r = Math.max(0, Math.min(255, (c & 255) * f * l.r + l.fr * lose));
+  const g = Math.max(0, Math.min(255, ((c >>> 8) & 255) * f * l.g + l.fg * lose));
+  const b = Math.max(0, Math.min(255, ((c >>> 16) & 255) * f * l.b + l.fb * lose));
   return 0xff000000 | (b << 16) | (g << 8) | r;
 }
 
@@ -96,7 +103,7 @@ export function fillFloorCeiling(p: FloorPass): void {
     const fallback = floor ? p.floorFallback : p.ceilFallback;
     const stepX = (rowDist * (rdx1 - rdx0)) / w, stepY = (rowDist * (rdy1 - rdy0)) / w;
     let fx = px + rowDist * rdx0, fy = py + rowDist * rdy0;
-    const f = fog(rowDist);
+    const f = fog(rowDist); // at most 1: room light is already in the cells (and clamped there), never in this factor
     const row = y * w;
     if (plain) {
       for (let x = 0; x < w; x++) {
@@ -141,10 +148,12 @@ function ensureScreen(n: number) {
 
 /**
  * `K` is the number of pixels one world unit covers at distance 1, `horizon` the row of the horizon, and `eye` the height of the eye
- * above the floor (it rises during a jump); all come from the camera setup of the view. Faces nearer than what is already drawn replace it; farther ones are left.
+ * above the floor (it rises during a jump); all come from the camera setup of the view. `room` is the room light where the face stands. Faces nearer than what is already drawn replace it; farther ones are left.
  */
-export function fillFace(t: Target, face: Face, cam: Cam, K: number, horizon: number, tex: Texture, eye = 0.5, light: Light = NEUTRAL_LIGHT) {
+export function fillFace(t: Target, face: Face, cam: Cam, K: number, horizon: number, tex: Texture, eye = 0.5, light: Light = NEUTRAL_LIGHT, room = 1) {
   const plain = isNeutral(light);
+  const dim = room === 1 ? shade : shadeLit;
+  const faceLight = face.shade * room;
   const { w, h, pix, depth } = t;
   const clip = scratch;
   const n = clip.clipFace(cam, face, NEAR);
@@ -189,8 +198,8 @@ export function fillFace(t: Target, face: Face, cam: Cam, K: number, horizon: nu
       depth[idx] = d;
       const u = (luw + (ruw - luw) * tt) * d, v = (lvw + (rvw - lvw) * tt) * d;
       const tx = ((u - Math.floor(u)) * tex.w) | 0, ty = ((v - Math.floor(v)) * tex.h) | 0;
-      const lit = fog(d) * face.shade;
-      pix[idx] = plain ? shade(tex.data[ty * tex.w + tx], lit) : shadeRGB(tex.data[ty * tex.w + tx], lit, light);
+      const lit = fog(d) * faceLight;
+      pix[idx] = plain ? dim(tex.data[ty * tex.w + tx], lit) : shadeRGB(tex.data[ty * tex.w + tx], lit, light);
     }
   }
 }

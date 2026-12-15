@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Texture } from '../../src/art';
 import { makeCam, type Face } from '../../src/mesh3d';
-import { fillFace, fog, shade, type Target } from '../../src/raster';
+import { NEUTRAL_LIGHT, fillFace, fog, shade, shadeLit, type Target } from '../../src/raster';
 
 const W = 64, H = 48, PLANE = 0.66;
 const K = W / (2 * PLANE);
@@ -85,5 +85,40 @@ describe('shadeRGB', () => {
     expect([out & 255, (out >>> 8) & 255, (out >>> 16) & 255]).toEqual([153, 128, 102]);
     const fogged = shadeRGB(0xff000000, 0.5, { r: 1, g: 1, b: 1, fr: 100, fg: 0, fb: 0 });
     expect(fogged & 255).toBe(50);
+  });
+});
+
+describe('light a little over 1', () => {
+  const white = 0xffffffff;
+  it('never spills a channel into the next one', async () => {
+    const { shadeRGB } = await import('../../src/raster');
+    expect(shadeLit(white, 1.08) >>> 0).toBe(white);
+    expect(shadeLit(0xff0000ff, 1.08) >>> 0).toBe(0xff0000ff);
+    const fade = { r: 1, g: 1, b: 1, fr: 58, fg: 50, fb: 52 };
+    expect(shadeRGB(white, 1.08, fade) >>> 0).toBe(white);
+    expect(shadeRGB(0xff000000, 1.08, fade) >>> 0).toBe(0xff000000); // a dark colour does not go below black
+  });
+
+  it('leaves every factor up to 1 exactly as it was', () => {
+    let seed = 7;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    for (let i = 0; i < 1000; i++) {
+      const c = (0xff000000 | next()) >>> 0, f = next() / 4294967295;
+      expect(shadeLit(c, f)).toBe(shade(c, f));
+    }
+  });
+
+  it('a white face under it is white everywhere', () => {
+    const t = target();
+    fillFace(t, wall(7.8), cam, K, half, solid(white), 0.5, NEUTRAL_LIGHT, 1.08);
+    const drawn = Array.from(t.pix).filter((_, i) => t.depth[i] !== Infinity);
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const c of drawn) expect(c >>> 0).toBe(white);
+  });
+
+  it('darkens a face by exactly the room light', () => {
+    const t = target();
+    fillFace(t, wall(5, 0.85), cam, K, half, solid(0xff3366cc), 0.5, NEUTRAL_LIGHT, 0.9);
+    expect(t.pix[mid]).toBe(shade(0xff3366cc, fog(3) * (0.85 * 0.9)) >>> 0);
   });
 });
