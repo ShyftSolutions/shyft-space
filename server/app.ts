@@ -12,7 +12,7 @@ import {
 import { compileWorld } from '../shared/world';
 import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ServerMsg } from '../shared/protocol';
 import { isMemberId, isUuid } from '../shared/member';
-import { positionContext } from '../shared/proximity';
+import { LINK_DWELL_MS, positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
 import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
@@ -70,6 +70,10 @@ export interface ServerOptions {
    * (the first at once, the rest together at the end of the window). Default 50; 0 recomputes on every one.
    */
   linkCoalesceMs?: number;
+  /** How long a new open-floor pair waits before it links. Default `LINK_DWELL_MS`; 0 links at once, as before. */
+  linkDwellMs?: number;
+  /** The link rules' clock, in ms; tests drive it. Default `performance.now`. */
+  linkNow?: () => number;
   /** Most custom-object uploads one member may make in a minute. Default 10. */
   uploadsPerMinute?: number;
   /** Least time between one member's publishes. Default 2 s. */
@@ -601,6 +605,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
     coalesceMs: opts.linkCoalesceMs ?? 50,
+    dwellMs: opts.linkDwellMs ?? LINK_DWELL_MS,
+    now: opts.linkNow,
   });
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
