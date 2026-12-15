@@ -22,6 +22,7 @@ import { hopHeight } from '../shared/jump';
 import { dims } from '../shared/status';
 import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, personSinkRows, type FloorView } from './billboard';
 import { horizonRow } from './look';
+import { hysteresisDir } from './remote-motion';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
 import { petTexture } from './pets-art';
@@ -52,13 +53,15 @@ export interface Label {
   player: Player;
 }
 
-/** Which side of a person or pet, standing at (x, y) and facing `a`, the camera sees. */
-function facingDir(p: { x: number; y: number; a: number }, viewX: number, viewY: number): Dir {
+/** How far past a border (radians) someone must turn before the picture switches sides: 8 degrees. */
+const FACE_MARGIN = (8 * Math.PI) / 180;
+
+/** Which side of a person or pet, standing at (x, y) and facing `a`, the camera sees; `face3d` remembers it for the next frame. */
+function facingDir(p: { x: number; y: number; a: number; face3d?: Dir }, viewX: number, viewY: number): Dir {
   let rel = p.a - Math.atan2(viewY - p.y, viewX - p.x);
   rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-  if (Math.abs(rel) < Math.PI / 4) return 'down';
-  if (Math.abs(rel) > (3 * Math.PI) / 4) return 'up';
-  return rel < 0 ? 'right' : 'left';
+  p.face3d = hysteresisDir(rel, p.face3d, FACE_MARGIN);
+  return p.face3d;
 }
 
 /** A floating text label anchored to a point on the map, such as a desk owner's name. */
