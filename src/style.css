@@ -334,7 +334,7 @@ select {
 #playerCard { position: fixed; z-index: var(--z-tip); pointer-events: none; max-width: 210px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 
 .person .st { width: 8px; height: 8px; margin-left: -2px; }
-.person .what { color: var(--muted); font-size: 13px; max-width: 140px; min-width: 0; flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person .what { color: var(--muted); font-size: 13px; max-width: 140px; min-width: 0; flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .acts { margin-left: auto; display: flex; gap: 4px; }
 .person .tag, .person .acts { flex: none; }
 .person .acts button { font-size: 12px; padding: 1px 8px; border-radius: var(--radius-pill); }
