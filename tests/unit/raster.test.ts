@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Texture } from '../../src/art';
 import { makeCam, type Face } from '../../src/mesh3d';
-import { NEUTRAL_LIGHT, fillFace, fog, shade, shadeLit, type Target } from '../../src/raster';
+import { NEUTRAL_LIGHT, fadeShare, fillFace, fillFloorCeiling, fog, onlyFades, shade, shadeFar, shadeLit, shadeRGB, type Light, type Target } from '../../src/raster';
 
 const W = 64, H = 48, PLANE = 0.66;
 const K = W / (2 * PLANE);
@@ -126,12 +126,63 @@ describe('light a little over 1', () => {
 describe('the fade by distance alone', () => {
   const far = { ...NEUTRAL_LIGHT, far: { r: 58, g: 50, b: 52 } };
   it('leaves the shaded side of something near as it was, and tints something far', () => {
-    for (const [y, away] of [[7.8, 1 - fog(0.2)], [2, 1 - fog(6)]]) {
+    for (const [y, away] of [[7.8, 0], [2, fadeShare(fog(6))]]) {
       const t = target(), plain = target();
       fillFace(t, wall(y, 0.72), cam, K, half, solid(0xff204020), 0.5, far);
       fillFace(plain, wall(y, 0.72), cam, K, half, solid(0xff204020));
       const added = (t.pix[mid] & 255) - (plain.pix[mid] & 255);
       expect(Math.abs(added - 58 * away)).toBeLessThanOrEqual(1);
     }
+  });
+
+  it('starts at 3 tiles, grows with distance and never adds more than the light lost', () => {
+    for (const d of [0, 1, 2, 3]) expect(fadeShare(fog(d))).toBe(0);
+    for (let d = 3.5, last = 0; d < 13; d += 0.5) {
+      const away = fadeShare(fog(d));
+      expect(away).toBeGreaterThan(last);
+      expect(away).toBeLessThan(1 - fog(d));
+      last = away;
+    }
+  });
+
+  it('the short way gives the same pixel as the full sum', () => {
+    let seed = 11;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    for (let i = 0; i < 2000; i++) {
+      const c = (0xff000000 | next()) >>> 0, left = fog((next() / 4294967295) * 15), f = left * (0.6 + (next() / 4294967295) * 0.45);
+      const away = fadeShare(left);
+      expect(shadeFar(c, f, 58 * away, 50 * away, 52 * away)).toBe(shadeRGB(c, f, far, away));
+    }
+  });
+
+  it('is told apart from a tint and from no light at all', () => {
+    expect(onlyFades(far)).toBe(true);
+    expect(onlyFades(NEUTRAL_LIGHT)).toBe(false);
+    expect(onlyFades({ ...far, g: 0.9 })).toBe(false);
+    expect(onlyFades({ ...far, fb: 40 })).toBe(false);
+  });
+
+  it('floor and ceiling: each pixel is its texel darkened and faded, also pure white', () => {
+    const w = 64, h = 48;
+    const cells = [0xffffffff, 0xff336699, 0xff000000, 0xff9fc3ee].map(solid);
+    const floorCells = Array.from({ length: 900 }, (_, i) => cells[(i * 7) % 4]);
+    const draw = (light: Light) => {
+      const pix = new Uint32Array(w * h);
+      fillFloorCeiling({
+        pix, w, h, px: 15.3, py: 14.6, dirX: 0.8, dirY: 0.6, planeX: -0.6 * 0.66, planeY: 0.8 * 0.66, K: w / 1.32, horizon: h / 2, eye: 0.5, ceilingZ: 1.4,
+        mapW: 30, mapH: 30, floorCells, ceilCells: floorCells, floorFallback: cells[1], ceilFallback: cells[3], light,
+      });
+      return pix;
+    };
+    // A light a hair past what counts as "no tint" goes the long way round and lands on the same level or the next one.
+    const short = draw(far), long = draw({ ...far, r: 1 - 2e-6, g: 1 - 2e-6, b: 1 - 2e-6 });
+    let faded = 0;
+    const plain = draw(NEUTRAL_LIGHT);
+    for (let i = 0; i < short.length; i++) {
+      for (const shift of [0, 8, 16]) expect(Math.abs(((short[i] >>> shift) & 255) - ((long[i] >>> shift) & 255))).toBeLessThanOrEqual(1);
+      if (short[i] !== plain[i]) faded++;
+    }
+    expect(faded).toBeGreaterThan(0);
+    expect(faded).toBeLessThan(short.length); // the floor near you is left alone
   });
 });

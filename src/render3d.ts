@@ -14,7 +14,7 @@ import { bakedFloorCell } from './floorart';
 import { FloorBaker } from './floor-bake';
 import { WARM_FADE, fadesWarm, isLampTile, roomLightAt } from './light-bake';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
-import { fillFace, fillFloorCeiling, fog, isNeutral, shadeLit, shadeRGB, type Light } from './raster';
+import { fadeShare, fillFace, fillFloorCeiling, fog, isNeutral, onlyFades, shadeFar, shadeLit, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
 import { withPalette } from './art';
 import { paletteFor } from './palette';
@@ -218,8 +218,10 @@ export class Raycaster {
     const planeX = -dirY * PLANE, planeY = dirX * PLANE;
 
     const light = this.lightAt(px, py);
-    const plain = isNeutral(light);
-    const lit = (c: number, f: number, away: number) => (plain ? shadeLit(c, f) : shadeRGB(c, f, light, away));
+    const far = light.far;
+    const lit: (c: number, f: number, away: number) => number = isNeutral(light) ? shadeLit
+      : far && onlyFades(light) ? (c, f, away) => shadeFar(c, f, far.r * away, far.g * away, far.b * away)
+      : (c, f, away) => shadeRGB(c, f, light, away);
 
     // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
     // so each half has its own row distances.
@@ -274,7 +276,7 @@ export class Raycaster {
       const cellAt = (my * MAP_W + mx) * 4 + face;
       const tex = (onMap && this.wallFaces[cellAt]) || this.defaultWall;
       const plain = (onMap && this.plainFaces[cellAt]) || this.defaultWall;
-      const clear = fog(dist), away = 1 - clear;
+      const clear = fog(dist), away = fadeShare(clear);
       const f = clear * (side === 1 ? 0.82 : 1) * room(hitX, hitY);
       for (let y = y0; y < y1; y++) {
         const z = eye + (horizon - (y + 0.5)) / unit; // height on the wall at this pixel
@@ -342,8 +344,8 @@ export class Raycaster {
       const left = screenX - sw / 2;
       // Feet on the floor: the empty rows under a frame's feet go below the floor line (people by their standing frame, so a step does not bob; pets measured; plants none).
       const sink = s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
-      const clear = fog(tY);
-      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, 1 - clear), sink);
+      const clear = fog(tY), away = fadeShare(clear);
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, away), sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));

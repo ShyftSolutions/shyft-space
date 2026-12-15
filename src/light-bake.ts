@@ -6,7 +6,7 @@ import type { World } from '../shared/world';
 import { TEX, hash } from './art';
 
 export const LIGHT_MIN = 0.8;
-export const LIGHT_MAX = 1.05;
+export const LIGHT_MAX = 1.04;
 /** How far a lamp or window reaches, in tiles. */
 const REACH = 6;
 const LAMP = 1;
