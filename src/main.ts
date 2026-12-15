@@ -1064,7 +1064,10 @@ function onMessage(msg: ServerMsg) {
       onWelcome();
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();
-      for (const p of msg.players) others.set(p.id, toPlayer(p));
+      for (const p of msg.players) {
+        others.set(p.id, toPlayer(p));
+        rejoinQuiet.forget(p.memberId); // already here, not coming back
+      }
       pets.reset(msg.companions);
       renderPeople();
       setHelperStatus(msg.helper, msg.helperCooling);
@@ -1078,7 +1081,10 @@ function onMessage(msg: ServerMsg) {
     case 'leave': {
       const p = others.get(msg.id);
       others.delete(msg.id);
-      if (p) systemLine(`${p.name} left`);
+      if (p) {
+        rejoinQuiet.forget(p.memberId); // after leaving, their next join is news
+        systemLine(`${p.name} left`);
+      }
       refreshCallPanel();
       renderPeople();
       break;

@@ -20,6 +20,11 @@ export class RejoinQuiet {
     if (this.ids.size > 0) this.until = now + REJOIN_QUIET_MS;
   }
 
+  /** This person is known to be here (in the welcome list) or has left again: their next join is news. */
+  forget(id: string) {
+    this.ids.delete(id);
+  }
+
   /** True once per person: this id was here before the loss and joins again within the window. */
   isReturning(id: string, now: number): boolean {
     if (this.until === null) return false;

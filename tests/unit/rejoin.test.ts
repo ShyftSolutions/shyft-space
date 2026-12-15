@@ -65,4 +65,21 @@ describe('RejoinQuiet', () => {
     expect(q.isReturning('a', 52_000)).toBe(false);
     expect(q.isReturning('b', 52_000)).toBe(true);
   });
+
+  it('forget drops a person: after they left again, their next join is news', () => {
+    const q = new RejoinQuiet();
+    q.lost(['A'], 0);
+    q.back(1000);
+    q.forget('A');
+    expect(q.isReturning('A', 2000)).toBe(false);
+  });
+
+  it('forget leaves the other people returning', () => {
+    const q = new RejoinQuiet();
+    q.lost(['A', 'B'], 0);
+    q.back(1000);
+    q.forget('A');
+    expect(q.isReturning('A', 2000)).toBe(false);
+    expect(q.isReturning('B', 2000)).toBe(true);
+  });
 });
