@@ -49,7 +49,7 @@ import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMe
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import {
-  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstTime, keysCardRows, type ChatLineKind,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstTime, keysCardRows, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -660,6 +660,7 @@ invertBox.addEventListener('change', () => {
 $('invertLookLabel').addEventListener('click', (e) => e.stopPropagation()); // ticking it must not capture the mouse
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) dropHudFocus(); // a locked mouse: nothing visible takes keys
+  document.body.toggleAttribute('data-locked', document.pointerLockElement === canvas); // and the bar shows no tip
   updateHints();
 });
 
@@ -938,13 +939,31 @@ function toggleDevice(which: 'mic' | 'cam') {
   devicesQueue = devicesQueue.then(applyDevices);
 }
 
+/** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
+const deviceBlock: Record<'mic' | 'cam', string | null> = { mic: null, cam: null };
+function setDeviceBlocked(which: 'mic' | 'cam', reason: string | null) {
+  if (deviceBlock[which] === reason) return;
+  deviceBlock[which] = reason;
+  const btn = which === 'mic' ? micBtn : camBtn;
+  btn.classList.toggle('blocked', !!reason); // greyed, still clickable: the person may allow the device and try again
+  btn.setAttribute('aria-label', deviceButtonLabel(which, reason));
+}
+
 /** Turns devices on or off, and tells everyone so their panels show the right icons. */
 async function applyDevices() {
   const r = await media.setLocal({ mic: wantMic, cam: wantCam });
   const on = media.local();
   // A device that could not start goes back to off; one the user flipped meanwhile keeps its new wish.
-  if (wantMic && !on.mic && !r.ok) wantMic = false;
-  if (wantCam && !on.cam && !r.ok) wantCam = false;
+  if (wantMic && !on.mic && !r.ok) {
+    wantMic = false;
+    setDeviceBlocked('mic', deviceBlockedReason(r.error));
+  }
+  if (wantCam && !on.cam && !r.ok) {
+    wantCam = false;
+    setDeviceBlocked('cam', deviceBlockedReason(r.error));
+  }
+  if (on.mic) setDeviceBlocked('mic', null);
+  if (on.cam) setDeviceBlocked('cam', null);
   publishDevices();
   if (!r.ok) {
     const last = chatLog.lastElementChild;

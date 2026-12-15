@@ -55,6 +55,20 @@ export function chatBadgeDelta(kind: ChatLineKind, chatOpen: boolean): 0 | 1 {
   return kind === 'person' && !chatOpen ? 1 : 0;
 }
 
+/** Why the microphone or camera could not start, in a few words for the button's name (`error` is the getUserMedia error name). */
+export function deviceBlockedReason(error?: string): string {
+  if (error === 'NotAllowedError') return 'blocked in your browser settings';
+  if (error === 'NotFoundError') return 'none found';
+  if (error === 'TypeError') return 'needs a secure connection';
+  return 'could not start';
+}
+
+/** The microphone or camera button's name: the device, and the reason it cannot start when it cannot. */
+export function deviceButtonLabel(kind: 'mic' | 'cam', reason: string | null): string {
+  const name = kind === 'mic' ? 'Microphone' : 'Camera';
+  return reason ? `${name}: ${reason}` : name;
+}
+
 /** The number on the Chat button's badge: nothing for 0, the count up to 99, then "99+". */
 export function chatBadgeText(unread: number): string {
   const n = whole(unread);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BAR_BUTTON_W, BAR_GAP, BAR_GROUP_SEP, BAR_H, BAR_PAD } from '../../src/hudLayout';
 import { barButtons, type BarContext } from '../../src/hudSlots';
+import { deviceBlockedReason, deviceButtonLabel } from '../../src/hudText';
 
 const root = path.resolve(__dirname, '../..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
@@ -146,5 +147,39 @@ describe('the bar in src/main.ts', () => {
     expect(ui).toMatch(/hudPanels\.toggle\('admin'\);\s*if \(e\.detail > 0\) btn\.blur\(\)/);
     expect(ui).toMatch(/claimOrWalk\(\);\s*if \(e\.detail > 0\)/);
     expect(fs.readFileSync(path.join(root, 'src/status.ts'), 'utf8')).toMatch(/hudPanels\.toggle\('status'\);\s*if \(e\.detail > 0\) btn\.blur\(\)/);
+  });
+});
+
+// ---- Edge cases (ui-redesign 4.9): a blocked device, a locked mouse ----
+describe('a blocked microphone or camera', () => {
+  it('says why in the button\'s name and tip: blocked in the browser, none found, needs a secure page', () => {
+    expect(deviceBlockedReason('NotAllowedError')).toBe('blocked in your browser settings');
+    expect(deviceBlockedReason('NotFoundError')).toBe('none found');
+    expect(deviceBlockedReason('TypeError')).toBe('needs a secure connection');
+    expect(deviceBlockedReason(undefined)).toBe('could not start');
+    expect(deviceBlockedReason('SomethingElse')).toBe('could not start');
+  });
+  it('names the device with the reason, or alone when nothing is wrong', () => {
+    expect(deviceButtonLabel('mic', null)).toBe('Microphone');
+    expect(deviceButtonLabel('cam', null)).toBe('Camera');
+    expect(deviceButtonLabel('mic', 'none found')).toBe('Microphone: none found');
+    expect(deviceButtonLabel('cam', 'blocked in your browser settings')).toBe('Camera: blocked in your browser settings');
+  });
+  it('is written to the page through one function, only when it changed, and cleared once the device is on', () => {
+    expect(main).toMatch(/function setDeviceBlocked\(/);
+    expect(main).toMatch(/setDeviceBlocked\('mic', deviceBlockedReason\(r\.error\)\)/);
+    expect(main).toMatch(/if \(on\.mic\) setDeviceBlocked\('mic', null\)/);
+    expect(main).toMatch(/if \(deviceBlock\[which\] === reason\) return;/);
+  });
+  it('greys the button but leaves it clickable (the person may allow the device, then try again)', () => {
+    expect(rule('#bar button.blocked')).toMatch(/opacity\s*:\s*0?\.\d+/);
+    expect(rule('#bar button.blocked')).not.toMatch(/pointer-events/);
+  });
+});
+
+describe('a locked mouse in first person', () => {
+  it('shows no tip over the bar (the pointer is hidden, so the button last under it stays "hovered")', () => {
+    expect(main).toMatch(/toggleAttribute\('data-locked', document\.pointerLockElement === canvas\)/);
+    expect(rule('body[data-locked] #bar button::after')).toMatch(/display\s*:\s*none/);
   });
 });

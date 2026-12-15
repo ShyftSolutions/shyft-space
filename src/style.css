@@ -419,6 +419,10 @@ select {
 #statusBtn:hover .meDot, #statusBtn.on .meDot { border-color: var(--raise2); }
 #bar button:disabled, #bar button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 #bar button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+/* A microphone or camera that cannot start (blocked, none found): greyed, with the reason in its name, but still clickable to try again. */
+#bar button.blocked { opacity: 0.45; }
+/* The mouse is locked to first person: the pointer is hidden, so the button it last touched must not keep its tip. */
+body[data-locked] #bar button::after { display: none; }
 /* Leave match: a filled red button with a white label. */
 #bar button#leaveMatchBtn { background: var(--red-fill); color: #fff; width: auto; padding: 0 14px; grid-auto-flow: column; gap: 8px; }
 #bar button#leaveMatchBtn:hover { background: var(--red-fill); filter: brightness(1.12); }
