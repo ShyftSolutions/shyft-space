@@ -1,11 +1,13 @@
 import { AREAS, DESK_PODS, areaAt, areaById, deskAt, deskById, tileAt, type Area } from '../shared/map';
-import type { ClientMsg, OfficeSnapshot, ServerMsg, ViewMode } from '../shared/protocol';
+import type { ClientMsg, OfficeSnapshot, ServerMsg } from '../shared/protocol';
 import { deskViewOn, setDeskViewOn } from './desk-presence';
+import { hudPanels } from './hudPanels';
 import { session } from './session';
 import { helperStatus, onHelperStatus } from './studio/helper-ui';
 import { OFFLINE_COLOR, statusColor } from './types';
 import { statusBadge } from './status-badge';
 import { statusIcon, timeLeftText } from '../shared/status';
+import { placeChipText, type PlaceChipInput } from './hudText';
 
 /** The few things this module needs from the rest of the client. */
 export interface OfficeUiDeps {
@@ -40,17 +42,95 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 export function initOfficeUi(d: OfficeUiDeps) {
   deps = d;
   const btn = $<HTMLButtonElement>('adminBtn');
-  btn.onclick = () => {
-    const panel = $('adminPanel');
-    panel.hidden = !panel.hidden;
-    btn.classList.toggle('on', !panel.hidden);
-    renderAdmin();
-    btn.blur();
+  hudPanels.registerSide('admin', {
+    open: () => {
+      $('adminPanel').hidden = false;
+      renderAdmin();
+    },
+    close: () => {
+      $('adminPanel').hidden = true;
+    },
+  });
+  hudPanels.registerCentre('deskCard', 'deskCard', () => closeDeskCard());
+  initPlaceChip();
+  // A click with the mouse leaves no focus on the button (the keys go back to the game); a key press (Enter, Space) keeps it (rule F1).
+  btn.onclick = (e) => {
+    hudPanels.toggle('admin');
+    if (e.detail > 0) btn.blur();
   };
   $<HTMLButtonElement>('deskBtn').onclick = (e) => {
     claimOrWalk();
-    (e.currentTarget as HTMLElement).blur();
+    if (e.detail > 0) (e.currentTarget as HTMLElement).blur();
   };
+}
+
+// ------------------------------------------------------------ the place chip and the people list
+
+/** Whether the people list under the chip is open. It starts closed (ui-redesign Q5). */
+let peopleOpen = false;
+let chipKey = '';
+let chipSaid = '';
+let chipFaces: HTMLCanvasElement[] = [];
+
+/** The people list is open (Esc closes it first). */
+export const isPeopleOpen = () => peopleOpen;
+
+/** Opens or closes the people list under the chip; the chip says which in aria-expanded. */
+export function setPeopleOpen(open: boolean) {
+  if (open === peopleOpen) return;
+  peopleOpen = open;
+  $('people').hidden = !open;
+  $('placeChip').setAttribute('aria-expanded', String(open));
+}
+
+function initPlaceChip() {
+  const chip = $<HTMLButtonElement>('placeChip');
+  // Click, Enter or Space opens and closes the list. A click with the mouse leaves no focus on the chip (the keys go back to the game); a key press keeps it.
+  chip.onclick = (e) => {
+    setPeopleOpen(!peopleOpen);
+    if (e.detail > 0) chip.blur();
+  };
+}
+
+/**
+ * Writes where you are and who is here into the chip: the place, "Private" with a lock where the room is private (both views), a few small faces
+ * and the count. Touches the page only when what it shows changed; the place is also said once, politely, for screen readers.
+ */
+export function setPlaceChip(input: PlaceChipInput, faces: HTMLCanvasElement[] = []) {
+  const t = placeChipText(input);
+  const key = `${t.label}|${faces.length}|${t.showOffice}`;
+  const sameFaces = faces.length === chipFaces.length && faces.every((f, i) => f === chipFaces[i]);
+  if (key === chipKey && sameFaces) return;
+  const chip = $('placeChip');
+  if (key !== chipKey) {
+    chipKey = key;
+    chip.setAttribute('aria-label', t.label);
+    chip.querySelector('.chipName')!.textContent = t.name;
+    chip.querySelector<HTMLElement>('.chipLock')!.hidden = !t.privateMark;
+    chip.querySelector('.chipLockText')!.textContent = [t.privateMark, t.here].filter(Boolean).join(' · ');
+    chip.querySelector('.chipCount')!.textContent = t.count;
+    // `hidden` (the style sheet's `[hidden] { display: none !important }`): the faces keep their canvases, so leaving the room shows them again.
+    chip.querySelector<HTMLElement>('.chipFaces')!.hidden = !t.showOffice;
+    chip.querySelector<HTMLElement>('.chipCount')!.hidden = !t.showOffice;
+    const said = [t.name, t.privateMark].filter(Boolean).join(', ');
+    if (said !== chipSaid) {
+      chipSaid = said;
+      $('placeLive').textContent = said;
+    }
+  }
+  if (!sameFaces) {
+    chipFaces = faces;
+    chip.querySelector('.chipFaces')!.replaceChildren(...faces.map((src) => {
+      const c = Object.assign(document.createElement('canvas'), { width: 24, height: 24 });
+      const g = c.getContext('2d');
+      if (g) {
+        g.imageSmoothingEnabled = false;
+        const side = Math.round(src.width * 0.7);
+        g.drawImage(src, Math.round((src.width - side) / 2), Math.round(src.height * 0.04), side, side, 0, 0, c.width, c.height);
+      }
+      return c;
+    }));
+  }
 }
 
 /** Called once `welcome` arrives, so admin-only controls appear for admins. */
@@ -64,6 +144,16 @@ export function setOffice(snapshot: OfficeSnapshot) {
   office = snapshot;
   renderAdmin();
   renderDeskCard();
+  for (const cb of officeListeners) cb();
+}
+
+/** The last office state the server sent (read-only: pods, desks and areas as they are now), null before the first. */
+export const officeSnapshot = (): OfficeSnapshot | null => office;
+
+const officeListeners: (() => void)[] = [];
+/** Calls `cb` every time a new office state arrives (a desk locked, a pod mode changed, a room's list changed). */
+export function onOfficeChange(cb: () => void) {
+  officeListeners.push(cb);
 }
 
 /** The server reloaded the sprite sheets; admins also learn which files were rejected. */
@@ -88,6 +178,11 @@ export function setBuilding(enabled: boolean) {
 
 function occupants(areaId: string): number | undefined {
   return office?.areas.find((a) => a.id === areaId)?.occupants;
+}
+
+/** How many are in a private area now, when the office snapshot says. */
+export function areaOccupants(area: Area): number | undefined {
+  return occupants(area.id);
 }
 
 /** "<name> · <n> here", the label shown for the private area you are in. */
@@ -117,16 +212,11 @@ export function predictEntry(fx: number, fy: number, tx: number, ty: number): Re
 // -------------------------------------------------------- per-frame updates
 
 /** Call a few times a second with the private area the player is in, if any. */
-export function updateArea(area: Area | null, mode: ViewMode) {
+export function updateArea(area: Area | null) {
   if (lastPrivateArea !== undefined && area?.id !== lastPrivateArea && area) {
     notice(`You have entered ${area.name}`, { key: 'entered', ttlMs: 3000 });
   }
   lastPrivateArea = area?.id ?? null;
-
-  // Top-down view draws the label on the map; first-person has no map, so a banner shows it instead.
-  const banner = $('areaBanner');
-  banner.hidden = !(mode === '3d' && area);
-  if (area) banner.textContent = areaLabel(area);
 }
 
 // -------------------------------------------------------------- server events
@@ -211,6 +301,11 @@ interface NoticeOpts {
   lead?: HTMLElement;
 }
 
+/** Whether a notice with this key is on screen right now. */
+export function noticeShown(key: string): boolean {
+  return $('notices').querySelector(`[data-key="${CSS.escape(key)}"]`) !== null;
+}
+
 export function notice(text: string, opts: NoticeOpts = {}) {
   const box = $('notices');
   if (opts.key) box.querySelectorAll(`[data-key="${CSS.escape(opts.key)}"]`).forEach((el) => el.remove());
@@ -233,6 +328,26 @@ export function notice(text: string, opts: NoticeOpts = {}) {
   box.append(el);
   while (box.childElementCount > 4) box.firstElementChild!.remove();
   window.setTimeout(() => el.remove(), opts.ttlMs ?? 4000);
+}
+
+/** Remove the notices with this key (a lasting notice whose reason is gone). */
+export function dropNotice(key: string) {
+  $('notices').querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach((el) => el.remove());
+}
+
+/** A person left the office: their ring, wave or knock notice (its buttons would do nothing now) goes, and one line says they left. */
+export function senderLeft(playerId: string, memberId: string | undefined, name: string) {
+  const box = $('notices');
+  const keys = [`ring:${playerId}`, `wave:${playerId}`];
+  if (memberId) keys.push(`knock:${memberId}`);
+  let removed = false;
+  for (const key of keys) {
+    box.querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach((el) => {
+      el.remove();
+      removed = true;
+    });
+  }
+  if (removed) notice(`${name} left`, { key: `left:${playerId}`, ttlMs: 4000 });
 }
 
 // ------------------------------------------------------------------ desks
@@ -344,14 +459,21 @@ export function showDeskCue(text: string | null, customize: (() => void) | null 
   cueCustomize = customize;
 }
 
+/** What the "press F" hint says now ("" while it is hidden); the page is written only when this changes. */
+let hintShown = '';
+
 /** Shows or hides the "press F" hint. */
 export function showDeskHint(deskId: string | null) {
-  const el = $('deskHint');
-  el.hidden = !deskId;
+  let text = '';
   if (deskId) {
     const owner = office?.desks.find((d) => d.id === deskId)?.owner;
-    el.textContent = owner ? `Press F: ${owner.name}'s desk` : 'Press F: free desk';
+    text = owner ? `Press F: ${owner.name}'s desk` : 'Press F: free desk';
   }
+  if (text === hintShown) return;
+  hintShown = text;
+  const el = $('deskHint');
+  el.hidden = !text;
+  if (text) el.textContent = text;
 }
 
 /** The "Desk" button and G key: go to your desk, or claim one if you have none. */
@@ -394,7 +516,7 @@ window.setInterval(() => {
 function renderDeskCard() {
   const card = $('deskCard');
   const desk = cardDesk ? deskById(cardDesk) : undefined;
-  card.hidden = !desk;
+  hudPanels.setCentre('deskCard', !!desk);
   if (!desk) return;
   const state = office?.desks.find((d) => d.id === desk.id);
   const me = deps.me();
@@ -534,7 +656,7 @@ function renderAdmin() {
   helperBox.onchange = () => deps.send({ t: 'admin', op: 'helper', enabled: helperBox.checked });
   helperLabel.append(document.createTextNode('Builders can ask the AI helper for a first draft '), helperBox);
   helper.append(Object.assign(document.createElement('b'), { textContent: 'Item helper' }), helperLabel);
-  if (unavailable) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'No service is set up on this server (set ITEM_AI_KEY and restart).' }));
+  if (unavailable) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'The item helper is switched off on this server.' }));
   else if (helperEnabled) helper.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'What builders type or upload for the helper is sent to the AI service set up on this server.' }));
   panel.append(helper);
 
@@ -562,7 +684,7 @@ function renderAdmin() {
   if (!restricted.length) {
     panel.append(Object.assign(document.createElement('div'), {
       className: 'sys',
-      textContent: 'No restricted areas. Set restricted: true on an area in shared/map.ts.',
+      textContent: 'No room is set to “Knock to enter” yet. A builder can tick it on a room.',
     }));
     return;
   }

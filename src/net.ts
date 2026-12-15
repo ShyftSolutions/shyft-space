@@ -7,6 +7,7 @@ export class Net {
   private ws: WebSocket | null = null;
   private join: ClientMsg | null = null;
   private retryMs = 500;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private handlerFailures = 0;
   private readonly random: () => number;
 
@@ -28,16 +29,54 @@ export class Net {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
+  /** Close the current socket and treat it as a lost connection now (the browser says the network is gone). */
+  drop() {
+    const ws = this.ws;
+    if (!ws) return;
+    this.lost(ws);
+    ws.close();
+  }
+
+  /**
+   * Reconnect now instead of waiting out the backoff (the network is back, or the page woke up).
+   * Does nothing while a socket is open or connecting.
+   */
+  checkNow() {
+    if (!this.join) return;
+    const ws = this.ws;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    if (ws) this.lost(ws); // closing or closed, but its close event has not arrived yet
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryMs = 500;
+    this.open();
+  }
+
+  /** One lost connection: tell the page once and plan the next try. A late close event of the same socket is ignored. */
+  private lost(ws: WebSocket) {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    this.onStatus(false);
+    // wait a random part (half to all) of the step so many clients don't reconnect together
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.open();
+    }, this.retryMs * (0.5 + 0.5 * this.random()));
+    this.retryMs = Math.min(this.retryMs * 2, 10000);
+  }
+
   private open() {
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return; // given up before it opened
       this.retryMs = 500;
       ws.send(JSON.stringify(this.join));
       this.onStatus(true);
     };
     ws.onmessage = (e) => {
+      if (this.ws !== ws) return; // a socket the page has given up delivers nothing more
       let msg: ServerMsg;
       try {
         msg = JSON.parse(e.data);
@@ -51,13 +90,6 @@ export class Net {
         console.error('net: handler failed for', msg?.t, err);
       }
     };
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.onStatus(false);
-      // wait a random part (half to all) of the step so many clients don't reconnect together
-      setTimeout(() => this.open(), this.retryMs * (0.5 + 0.5 * this.random()));
-      this.retryMs = Math.min(this.retryMs * 2, 10000);
-    };
+    ws.onclose = () => this.lost(ws);
   }
 }

@@ -5,6 +5,7 @@ import {
   type CareAction, type PetColor, type PetKind, type PlantKind,
 } from '../shared/pets';
 import type { ClientMsg } from '../shared/protocol';
+import { hudPanels } from './hudPanels';
 import { careLine, type PetsClient } from './pets';
 import { petCanvas, plantCanvas } from './pets-art';
 
@@ -42,27 +43,36 @@ export class PetsPanel {
   private summary: Summary = [];
   private error = '';
 
-  constructor(private root: HTMLElement, private pets: PetsClient, private d: PetsPanelDeps) {}
+  constructor(private root: HTMLElement, private pets: PetsClient, private d: PetsPanelDeps) {
+    // The panel shares the top-right spot with the others (src/hudPanels.ts), which owns whether it is open.
+    hudPanels.registerSide('pets', {
+      open: () => {
+        this.root.hidden = false;
+        this.error = '';
+        this.render();
+      },
+      close: () => {
+        this.root.hidden = true;
+        this.summary = []; // read once the panel has been seen
+        this.adding = false;
+      },
+    });
+  }
 
   get isOpen() {
-    return !this.root.hidden;
+    return hudPanels.isOpen('pets');
   }
 
   toggle() {
-    if (this.isOpen) this.close();
-    else this.show();
+    hudPanels.toggle('pets');
   }
 
   show() {
-    this.root.hidden = false;
-    this.error = '';
-    this.render();
+    hudPanels.open('pets');
   }
 
   close() {
-    this.root.hidden = true;
-    this.summary = []; // read once the panel has been seen
-    this.adding = false;
+    hudPanels.close('pets');
   }
 
   /** Something changed: redraw if open, without losing what is being typed. */

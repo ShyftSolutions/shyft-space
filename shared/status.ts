@@ -136,3 +136,12 @@ export function shownStatus(chosen: PlayerStatus, inMeeting: boolean, autoMeetin
   if (base.kind === 'available' && inMeeting && autoMeeting) return { kind: 'busy', preset: 'meeting', auto: true };
   return base;
 }
+
+/**
+ * The notice shown when someone's status keeps conversations away: "Sam is at lunch · back at 1 · 42 min left".
+ * Null when the status lets conversations through (Available, Busy, In a meeting).
+ */
+export function awayText(name: string, status: PlayerStatus, now: number): string | null {
+  if (!blocksConversations(status)) return null;
+  return [`${name} ${info(status).phrase}`, status.text, timeLeftText(status, now)].filter(Boolean).join(' · ');
+}

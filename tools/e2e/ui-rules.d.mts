@@ -1,6 +1,6 @@
 export type Level = 'BLOCKER' | 'MAJOR' | 'MINOR' | 'NOTE';
 export interface Box { x: number; y: number; w: number; h: number }
-export interface Piece { id: string; box: Box; fullScreen?: boolean; beneath?: boolean }
+export interface Piece { id: string; box: Box; fullScreen?: boolean; beneath?: boolean; source?: 'uicheck' }
 export interface Control { id: string; piece: string; box: Box; centreCovered?: boolean; partCovered?: boolean; coveredBy?: string }
 export interface MeasuredState {
   viewport: { w: number; h: number };
@@ -25,8 +25,10 @@ export function intersect(a: Box, b: Box): Box | null;
 export function overlapShare(a: Box, b: Box): number;
 export function gapBetween(a: Box, b: Box): number;
 export function offscreen(b: Box, vw: number, vh: number): { share: number; centre: boolean };
-export function isIntended(intended: [string, string, string?][] | undefined, a: string, b: string): boolean;
-export function judge(state: MeasuredState, intended?: [string, string, string?][]): Finding[];
+export interface IntendedWhen { when?: string }
+export type Intended = [string, string, string?, IntendedWhen?];
+export function isIntended(intended: Intended[] | undefined, a: string, b: string, matched?: Iterable<string>): boolean;
+export function judge(state: MeasuredState, intended?: Intended[], matched?: Iterable<string>): Finding[];
 export function findingKey(f: Pick<Finding, 'rule' | 'a' | 'b'>, windowName: string | undefined): string;
 export function groupFindings(list: (Finding & { window?: string; state?: string; picture?: string })[]): Group[];
 export type Known = Map<string, Level | null>;
@@ -38,3 +40,11 @@ export function failsRun(groups: Pick<Group, 'level'>[]): boolean;
 export function pairsOf<T>(ids: T[]): [T, T][];
 export const MAX_REENTRIES: number;
 export function afterPhaseEnd(strikes: number, added: number, max?: number): { strikes: number; giveUp: boolean };
+export interface HudNode { id: string; tagName: string; className?: unknown; dataset?: Record<string, string | undefined>; children: Iterable<HudNode> }
+export function hudPieces<T extends HudNode>(children: Iterable<T>, isFlash?: (el: T) => boolean): [T, string][];
+export type Rect4 = [number, number, number, number];
+export interface TilePoint { x: number; y: number }
+export function inRects(rects: Rect4[], p: TilePoint): boolean;
+export function walkableTilesNear(world: { w: number; h: number; block: ArrayLike<number> }, rects: Rect4[], target: TilePoint): TilePoint[];
+export interface CanvasBox extends Box { id: string }
+export function addCanvasPieces(state: MeasuredState, boxes: CanvasBox[] | null | undefined): MeasuredState;

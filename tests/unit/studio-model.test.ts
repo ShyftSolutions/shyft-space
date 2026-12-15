@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateItem } from '../../shared/items';
 import {
-  SHAPES, addPart, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
+  SHAPES, addPart, copyName, heightClampNote, partsLimitNote, deletePart, duplicatePart, mirrorPart, movePart, newDesign, problemsOf, reorderPart, resizePart, setBlocks,
   setFootprint, setGroup, setHang, setKind, setPart, setSeason,
 } from '../../src/studio/model';
 
@@ -166,5 +166,46 @@ describe('starting from existing furniture', () => {
     expect(problemsOf(d)).toEqual([]);
     expect(d.parts).toHaveLength(1);
     expect(d.parts[0]).toMatchObject({ w: 2, d: 1, h: 1 });
+  });
+});
+
+describe('naming a copy', () => {
+  it('adds (copy) so the catalog never shows two cards with one name', () => {
+    expect(copyName('Tall shelf', [])).toBe('Tall shelf (copy)');
+  });
+  it('numbers a copy of a copy against the names already taken', () => {
+    expect(copyName('X', [])).toBe('X (copy)');
+    expect(copyName('X (copy)', ['X (copy)'])).toBe('X (copy 2)');
+    expect(copyName('X (copy)', ['X (copy)', 'X (copy 2)'])).toBe('X (copy 3)');
+    expect(copyName('X (copy 2)', ['X', 'X (copy)', 'X (copy 2)'])).toBe('X (copy 3)');
+  });
+  it('fits the 32 letters a name may have, keeping the suffix', () => {
+    const long = 'A very long item name that goes on and on';
+    const n = copyName(long, []);
+    expect(n.length).toBeLessThanOrEqual(32);
+    expect(n.endsWith(' (copy)')).toBe(true);
+    const n2 = copyName(long, [n]);
+    expect(n2.length).toBeLessThanOrEqual(32);
+    expect(n2.endsWith(' (copy 2)')).toBe(true);
+    expect(n2).not.toBe(n);
+  });
+});
+
+describe('saying why a limit was hit', () => {
+  it('names the 24-part limit only when it is reached', () => {
+    let d = newDesign('floor');
+    expect(partsLimitNote(d)).toBe('');
+    while (d.parts.length < 24) d = addPart(d, 'box').design;
+    expect(partsLimitNote(d)).toBe('Limit reached: 24 parts');
+  });
+  it('says the height was kept when a part asked for more than the kind allows', () => {
+    const d = newDesign('floor');
+    expect(heightClampNote(d, { z: 0, h: 1.5 })).toBe('Height kept at 1');
+    expect(heightClampNote(d, { z: 0.8, h: 0.5 })).toBe('Height kept at 1');
+    expect(heightClampNote(d, { z: 0, h: 1 })).toBe('');
+  });
+  it('uses the lower limit of a desk item and says nothing for flat floor art', () => {
+    expect(heightClampNote(newDesign('deskitem'), { z: 0, h: 0.8 })).toBe('Height kept at 0.6');
+    expect(heightClampNote(newDesign('floorart'), { z: 0, h: 0.5 })).toBe('');
   });
 });

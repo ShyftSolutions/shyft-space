@@ -16,6 +16,10 @@ export interface StudioState {
   saveText: string;
   /** Whether a save changes an existing item (otherwise it makes a new one). */
   editing: boolean;
+  /** Whether this person may change the open item (their own, any for an admin, or one they just saved); true for a new design. */
+  canChange: boolean;
+  /** The name of whoever made the open item, when the list knows it. */
+  maker?: string;
   canUndo: boolean;
   canRedo: boolean;
   busy: boolean;
@@ -72,8 +76,28 @@ export class StudioPanel {
   /** What was typed for the helper, kept while the panel is redrawn. */
   private helperText = '';
   private helperImage: File | null = null;
+  /** The body (parts, previews, properties) is redrawn on every change; the bottom bar below it is built once and only updated,
+   *  so a button under the mouse is never replaced between mousedown and mouseup (the field blur redraws before the click lands). */
+  private body = el('div', { className: 'sbody' });
+  private bar: {
+    notes: HTMLElement; madeBy: HTMLElement; saveText: HTMLElement;
+    undo: HTMLButtonElement; redo: HTMLButtonElement; del: HTMLButtonElement; copy: HTMLButtonElement; save: HTMLButtonElement;
+  };
 
   constructor(private root: HTMLElement, private canvas3d: HTMLCanvasElement, private a: StudioApi) {
+    const notes = el('div');
+    const madeBy = el('div', { className: 'bnote', hidden: true });
+    const saveText = el('div', { className: 'bnote' });
+    const undo = button('Undo', a.undo);
+    const redo = button('Redo', a.redo);
+    const del = button('Delete item', a.remove_item, { className: 'quiet', hidden: true });
+    const copy = button('Save as copy', () => a.save(true), { title: 'Keep this as a new item and leave the original alone' });
+    const save = button('Save', () => a.save(false), { className: 'primary' });
+    const bottom = el('div', { className: 'sbottom' },
+      el('div', { className: 'snotes' }, madeBy, notes), saveText, undo, redo,
+      button('Discard', a.discard, { title: 'Start over with an empty design' }), del, copy, save, button('Close', a.close, { className: 'quiet' }));
+    this.bar = { notes, madeBy, saveText, undo, redo, del, copy, save };
+    this.root.replaceChildren(this.body, bottom);
     let drag: { px: number; py: number; part: number } | null = null;
     this.top.addEventListener('pointerdown', (e) => {
       const s = this.last;
@@ -117,6 +141,34 @@ export class StudioPanel {
     drawTopPreview(this.top.getContext('2d')!, d, selected);
   }
 
+  /**
+   * Updates only the permanent bottom bar: notes, who made the item, and which buttons show and which is the main one
+   * (see `studioButtons`). Touches no field of the body, so it is safe while someone is typing.
+   */
+  updateBar(s: StudioState) {
+    const b = m.studioButtons({ editing: s.editing, canChange: s.canChange, busy: s.busy, codes: s.codes, maker: s.maker });
+    const notes: HTMLElement[] = [];
+    if (s.fromHelper) notes.push(el('div', { className: 'bnote', textContent: 'A first draft from the helper. Check it and change what you like.' }));
+    for (const p of s.problems) notes.push(el('div', { className: 'bwarn', textContent: p }));
+    for (const n of s.notes) notes.push(el('div', { className: 'bnote', textContent: n }));
+    const bar = this.bar;
+    bar.notes.replaceChildren(...notes);
+    bar.madeBy.textContent = b.madeBy ?? '';
+    bar.madeBy.hidden = b.madeBy === null;
+    bar.saveText.textContent = s.saveText;
+    bar.undo.disabled = !s.canUndo;
+    bar.redo.disabled = !s.canRedo;
+    const set = (btn: HTMLButtonElement, rule: m.ButtonRule) => {
+      btn.hidden = !rule.shown;
+      btn.disabled = !rule.enabled;
+      btn.classList.toggle('primary', rule.primary);
+    };
+    set(bar.save, b.save);
+    bar.save.textContent = b.saveLabel;
+    set(bar.copy, b.copy);
+    set(bar.del, b.delete);
+  }
+
   render(s: StudioState) {
     this.last = s;
     const a = this.a;
@@ -130,6 +182,8 @@ export class StudioPanel {
     const shapes = el('div', { className: 'sshapes' });
     for (const shape of m.SHAPES) shapes.append(button(`+ ${SHAPE_NAMES[shape]}`, () => a.addPart(shape), { disabled: d.parts.length >= MAX_PARTS }));
     left.append(shapes);
+    const limit = m.partsLimitNote(d);
+    if (limit) left.append(el('div', { className: 'bnote', textContent: limit }));
     const list = el('ol', { className: 'slist' });
     d.parts.forEach((p, i) => {
       const li = el('li');
@@ -229,24 +283,8 @@ export class StudioPanel {
       field('Color', input('color', { type: 'color', value: sel.color }, (v) => a.setPart({ color: v })));
     }
 
-    // Bottom: what is wrong, the limits, and the buttons.
-    const notes = el('div', { className: 'snotes' });
-    if (s.fromHelper) notes.append(el('div', { className: 'bnote', textContent: 'A first draft from the helper. Check it and change what you like.' }));
-    for (const p of s.problems) notes.append(el('div', { className: 'bwarn', textContent: p }));
-    for (const n of s.notes) notes.append(el('div', { className: 'bnote', textContent: n }));
-    const bottom = el('div', { className: 'sbottom' },
-      notes,
-      el('div', { className: 'bnote', textContent: s.saveText }),
-      button('Undo', a.undo, { disabled: !s.canUndo }),
-      button('Redo', a.redo, { disabled: !s.canRedo }),
-      button('Discard', a.discard, { title: 'Start over with an empty design' }),
-      s.editing ? button('Delete item', a.remove_item, { className: 'quiet' }) : el('span'),
-      button('Save as copy', () => a.save(true), { disabled: s.busy || s.codes.length > 0 || !s.editing, title: 'Keep this as a new item and leave the original alone' }),
-      button(s.editing ? 'Save changes' : 'Save', () => a.save(false), { disabled: s.busy || s.codes.length > 0, className: 'primary' }),
-      button('Close', a.close, { className: 'quiet' }),
-    );
-
-    this.root.replaceChildren(el('div', { className: 'sbody' }, left, middle, right), bottom);
+    this.body.replaceChildren(left, middle, right);
+    this.updateBar(s);
     if (this.focusKey) (this.root.querySelector(`[data-key="${this.focusKey}"]`) as HTMLElement | null)?.focus();
   }
 }

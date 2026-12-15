@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  afterPhaseEnd, failsRun, findingKey, gapBetween, groupFindings, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown,
+  addCanvasPieces, afterPhaseEnd, failsRun, findingKey, hudPieces, gapBetween, groupFindings, inRects, intersect, isIntended, judge, offscreen, overlapShare, pairsOf, parseKnown, splitKnown, walkableTilesNear,
   type MeasuredState,
 } from '../../tools/e2e/ui-rules.mjs';
 
@@ -46,6 +46,24 @@ describe('judge: pieces', () => {
     expect(judge(state({ pieces: [a, { id: '#b', box: box(105, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
     expect(judge(state({ pieces: [a, { id: '#b', box: box(108, 0, 100, 100) }] }))).toEqual([]);
   });
+  it('does not call a gap of 7.99 px close (rounding), but 7 px and 4 px are', () => {
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107.99, 0, 100, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107.5, 0, 100, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(104, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
+  });
+  it('does not call a piece flush with the page edge sticking out, whatever the fractions', () => {
+    expect(judge(state({ pieces: [{ id: '#a', box: box(33.3, 10.1, 966.7, 100.3) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [{ id: '#a', box: box(960.4, 0, 40, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [{ id: '#a', box: box(-0.4, -0.3, 100, 100) }] }))).toEqual([]);
+  });
+  it('reports a piece 1 px over the page edge as MINOR and one 30% off as MAJOR', () => {
+    const one = judge(state({ pieces: [{ id: '#a', box: box(961, 0, 40, 100) }] }));
+    expect(one).toHaveLength(1);
+    expect(one[0]).toMatchObject({ level: 'MINOR', rule: 'offscreen-piece' });
+    const big = judge(state({ pieces: [{ id: '#a', box: box(930, 0, 100, 100) }] }));
+    expect(big[0]).toMatchObject({ level: 'MAJOR', rule: 'offscreen-piece' });
+  });
   it('lets a listed intended overlap through, in either order', () => {
     const s = state({ pieces: [a, { id: '#b', box: box(50, 0, 100, 100) }] });
     expect(judge(s, [['#b', '#a', 'the card sits on the panel on purpose']])).toEqual([]);
@@ -54,6 +72,44 @@ describe('judge: pieces', () => {
   it('reports a piece that sticks out of the page', () => {
     const f = judge(state({ pieces: [{ id: '#a', box: box(950, 0, 100, 100) }] }));
     expect(f[0]).toMatchObject({ level: 'MAJOR', rule: 'offscreen-piece' });
+  });
+});
+
+describe('judge: intended pairs that apply only when flagged', () => {
+  const FLAG = 'body[data-centre-over]';
+  const intended: [string, string, string, { when: string }][] = [['#q', '#p', 'the card sits over the panel on purpose', { when: FLAG }]];
+  const piece = { id: '#p', box: box(100, 100, 200, 100) };
+  const over = { id: '#q', box: box(150, 100, 200, 100) };
+  const ctl = (extra: object) => ({ id: '#p > Go', piece: '#p', box: box(120, 120, 60, 30), ...extra });
+  const covered = (extra: object, ...rest: [string[]?]) => judge(state({ pieces: [piece, over], pairTop: { '#p|#q': '#q' }, controls: [ctl(extra)] }), intended, ...rest);
+
+  it('gives no overlap finding for an intended pair once its flag matched, and a finding without it', () => {
+    const s = state({ pieces: [piece, over], pairTop: { '#p|#q': '#q' } });
+    expect(judge(s, intended, [FLAG])).toEqual([]);
+    expect(judge(s, intended, [])).toMatchObject([{ rule: 'overlap' }]);
+    expect(judge(s, intended)).toMatchObject([{ rule: 'overlap' }]);
+    expect(judge(s, intended, ['body[data-other]'])).toMatchObject([{ rule: 'overlap' }]);
+  });
+  it('gives no covered-center or covered-part finding for an intended pair once flagged', () => {
+    expect(covered({ centreCovered: true, coveredBy: '#q' }, [FLAG]).filter((f) => f.rule.startsWith('covered'))).toEqual([]);
+    expect(covered({ partCovered: true, coveredBy: '#q' }, [FLAG]).filter((f) => f.rule.startsWith('covered'))).toEqual([]);
+  });
+  it('is a BLOCKER (or MAJOR) as today without the flag', () => {
+    expect(covered({ centreCovered: true, coveredBy: '#q' }).find((f) => f.rule === 'covered-center')).toMatchObject({ level: 'BLOCKER', a: '#q', b: '#p' });
+    expect(covered({ partCovered: true, coveredBy: '#q' }).find((f) => f.rule === 'covered-part')).toMatchObject({ level: 'MAJOR' });
+  });
+  it('still reports a control covered by a piece that is not intended', () => {
+    const f = judge(state({ pieces: [piece, over, { id: '#z', box: box(110, 100, 100, 100) }], controls: [ctl({ centreCovered: true, coveredBy: '#z' })] }), intended, [FLAG]);
+    expect(f.find((x) => x.rule === 'covered-center')).toMatchObject({ level: 'BLOCKER', a: '#z', b: '#p' });
+  });
+  it('lets an entry without a `when` apply to controls too, as before', () => {
+    const f = judge(state({ pieces: [piece, over], controls: [ctl({ centreCovered: true, coveredBy: '#q' })] }), [['#q', '#p', 'on purpose']]);
+    expect(f.filter((x) => x.rule === 'covered-center')).toEqual([]);
+  });
+  it('isIntended honours the flag', () => {
+    expect(isIntended(intended, '#p', '#q', [FLAG])).toBe(true);
+    expect(isIntended(intended, '#p', '#q', new Set([FLAG]))).toBe(true);
+    expect(isIntended(intended, '#p', '#q')).toBe(false);
   });
 });
 
@@ -156,5 +212,100 @@ describe('afterPhaseEnd', () => {
     expect(afterPhaseEnd(0, 0)).toEqual({ strikes: 1, giveUp: false });
     expect(afterPhaseEnd(1, 0)).toEqual({ strikes: 2, giveUp: false });
     expect(afterPhaseEnd(2, 0)).toEqual({ strikes: 3, giveUp: true });
+  });
+});
+
+describe('hud pieces (zones are not pieces)', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[]; flash?: boolean };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
+  const zone = (name: string, children: N[]): N => el('', children, { dataset: { hudZone: name } });
+  const ids = (kids: N[]) => hudPieces(kids, (k: N) => !!k.flash).map(([, id]) => id);
+
+  it('lists a flat overlay with the ids the elements have', () => {
+    const kids = [
+      el('placeChip'),
+      el('viewToggle'),
+      el('minimap'),
+      el('notices', [el(''), el('')]),
+      el('arenaHud', [el('ahCross'), el('', [], { className: 'ahTop big' }), el('flash', [], { flash: true })]),
+      el('', [], { tagName: 'SECTION' }),
+    ];
+    expect(ids(kids)).toEqual(['#placeChip', '#viewToggle', '#minimap', 'notice#1', 'notice#2', '#arenaHud>#ahCross', '#arenaHud>.ahTop', 'section']);
+  });
+
+  it('looks inside zones, nested ones too, and keeps the same ids', () => {
+    const kids = [
+      zone('top-left', [el('placeChip'), el('people')]),
+      zone('top-right', [el('viewToggle'), el('minimap'), zone('side', [el('statusPanel')])]),
+      zone('bar', [el('bar')]),
+      zone('bottom', [zone('bottom-right', [el('notices', [el('')]), el('keysCard')])]),
+      el('arenaHud', [el('ahCross')]),
+    ];
+    expect(ids(kids)).toEqual(['#placeChip', '#people', '#viewToggle', '#minimap', '#statusPanel', '#bar', 'notice#1', '#keysCard', '#arenaHud>#ahCross']);
+  });
+
+  it('measures the hint line\'s hints, not the line (it is a wrapper like a zone)', () => {
+    const kids = [zone('bottom', [zone('bottom-centre', [el('hintLine', [el('deskHint'), el('deskCue'), el('lockHint')])])])];
+    expect(ids(kids)).toEqual(['#deskHint', '#deskCue', '#lockHint']);
+  });
+
+  it('leaves out the screen-reader-only live line', () => {
+    const kids = [zone('top-left', [el('placeChip'), el('placeLive', [], { className: 'sr' }), el('people')])];
+    expect(ids(kids)).toEqual(['#placeChip', '#people']);
+  });
+});
+
+describe('hud pieces without an id inside a zone', () => {
+  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[] };
+  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
+  it('names it by its first class, not its tag', () => {
+    const zone = el('', [el('', [], { className: 'ahBottom wide' }), el('people')], { dataset: { hudZone: 'bottom' } });
+    expect(hudPieces([zone, el('', [], { tagName: 'SECTION' })], () => false).map(([, id]) => id)).toEqual(['.ahBottom', '#people', 'section']);
+  });
+});
+
+describe('room targets', () => {
+  // a 6x4 world; the room is x 1..5, y 1..3; a table blocks the middle tiles (3,1) and (3,2)
+  const world = { w: 6, h: 4, block: new Uint8Array(24) };
+  world.block[1 * 6 + 3] = 1; world.block[2 * 6 + 3] = 1;
+  it('skips blocked tiles and returns the nearest free one first', () => {
+    const t = walkableTilesNear(world, [[1, 1, 5, 3]], { x: 3.5, y: 1.5 });
+    expect(t[0]).toEqual({ x: 2.5, y: 1.5 });
+    expect(t.some((p) => p.x === 3.5 && (p.y === 1.5 || p.y === 2.5))).toBe(false);
+    expect(t).toHaveLength(6);
+  });
+  it('stays inside the room and the world, and is empty when nothing is free', () => {
+    expect(walkableTilesNear(world, [[0, 0, 1, 1]], { x: 0, y: 0 })).toEqual([{ x: 0.5, y: 0.5 }]);
+    expect(walkableTilesNear({ w: 2, h: 2, block: new Uint8Array([1, 1, 1, 1]) }, [[0, 0, 2, 2]], { x: 1, y: 1 })).toEqual([]);
+  });
+  it('says whether a point is inside any rect', () => {
+    expect(inRects([[1, 1, 3, 3], [5, 5, 6, 6]], { x: 5.5, y: 5.5 })).toBe(true);
+    expect(inRects([[1, 1, 3, 3]], { x: 3, y: 2 })).toBe(false);
+  });
+});
+
+describe('canvas boxes', () => {
+  const page = () => state({ pieces: [{ id: '#viewToggle', box: box(800, 10, 150, 40) }, { id: '#chat', box: box(10, 500, 300, 90) }], pairTop: {} });
+
+  it('adds what the page publishes (the room label), always under the page', () => {
+    const s = page();
+    s.pieces.push({ id: '#placeChip', box: box(380, 290, 200, 40) });
+    addCanvasPieces(s, [{ id: 'mapLabel', x: 400, y: 300, w: 80, h: 20 }]);
+    expect(s.pieces.slice(3)).toEqual([{ id: 'mapLabel', box: box(400, 300, 80, 20), fullScreen: false, beneath: false, source: 'uicheck' }]);
+    expect(s.pairTop).toEqual({ '#placeChip|mapLabel': '#placeChip' });
+  });
+
+  it('adds nothing without boxes (the small map is a page element now, measured as #minimap)', () => {
+    const s = page();
+    addCanvasPieces(s, null);
+    addCanvasPieces(s, []);
+    expect(s.pieces).toHaveLength(2);
+    expect(s.pairTop).toEqual({});
+  });
+
+  it('ignores pieces under a full-screen screen', () => {
+    const s = state({ pieces: [{ id: '#bar', box: box(300, 500, 400, 56), beneath: true }], pairTop: {} });
+    addCanvasPieces(s, [{ id: 'mapLabel', x: 400, y: 510, w: 80, h: 20 }]);
+    expect(s.pairTop).toEqual({});
   });
 });

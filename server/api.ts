@@ -286,7 +286,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       return reply(res, 200, { rev });
     }
 
-    if (route === 'GET /api/items') return reply(res, 200, { items: ctx.items.list() as unknown as Json, older: ctx.items.olderList() as unknown as Json });
+    if (route === 'GET /api/items') return reply(res, 200, { items: ctx.items.listFor(who.memberId) as unknown as Json, older: ctx.items.olderList() as unknown as Json });
 
     if (route === 'POST /api/items') {
       requireBuilder(ctx, who);

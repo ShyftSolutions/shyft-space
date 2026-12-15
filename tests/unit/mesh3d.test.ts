@@ -138,6 +138,7 @@ describe('desk items and wall decor in first person', () => {
   it('hangs a poster against the face of its wall, facing out of the room, at its hang height', () => {
     // The top wall (y = 0) faces south into the room; the bottom wall (y = 11) faces north; the left wall (x = 0) faces east; the right (x = 15) west.
     const south = worldMeshes(compile([{ id: 'p', kind: 'item:poster', x: 5, y: 0, rot: 0, wall: 's' }]))[0];
+    expect(south.litAt).toEqual({ x: 5.5, y: 1 }); // lit like the wall face it hangs on
     const front = south.faces.find((f) => f.n.y === 1)!; // the face people see points south
     expect(front.pts[0].y).toBeGreaterThan(1); // beyond the wall's south edge (y = 1)
     expect(front.pts[0].y).toBeLessThan(1.3);

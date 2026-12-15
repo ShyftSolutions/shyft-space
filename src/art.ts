@@ -69,7 +69,7 @@ export interface Avatar {
 }
 
 /** Adds a one-pixel dark outline around everything that was drawn. */
-function outline(c: HTMLCanvasElement): HTMLCanvasElement {
+export function outline(c: HTMLCanvasElement): HTMLCanvasElement {
   const [out, octx] = makeCanvas(c.width, c.height);
   const img = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
   const src = new Uint32Array(img.data.buffer);

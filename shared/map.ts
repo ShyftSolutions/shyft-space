@@ -191,22 +191,24 @@ export function nearestFreeTile(x: number, y: number, occupied: ReadonlySet<stri
   return { x: SPAWN.x, y: SPAWN.y };
 }
 
-const RADIUS = 0.28;
+/** Half the width of a body's collision box, in tiles. */
+export const BODY_RADIUS = 0.28;
 
-function boxHits(x: number, y: number): boolean {
+/** True when a body centred at (x, y) overlaps a wall or blocking furniture. The one body test every mover uses. */
+export function bodyBlocked(x: number, y: number): boolean {
   return (
-    isBlocking(Math.floor(x - RADIUS), Math.floor(y - RADIUS)) ||
-    isBlocking(Math.floor(x + RADIUS), Math.floor(y - RADIUS)) ||
-    isBlocking(Math.floor(x - RADIUS), Math.floor(y + RADIUS)) ||
-    isBlocking(Math.floor(x + RADIUS), Math.floor(y + RADIUS))
+    isBlocking(Math.floor(x - BODY_RADIUS), Math.floor(y - BODY_RADIUS)) ||
+    isBlocking(Math.floor(x + BODY_RADIUS), Math.floor(y - BODY_RADIUS)) ||
+    isBlocking(Math.floor(x - BODY_RADIUS), Math.floor(y + BODY_RADIUS)) ||
+    isBlocking(Math.floor(x + BODY_RADIUS), Math.floor(y + BODY_RADIUS))
   );
 }
 
 /** Moves a body by (dx, dy), sliding along walls and furniture. */
 export function moveWithCollision(x: number, y: number, dx: number, dy: number) {
   let nx = x + dx;
-  if (boxHits(nx, y)) nx = x;
+  if (bodyBlocked(nx, y)) nx = x;
   let ny = y + dy;
-  if (boxHits(nx, ny)) ny = y;
+  if (bodyBlocked(nx, ny)) ny = y;
   return { x: nx, y: ny };
 }

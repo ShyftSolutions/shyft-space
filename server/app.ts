@@ -12,10 +12,10 @@ import {
 import { compileWorld } from '../shared/world';
 import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ServerMsg } from '../shared/protocol';
 import { isMemberId, isUuid } from '../shared/member';
-import { positionContext } from '../shared/proximity';
+import { LINK_DWELL_MS, positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
-import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
+import { awayText, cleanStatus, devicesOff, shownStatus } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
 import { who } from './log-format';
@@ -70,6 +70,10 @@ export interface ServerOptions {
    * (the first at once, the rest together at the end of the window). Default 50; 0 recomputes on every one.
    */
   linkCoalesceMs?: number;
+  /** How long a new open-floor pair waits before it links. Default `LINK_DWELL_MS`; 0 links at once, as before. */
+  linkDwellMs?: number;
+  /** The link rules' clock, in ms; tests drive it. Default `performance.now`. */
+  linkNow?: () => number;
   /** Most custom-object uploads one member may make in a minute. Default 10. */
   uploadsPerMinute?: number;
   /** Least time between one member's publishes. Default 2 s. */
@@ -155,6 +159,7 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 /**
@@ -600,6 +605,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
     coalesceMs: opts.linkCoalesceMs ?? 50,
+    dwellMs: opts.linkDwellMs ?? LINK_DWELL_MS,
+    now: opts.linkNow,
   });
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
@@ -965,9 +972,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** Tells the sender of a ring or wave when the target's status keeps conversations away ("Sam is at lunch · back at 1"). */
   function tellAway(ws: WebSocket, target: Conn) {
-    const st = target.p.status;
-    if (!blocksConversations(st)) return;
-    const text = [`${target.p.name} ${STATUS_PRESETS[statusId(st)].phrase}`, st.text, timeLeftText(st, Date.now())].filter(Boolean).join(' · ');
+    const text = awayText(target.p.name, target.p.status, Date.now());
+    if (text === null) return;
     send(ws, { t: 'notify', kind: 'awayInfo', from: target.p.id, text });
   }
 
@@ -1279,6 +1285,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           office.save();
         }
         if (!msg.enabled) arena.shutdown();
+        broadcast(arena.summary()); // everyone's Arena panel shows the switch, with or without a match
         for (const o of conns.values()) sendAdminState(o);
       } else if (msg.op === 'areaAllowed' && areaById(String(msg.areaId)) && Array.isArray(msg.memberIds)) {
         const ids = msg.memberIds.filter(isUuid).slice(0, 200);
@@ -1434,6 +1441,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!within('arena', me.id)) return;
       const fail = (text: string | null) => text && send(ws, { t: 'notify', kind: 'error', text });
       if (msg.op === 'start' || msg.op === 'join') {
+        // A refused start or join changes nothing: asked before the share is touched.
+        const no = arena.refusal(msg.op, me.id);
+        if (no) return void fail(no);
         // Joining stops a screen share first: the share cannot go on inside a match.
         if (shares.stop(me.id)) {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
