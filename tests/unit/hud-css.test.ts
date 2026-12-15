@@ -111,7 +111,7 @@ function mediaBlocks(text: string): string[] {
 }
 
 describe('the zones place the pieces; no special case does', () => {
-  const placed = ['#zone', '#areaBanner', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#keysCard', '#bar'];
+  const placed = ['#placeChip', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#keysCard', '#bar'];
   const placing = /(^|[;\s{])(top|right|bottom|left|inset|max-height)\s*:/;
   const mentions = (selector: string) =>
     selector.split(',').some((part) => placed.some((id) => new RegExp(`${id}(?![\\w-])`).test(part)));
@@ -185,8 +185,8 @@ describe('the overlay markup (index.html)', () => {
       return html.slice(start, next < 0 ? html.length : next);
     };
     const pills = zoneOf('pills');
-    for (const id of ['zone', 'areaBanner', 'arenaBanner', 'deskCue']) expect(pills, id).toContain(`id="${id}"`);
-    expect(at('id="zone"')).toBeLessThan(at('id="areaBanner"'));
+    for (const id of ['arenaBanner', 'deskCue']) expect(pills, id).toContain(`id="${id}"`);
+    expect(html).not.toMatch(/id="(zone|areaBanner)"/); // the place chip took their place
     expect(zoneOf('call')).toContain('id="callPanel"');
     expect(zoneOf('call')).toContain('id="shareStage"');
     const centre = html.slice(at('data-hud-zone="centre"'), at('id="join"'));

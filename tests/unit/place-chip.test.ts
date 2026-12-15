@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { OPEN_FLOOR_NAME, placeChipText } from '../../src/hudText';
 
@@ -41,5 +43,88 @@ describe('placeChipText', () => {
     expect(at({ others: -2 }).count).toBe('Just you');
     expect(at({ others: Number.NaN }).count).toBe('Just you');
     expect(at({ others: 29.9 }).count).toBe('30 in the office');
+  });
+});
+
+// ---- The chip in the page (index.html, src/style.css, src/main.ts, src/office-ui.ts, src/hudZones.ts) ----
+const root = path.resolve(__dirname, '../..');
+const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+const html = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
+const css = read('src/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const main = read('src/main.ts');
+const rule = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
+const tag = (id: string) => new RegExp(`<[a-z]+[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] ?? '';
+
+describe('the place chip markup', () => {
+  it('is a button at the top left that names itself, opens the people list and says whether it is open', () => {
+    const t = tag('placeChip');
+    expect(t).toMatch(/^<button\b/);
+    expect(t).toMatch(/type="button"/);
+    expect(t).toMatch(/aria-expanded="false"/);
+    expect(t).toMatch(/aria-controls="people"/);
+    expect(t).toMatch(/aria-label="[^"]+"/);
+    expect(t).not.toMatch(/\btitle=/);
+    const zone = html.slice(html.indexOf('data-hud-zone="top-left"'), html.indexOf('data-hud-zone="top-right"'));
+    expect(zone.indexOf('id="placeChip"')).toBeGreaterThan(-1);
+    expect(zone.indexOf('id="placeChip"')).toBeLessThan(zone.indexOf('id="people"'));
+  });
+
+  it('keeps the people list closed until the chip is used (Q5: one flag, `hidden` here and `peopleOpen = false` in the code)', () => {
+    expect(tag('people')).toMatch(/\bhidden\b/);
+    expect(read('src/office-ui.ts')).toMatch(/let peopleOpen = false;/);
+  });
+
+  it('has the area name, the lock with "Private", the faces and the count as its parts', () => {
+    const chip = html.slice(html.indexOf('id="placeChip"'), html.indexOf('</button>', html.indexOf('id="placeChip"')));
+    for (const part of ['chipIcon', 'chipName', 'chipLock', 'chipFaces', 'chipCount']) expect(chip, part).toContain(`class="${part}"`);
+    expect(chip).toMatch(/class="chipLock"[^>]*hidden/);
+  });
+
+  it('announces a change of place politely, and the old area pills are gone', () => {
+    expect(tag('placeLive')).toMatch(/aria-live="polite"/);
+    for (const gone of ['id="zone"', 'id="areaBanner"']) expect(html, gone).not.toContain(gone);
+    expect(read('src/office-ui.ts')).not.toMatch(/areaBanner/);
+    expect(main).not.toMatch(/\$\('zone'\)/);
+  });
+});
+
+describe('the place chip styles', () => {
+  it('ends a long place name in an ellipsis and keeps the count whole', () => {
+    const name = rule('#placeChip .chipName');
+    expect(name).toMatch(/overflow\s*:\s*hidden/);
+    expect(name).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(name).toMatch(/min-width\s*:\s*0/);
+    expect(rule('#placeChip .chipCount')).toMatch(/flex\s*:\s*none/);
+    expect(rule('#placeChip')).toMatch(/max-width\s*:/);
+  });
+
+  it('rings a keyboard-focused chip and marks an open one in the soft accent', () => {
+    expect(rule('#placeChip:focus-visible')).toMatch(/outline\s*:\s*2px solid var\(--accent-soft\)/);
+    expect(rule('#placeChip[aria-expanded="true"]')).toMatch(/var\(--accent-soft\)/);
+  });
+
+  it('lets the open people list scroll inside the room the zone leaves', () => {
+    expect(rule('#people')).toMatch(/overflow\s*:\s*auto/);
+    expect(rule('#people')).toMatch(/min-height\s*:\s*0/);
+  });
+});
+
+describe('the place chip in src/main.ts and src/hudZones.ts', () => {
+  it('Esc closes the open list and puts the focus back on the chip', () => {
+    expect(main).toMatch(/e\.key === 'Escape' && isPeopleOpen\(\)[\s\S]{0,160}placeChip/);
+    expect(main).toMatch(/function hudOverlayOpen\(\)[\s\S]{0,260}isPeopleOpen\(\)/); // an open list is "something open": Esc closes it before it blurs the chip
+  });
+  it('a click on the chip leaves no focus on it; a key press does', () => {
+    expect(read('src/office-ui.ts')).toMatch(/placeChip[\s\S]{0,400}e\.detail > 0/);
+  });
+  it('the layout reads the chip and the list as what stands at the top left', () => {
+    const zones = read('src/hudZones.ts');
+    expect(zones).toMatch(/byId\('placeChip'\)/);
+    expect(main).toMatch(/for \(const id of \[[^\]]*'placeChip'[^\]]*\]\) observer\.observe/);
+  });
+  it('writes the chip from placeChipText and only when it changed', () => {
+    const ui = read('src/office-ui.ts');
+    expect(ui).toMatch(/placeChipText\(/);
+    expect(ui).toMatch(/if \(key === chipKey && sameFaces\) return;/);
   });
 });

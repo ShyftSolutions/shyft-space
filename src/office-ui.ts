@@ -1,5 +1,5 @@
 import { AREAS, DESK_PODS, areaAt, areaById, deskAt, deskById, tileAt, type Area } from '../shared/map';
-import type { ClientMsg, OfficeSnapshot, ServerMsg, ViewMode } from '../shared/protocol';
+import type { ClientMsg, OfficeSnapshot, ServerMsg } from '../shared/protocol';
 import { deskViewOn, setDeskViewOn } from './desk-presence';
 import { hudPanels } from './hudPanels';
 import { session } from './session';
@@ -7,6 +7,7 @@ import { helperStatus, onHelperStatus } from './studio/helper-ui';
 import { OFFLINE_COLOR, statusColor } from './types';
 import { statusBadge } from './status-badge';
 import { statusIcon, timeLeftText } from '../shared/status';
+import { placeChipText, type PlaceChipInput } from './hudText';
 
 /** The few things this module needs from the rest of the client. */
 export interface OfficeUiDeps {
@@ -51,6 +52,7 @@ export function initOfficeUi(d: OfficeUiDeps) {
     },
   });
   hudPanels.registerCentre('deskCard', 'deskCard', () => closeDeskCard());
+  initPlaceChip();
   // A click with the mouse leaves no focus on the button (the keys go back to the game); a key press (Enter, Space) keeps it (rule F1).
   btn.onclick = (e) => {
     hudPanels.toggle('admin');
@@ -60,6 +62,71 @@ export function initOfficeUi(d: OfficeUiDeps) {
     claimOrWalk();
     if (e.detail > 0) (e.currentTarget as HTMLElement).blur();
   };
+}
+
+// ------------------------------------------------------------ the place chip and the people list
+
+/** Whether the people list under the chip is open. It starts closed (ui-redesign Q5). */
+let peopleOpen = false;
+let chipKey = '';
+let chipSaid = '';
+let chipFaces: HTMLCanvasElement[] = [];
+
+/** The people list is open (Esc closes it first). */
+export const isPeopleOpen = () => peopleOpen;
+
+/** Opens or closes the people list under the chip; the chip says which in aria-expanded. */
+export function setPeopleOpen(open: boolean) {
+  if (open === peopleOpen) return;
+  peopleOpen = open;
+  $('people').hidden = !open;
+  $('placeChip').setAttribute('aria-expanded', String(open));
+}
+
+function initPlaceChip() {
+  const chip = $<HTMLButtonElement>('placeChip');
+  // Click, Enter or Space opens and closes the list. A click with the mouse leaves no focus on the chip (the keys go back to the game); a key press keeps it.
+  chip.onclick = (e) => {
+    setPeopleOpen(!peopleOpen);
+    if (e.detail > 0) chip.blur();
+  };
+}
+
+/**
+ * Writes where you are and who is here into the chip: the place, "Private" with a lock where the room is private (both views), a few small faces
+ * and the count. Touches the page only when what it shows changed; the place is also said once, politely, for screen readers.
+ */
+export function setPlaceChip(input: PlaceChipInput, faces: HTMLCanvasElement[] = []) {
+  const t = placeChipText(input);
+  const key = `${t.label}|${faces.length}`;
+  const sameFaces = faces.length === chipFaces.length && faces.every((f, i) => f === chipFaces[i]);
+  if (key === chipKey && sameFaces) return;
+  const chip = $('placeChip');
+  if (key !== chipKey) {
+    chipKey = key;
+    chip.setAttribute('aria-label', t.label);
+    chip.querySelector('.chipName')!.textContent = t.name;
+    chip.querySelector<HTMLElement>('.chipLock')!.hidden = !t.privateMark;
+    chip.querySelector('.chipCount')!.textContent = t.count;
+    const said = [t.name, t.privateMark].filter(Boolean).join(', ');
+    if (said !== chipSaid) {
+      chipSaid = said;
+      $('placeLive').textContent = said;
+    }
+  }
+  if (!sameFaces) {
+    chipFaces = faces;
+    chip.querySelector('.chipFaces')!.replaceChildren(...faces.map((src) => {
+      const c = Object.assign(document.createElement('canvas'), { width: 24, height: 24 });
+      const g = c.getContext('2d');
+      if (g) {
+        g.imageSmoothingEnabled = false;
+        const side = Math.round(src.width * 0.7);
+        g.drawImage(src, Math.round((src.width - side) / 2), Math.round(src.height * 0.04), side, side, 0, 0, c.width, c.height);
+      }
+      return c;
+    }));
+  }
 }
 
 /** Called once `welcome` arrives, so admin-only controls appear for admins. */
@@ -126,16 +193,11 @@ export function predictEntry(fx: number, fy: number, tx: number, ty: number): Re
 // -------------------------------------------------------- per-frame updates
 
 /** Call a few times a second with the private area the player is in, if any. */
-export function updateArea(area: Area | null, mode: ViewMode) {
+export function updateArea(area: Area | null) {
   if (lastPrivateArea !== undefined && area?.id !== lastPrivateArea && area) {
     notice(`You have entered ${area.name}`, { key: 'entered', ttlMs: 3000 });
   }
   lastPrivateArea = area?.id ?? null;
-
-  // Top-down view draws the label on the map; first-person has no map, so a banner shows it instead.
-  const banner = $('areaBanner');
-  banner.hidden = !(mode === '3d' && area);
-  if (area) banner.textContent = areaLabel(area);
 }
 
 // -------------------------------------------------------------- server events

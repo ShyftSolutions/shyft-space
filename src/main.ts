@@ -16,7 +16,7 @@ import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
   areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
-  onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
+  isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
 import { session } from './session';
@@ -302,7 +302,7 @@ function dropHudFocus() {
 }
 /** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
 function hudOverlayOpen(): boolean {
-  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || !keysCard.hidden || selfLarge || shareStage.penOn || !!pets.menuFor;
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || selfLarge || shareStage.penOn || !!pets.menuFor;
 }
 
 window.addEventListener('keydown', (e) => {
@@ -412,6 +412,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && deskCardOpen()) {
     closeDeskCard();
+    return;
+  }
+  // The people list closes with Esc, and the focus goes back to the place chip.
+  if (e.key === 'Escape' && isPeopleOpen()) {
+    setPeopleOpen(false);
+    $('placeChip').focus({ preventScroll: true });
     return;
   }
   // The keys card closes with Esc, and the focus goes back to the Keys button.
@@ -665,6 +671,9 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   joinMsg.avatar = next.avatar;
 };
 
+// The place chip's pictures (its text is written by src/office-ui.ts setPlaceChip).
+$('placeChip').querySelector('.chipIcon')!.innerHTML = icon('place');
+$('placeChip').querySelector('.chipLock')!.innerHTML = `${icon('lock')}<span>Private</span>`;
 // The pictures of the bar's buttons (the Status button gets your own picture from src/status.ts).
 const BAR_ICONS: Record<string, IconName> = {
   micBtn: 'mic', camBtn: 'cam', shareBtn: 'screen', chatBtn: 'chat', leaveMatchBtn: 'leave', deskBtn: 'desk', characterBtn: 'face',
@@ -1390,7 +1399,7 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'bar', 'viewToggle']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle']) observer.observe($(id));
   // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
   for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
 }
@@ -1402,31 +1411,38 @@ function layoutKey(): string {
   const zoom = mode === '2d' ? renderer2d.screenOf(1, 0).x - (cam?.x ?? 0) : 0;
   const jam = $('jamCard');
   return [
-    mode, window.innerWidth, window.innerHeight, $('zone').textContent, $('zone').hidden,
+    mode, window.innerWidth, window.innerHeight, chipPlace,
     $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
     ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
     cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
   ].join('|');
 }
 
+/** The place chip's name and private mark as last written: what the layout key follows (the chip's width changes with them). */
+let chipPlace = '';
+
 function renderZone() {
   const z = areaAt(me.x, me.y);
   const priv = z?.private ? z : null;
-  // Private rooms show an occupancy label (on the map in top-down, as a banner in first-person).
-  $('zone').textContent = z && !priv ? z.name : '';
-  $('zone').hidden = !z || !!priv;
+  // The place chip (top left) names where you are in both views, with a lock and "Private" for a private room. A private room also shows its
+  // occupancy label on the map in top-down.
+  chipPlace = `${z?.name ?? ''}|${priv ? 'p' : ''}`;
+  setPlaceChip(
+    { place: z?.name, isPrivate: !!priv, others: others.size, talking: conversation?.members.length ?? 0 },
+    [...others.values()].slice(0, 3).map((p) => p.avatar.frames.down[0]),
+  );
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
   const measure = measureGate.shouldMeasure(layoutKey());
   if (measure) {
     // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
     const avoid: { x: number; y: number; w: number; h: number }[] = [];
-    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel')]) {
+    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel'), $('placeChip'), $('people')]) {
       const b = el && !el.hidden ? el.getBoundingClientRect() : null;
       if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
     }
     renderer2d.labelAvoid = avoid;
   }
-  updateArea(priv, mode);
+  updateArea(priv);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();
   if (!measure) return;

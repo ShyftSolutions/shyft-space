@@ -62,8 +62,8 @@ describe('page', () => {
     expect(tag('notices')).toContain('aria-live="polite"');
     expect(tag('chatLog')).toContain('role="log"');
     expect(tag('chatLog')).toContain('aria-label="Chat messages"');
-    expect(tag('zone')).toContain('aria-live="polite"');
-    expect(tag('areaBanner')).toContain('aria-live="polite"');
+    expect(tag('placeLive')).toContain('aria-live="polite"');
+    expect(tag('placeChip')).toContain('aria-label="');
   });
 
   it('says which switches are on', () => {

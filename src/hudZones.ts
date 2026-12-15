@@ -11,7 +11,8 @@
 // each value is written only when it differs from the last one written. The numbers read are widths and heights that the written
 // values do not change (a person list's width, a pill's own size, a card's height), so the pass that a write provokes finds the same
 // numbers, writes nothing and the chain stops. Watched, and why:
-//   #people          its width (the names) sets the bar's room
+//   #placeChip       the place chip at the top left: its width and, with the open people list under it, the stack's height
+//   #people          its width (the names) sets the room the call panel and the pills leave at the left
 //   #viewToggle      the view switch's width (its words)
 //   #chat            its height is the bottom-left reserve
 //   #jamCard         its height is a reserve; its class (the side) and `hidden` are watched as attributes
@@ -27,7 +28,7 @@
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
 // Not watched, because its size follows what this file writes: #minimapRoom, #topright and the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { BAR_H, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
+import { BAR_H, HUD_GAP, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -85,7 +86,10 @@ function pass() {
 
   // 1. Read. Nothing below changes the page until the writes.
   const viewW = root.clientWidth, viewH = root.clientHeight;
-  const peopleW = size(byId('people')).width;
+  // What stands at the top left is the chip, with the people list under it while that is open (a hidden list measures 0).
+  const chipBox = size(byId('placeChip'));
+  const listBox = size(byId('people'));
+  const peopleW = Math.max(chipBox.width, listBox.width);
   const switchW = size(byId('viewToggle')).width;
   const jam = byId('jamCard');
   const jamBox = size(jam);
@@ -106,7 +110,7 @@ function pass() {
     bottomCentreH: size(zone('bottom-centre')).height,
     noticesH: notices ? notices.scrollHeight : 0,
   };
-  const peopleBox = size(byId('people'));
+  const peopleBox = { height: chipBox.height + (listBox.height > 0 ? HUD_GAP + listBox.height : 0) };
   const sideOwned = hudPanels.sideOwner() !== null;
   const callH = size(byId('callPanel')).height;
 
@@ -183,7 +187,7 @@ function pass() {
 export function initHudZones(d: HudZonesDeps) {
   deps = d;
   const ro = new ResizeObserver(() => scheduleHudLayout());
-  for (const e of [byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
+  for (const e of [byId('placeChip'), byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
     if (e) ro.observe(e);
   }
   for (const e of [zone('pills'), byId('callPanel')]) {

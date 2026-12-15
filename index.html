@@ -11,7 +11,16 @@
     <div id="hud" hidden>
       <!-- Zones (src/hudZones.ts writes the --hud-* sizes they use). A zone is a wrapper only: its children keep their ids. -->
       <div data-hud-zone="top-left">
-        <div id="people" class="panel"></div>
+        <!-- Where you are and who is here; a click opens the people list under it (closed until then). The pictures are set by src/office-ui.ts. -->
+        <button id="placeChip" type="button" aria-expanded="false" aria-controls="people" aria-label="Open Office, Just you">
+          <span class="chipIcon" aria-hidden="true"></span>
+          <span class="chipName"></span>
+          <span class="chipLock" aria-hidden="true" hidden></span>
+          <span class="chipFaces" aria-hidden="true"></span>
+          <span class="chipCount" aria-hidden="true"></span>
+        </button>
+        <span id="placeLive" class="sr" aria-live="polite"></span>
+        <div id="people" class="panel" hidden></div>
       </div>
       <div data-hud-zone="top-right">
         <div id="minimapRoom" aria-hidden="true"></div>
@@ -28,10 +37,8 @@
           <div id="builderPanel" class="panel" hidden></div>
         </div>
       </div>
-      <!-- The area-name pills: one line (the area name, the room banner or the arena score), then the arena banner and the desk cue. -->
+      <!-- The pills: one line (the arena score), then the arena banner and the desk cue. The area name is the place chip. -->
       <div data-hud-zone="pills">
-        <div id="zone" class="panel" aria-live="polite" hidden></div>
-        <div id="areaBanner" class="panel" aria-live="polite" hidden></div>
         <div id="arenaBanner" class="panel" hidden></div>
         <div id="deskCue" class="panel" hidden></div>
       </div>
