@@ -12,6 +12,7 @@ import { TILE } from '../art';
 import { hudPanels } from '../hudPanels';
 import { itemPicture } from '../item2d';
 import { buildMapCanvas } from '../render2d';
+import { ADD_KEY, afterRemoveKey, focusedKey, itemKey, keyboardFocusIn, restoreFocus } from './focus';
 import { Raycaster } from '../render3d';
 import type { Player } from '../types';
 import { deskLooks, published } from '../world-client';
@@ -54,6 +55,8 @@ export class DeskLookPanel {
   /** The preview's frame: where the desk space lies in the world and how it is scaled on screen. */
   private frame: { x0: number; y0: number; w: number; h: number; desk: { x: number; y: number; rot: number; hw: number; hd: number } } | null = null;
   private grab: { dx: number; dy: number } | null = null;
+  /** Where focus goes after the next redraw, when something other than "stay where it was" is wanted (after Remove). */
+  private focusWanted: string | null = null;
 
   constructor(private root: HTMLElement, private deps: DeskLookDeps) {
     hudPanels.registerSide('deskLook', { open: () => {}, close: () => this.hideNow() });
@@ -246,6 +249,9 @@ export class DeskLookPanel {
     const [hw, hd] = t.placed.item.footprint;
     const d = this.draft;
     const kids: HTMLElement[] = [];
+    // Keyboard users keep their place through the redraw; nothing takes focus when it was not inside the panel.
+    const focusKey = this.focusWanted ?? focusedKey(this.root, document.activeElement as HTMLElement | null);
+    this.focusWanted = null;
 
     const head = el('div', 'head', 'Customize desk');
     const close = Object.assign(el('button', '', '×'), { type: 'button', title: 'Close' });
@@ -311,6 +317,7 @@ export class DeskLookPanel {
       const line = el('div', 'dlItem' + (isSelected ? ' on' : ''));
       const name = Object.assign(el('button', 'dlName', cat.get(p.kind)?.name ?? p.kind), { type: 'button', title: 'Select, then drag it in the picture' });
       name.setAttribute('aria-pressed', String(isSelected));
+      name.dataset.key = itemKey(i);
       name.onclick = () => {
         this.selected = { kind: 'item', i };
         this.render();
@@ -320,6 +327,7 @@ export class DeskLookPanel {
       rm.onclick = () => this.edit((x) => {
         x.items.splice(i, 1);
         this.selected = null;
+        if (keyboardFocusIn(this.root, document.activeElement as HTMLElement | null)) this.focusWanted = afterRemoveKey(i, x.items.length);
       });
       line.append(rm);
       list.append(line);
@@ -332,6 +340,7 @@ export class DeskLookPanel {
         else this.error = 'There is no free room on the desk for that.';
       });
     }, 'Add a desk item');
+    add.dataset.key = ADD_KEY;
     add.disabled = d.items.length >= DESK_ITEMS_MAX;
     kids.push(el('b', '', 'On the desk'), list, row(`${d.items.length} / ${DESK_ITEMS_MAX}`, add));
 
@@ -389,6 +398,7 @@ export class DeskLookPanel {
     actions.append(save, reset);
     kids.push(actions);
     this.root.replaceChildren(...kids);
+    restoreFocus(this.root, focusKey);
   }
 
   /** A free spot on the desk for something of `kind`, scanning the surface in quarter-tile steps; null when there is none. */
