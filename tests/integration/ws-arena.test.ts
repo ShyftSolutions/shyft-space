@@ -376,6 +376,57 @@ describe('controls', () => {
     expect(Object.keys(summary(cs[2])!.teams)).not.toContain(cs[0].id);
   });
 
+  it('ends a begun match when everyone else closes their tab, and sends the last player back with a notice', async () => {
+    const server = await boot();
+    const cs = await join(server, ['A', 'B', 'W']);
+    const [A, B, W] = cs;
+    A.at(17.5, 19.5);
+    B.at(18.5, 21.5);
+    await sleep(100);
+    await begin([A, B]);
+
+    A.close();
+    expect((await B.next('notify', (n) => n.kind === 'error')).text).toBe('The match ended: everyone else left.');
+    await until(() => summary(B) === null && summary(W) === null, 'the match to end');
+    expect(last(B.all('teleport'))).toMatchObject({ x: 18.5, y: 21.5, reason: 'arena', back: true });
+    // Over for good: no more rounds come round for the empty team.
+    expect(await B.quiet('arena', 700)).toEqual([]);
+  });
+
+  it('ends a begun match when the other player leaves, and keeps one going while two are left', async () => {
+    const server = await boot();
+    const cs = await join(server, ['A', 'B', 'C']);
+    const [A, B, C] = cs;
+    await begin(cs);
+
+    C.send({ t: 'arena', op: 'leave' });
+    await until(() => Object.keys(summary(A)?.teams ?? {}).length === 2, 'C to leave');
+    expect(phase(A)).toBe('buy');
+    expect(A.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+
+    B.send({ t: 'arena', op: 'leave' });
+    expect((await A.next('notify', (n) => n.kind === 'error')).text).toBe('The match ended: everyone else left.');
+    await until(() => summary(A) === null, 'the match to end');
+    expect(last(A.all('teleport'))).toMatchObject({ reason: 'arena', back: true });
+    // The one who left is told nothing more.
+    expect(B.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+  });
+
+  it('keeps a lobby waiting when everyone else leaves before it begins', async () => {
+    const server = await boot();
+    const [A, B] = await join(server, ['A', 'B']);
+    A.send({ t: 'arena', op: 'start' });
+    await until(() => !!summary(A), 'the lobby');
+    B.send({ t: 'arena', op: 'join' });
+    await until(() => Object.keys(summary(A)?.teams ?? {}).length === 2, 'B to join');
+
+    A.close();
+    await until(() => summary(B)?.host === B.id, 'the host to pass on');
+    expect(phase(B)).toBe('lobby');
+    expect(Object.keys(summary(B)!.teams)).toEqual([B.id]);
+    expect(B.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+  });
+
   it('is switched off by an admin: the match stops, starting is refused, and it stays off after a restart', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-arena-'));
     const opts = { port: 0, dataDir, tickMs: 50, arenaTimings: TIMINGS, arenaSpawns: SPAWNS, adminToken: ADMIN };
