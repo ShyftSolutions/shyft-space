@@ -125,8 +125,7 @@ afterAll(() => {
 });
 
 const world = (l: Layout) => compileWorld(l, builtInCatalog());
-/** The fake canvas behind a map. */
-// A fake canvas stands in for the browser's canvas here; the renderer only calls what the fake implements.
+/** The fake canvas behind a map. It stands in for the browser's canvas; the renderer only calls what it implements. */
 const surface = (c: unknown) => (c as FakeCanvas).getContext();
 
 const W = 16 * TILE;
@@ -182,6 +181,18 @@ describe('a repaint of the map', () => {
 
   it('leaves the wall two tiles away as a full build draws it', () => {
     expect(sameAsFull(repaint(wallBefore, wallAfter))).toBe(0);
+  });
+
+  // The same with that wall painted: a plain (plaster) wall is drawn with rectangles, a painted one has a picture for its face.
+  const paintedWall = withPaint(tinyLayout(), [[3, 0], [4, 0], [5, 0], [6, 0], [7, 0]], 'brick-red', 'wall');
+  const paintedWallAfter = withPaint(paintedWall, [[5, 2]], 'tile-square', 'floor');
+
+  it('writes nothing over the face of a painted wall two tiles away', () => {
+    const r = repaint(paintedWall, paintedWallAfter);
+    expect(r.ok).toBe(true);
+    const outside = [...r.ctx.written].filter((i) => !nearTile(i, 5, 2));
+    expect(outside.length).toBe(0);
+    expect(sameAsFull(r)).toBe(0);
   });
 
   it('puts a wall back next to the change the same as a full build does', () => {
