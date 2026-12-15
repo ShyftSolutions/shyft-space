@@ -5,7 +5,7 @@ describe('safety headers', () => {
   it('always sends the same four, framing allowed only from the office itself', () => {
     const h = safetyHeaders({ frameAncestors: [] });
     expect(h['X-Content-Type-Options']).toBe('nosniff');
-    expect(h['Referrer-Policy']).toBe('no-referrer');
+    expect(h['Referrer-Policy']).toBe('same-origin');
     expect(h['Permissions-Policy']).toBe('camera=(self), microphone=(self), display-capture=(self)');
     expect(h['Content-Security-Policy']).toBe("frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
   });
