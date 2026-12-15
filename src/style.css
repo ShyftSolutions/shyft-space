@@ -326,6 +326,12 @@ select {
 #statusPanel .emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 #statusPanel .emoji-grid button { padding: 2px 0; font-size: 16px; }
 #statusPanel .auto-meeting { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+#statusPanel .reach-settings { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+#statusPanel .reach-settings > label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+#statusPanel .reach-settings .reach-volume { justify-content: space-between; }
+#statusPanel .reach-settings .reach-volume input { flex: 1; min-width: 0; }
+#statusPanel .reach-settings .reach-hint { font-size: 12px; color: var(--muted); }
+#statusPanel .reach-settings input:focus-visible, #statusPanel .reach-settings button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 .status-badge {
   display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%;
   border: 2px solid var(--status, #5cb85c); font-size: 10px; font-style: normal; line-height: 1; vertical-align: middle; flex: none;

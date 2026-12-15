@@ -14,6 +14,7 @@ import { notice } from './office-ui';
 import { statusBadge } from './status-badge';
 export { statusBadge };
 import { hudPanels } from './hudPanels';
+import { reachSettings } from './reach-ui';
 import { readLocal, writeLocal } from './storage';
 import { statusColor } from './types';
 import { statusButtonLabel } from './hudText';
@@ -310,6 +311,7 @@ function renderPanel() {
   };
   auto.append(box, document.createTextNode(' Show me as In a meeting automatically'));
   panel.append(auto);
+  panel.append(reachSettings());
 }
 
 /**
