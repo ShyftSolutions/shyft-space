@@ -163,7 +163,7 @@ describe('someone walking when the network stops for a moment, so that the repor
       expect(now.backwards).toBe(0);
     }
     const off = (k: 'now' | 'before') => both.reduce((a, b) => a + b[k].off, 0) / both.length;
-    expect(off('now')).toBeLessThan(off('before') + 0.05);
+    expect(off('now')).toBeLessThan(off('before'));
   });
 });
 
