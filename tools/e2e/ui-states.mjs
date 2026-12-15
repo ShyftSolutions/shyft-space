@@ -424,13 +424,43 @@ export const WHERES = [
       const t = g.openFloor();
       await g.goA(t.x, t.y);
       await OPENS.share.open(g);
-      need(await g.click(g.A, '#callPanel .shareBanner .sharebtn', 'Open'), 'no Open button on the share banner');
-      need(await g.waitFor(g.A, '#shareStage', 2500), 'the large share did not open');
+      await openLargeShare(g);
       await g.click(g.A, '#shareStage button[title="Draw on this screen"]');
       await g.away(g.A);
     },
   },
 ];
+
+const OPEN_SHARE_BUTTON = '#callPanel .shareBanner .sharebtn';
+
+/**
+ * Opens the large view of your own share from the call panel. The panel is still changing size for a moment after the share starts
+ * (the self tile gets its share mark, the banner settles), and a click on a moving Open button can miss. So it waits for the mark
+ * and for the button's box to hold still, clicks, and clicks once more if the large share did not open, saying so as a MINOR finding.
+ */
+export async function openLargeShare(g) {
+  await g.waitFor(g.A, () => !!document.querySelector('#callPanel .tile:has(video.self) .sharemark:not([hidden])'), 4000);
+  const read = () => g.eval(g.A, () => {
+    const r = [...document.querySelectorAll('#callPanel .shareBanner .sharebtn')].find((b) => b.textContent.trim() === 'Open')?.getBoundingClientRect();
+    return r && r.width > 0 ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } : null;
+  });
+  let prev = null, same = 0;
+  for (let i = 0; i < 30 && same < 2; i++) {
+    const box = await read();
+    const key = box ? JSON.stringify(box) : null;
+    same = key !== null && key === prev ? same + 1 : 0;
+    prev = key;
+    if (same < 2) await g.sleep(80);
+  }
+  need(prev !== null, 'no Open button on the share banner');
+  for (const attempt of [1, 2]) {
+    if (await g.click(g.A, OPEN_SHARE_BUTTON, 'Open') && await g.waitFor(g.A, '#shareStage', attempt === 1 ? 1500 : 2500)) {
+      if (attempt === 2) g.flag({ level: 'MINOR', rule: 'second-click', a: 'share-large', text: 'share-large needed a second click on Open' });
+      return;
+    }
+  }
+  need(false, 'the large share did not open after a second click');
+}
 
 /**
  * The pieces that are meant to overlap, with a reason each (`[a, b, why, { when }?]`). Ids are the sweep's piece ids.

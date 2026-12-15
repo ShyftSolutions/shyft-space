@@ -39,6 +39,8 @@ export const SIDE_PANELS: string[];
 /** The bar's buttons (ids, no #) while you are in a match. */
 export const SLIM_BAR_BUTTONS: string[];
 export function leaveBuild(g: any): Promise<void>;
+/** Opens the large view of your own share from the call panel: waits for a steady Open button, clicks, retries once (flagging it). */
+export function openLargeShare(g: any): Promise<void>;
 export function refusedOpens(where: { refuses?: string[] }, ids: string[]): string[];
 export function deskUnder(world: any, p: { x: number; y: number }): any;
 export function inSameTalk(world: any, p: { x: number; y: number }, q: { x: number; y: number }, range?: number): boolean;

@@ -297,6 +297,8 @@ async function main() {
     // ---------------------------------------------------------------------------- the helper object the state table uses
     const g = {
       A: a, B: b, sleep, world,
+      /** A finding a state's own set-up has (not from a measurement): it lands in FINDINGS.md like the others. */
+      flag: (f) => { rawFindings.push({ ...f, window: 'set-up', state: `${curWhere?.id ?? 'sweep'}--enter` }); },
       eval: (p, js) => (typeof js === 'function' ? p.eval(`(${js})()`) : p.eval(js)),
       shown: (p, sel, text) => p.eval(SHOWN(sel, text)),
       async click(p, sel, text) {

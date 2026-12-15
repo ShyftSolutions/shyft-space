@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, SLIM_BAR_BUTTONS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { describe, expect, it, vi } from 'vitest';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, SLIM_BAR_BUTTONS, WHERES, deskUnder, inSameTalk, leaveBuild, openLargeShare, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
 import { isIntended } from '../../tools/e2e/ui-rules.mjs';
 
 describe('the UI sweep state table', () => {
@@ -256,5 +256,69 @@ describe('the UI sweep puts B in the same conversation as A at a desk', () => {
     expect(inSameTalk(w, { x: 12.5, y: 8.5 }, { x: 14.5, y: 8.5 })).toBe(true);
     expect(inSameTalk(w, { x: 12.5, y: 8.5 }, { x: 16.5, y: 8.5 })).toBe(false);
     expect(spotsNear(w, { x: 12.5, y: 8.5 })[0].d).toBeLessThan(1.5);
+  });
+});
+
+describe('the large share state', () => {
+  /** A fake helper: the share mark is there, the Open box settles after `settle` samples, and the large share opens on click number `opensOn` (0 = never). */
+  function fake(opts: { settle?: number; opensOn?: number } = {}) {
+    const { settle = 3, opensOn = 1 } = opts;
+    const log: string[] = [];
+    let samples = 0, clicks = 0, stageOpen = false;
+    const g = {
+      A: { name: 'A' },
+      async sleep() { log.push('sleep'); },
+      async waitFor(_p: unknown, what: unknown) {
+        if (typeof what === 'string' && what === '#shareStage') { log.push('wait:stage'); return stageOpen; }
+        log.push('wait:mark');
+        return true;
+      },
+      async eval() {
+        samples++;
+        log.push('box');
+        return { x: 10, y: samples < settle ? 40 - samples : 38, w: 60, h: 24 };
+      },
+      async click(_p: unknown, sel: string, text?: string) {
+        clicks++;
+        log.push(`click:${sel}:${text ?? ''}`);
+        if (clicks === opensOn) stageOpen = true;
+        return true;
+      },
+      flag: vi.fn(),
+    };
+    return { g, log };
+  }
+
+  it('waits for the self tile share mark and a steady Open button before it clicks', async () => {
+    const { g, log } = fake({ settle: 4 });
+    await openLargeShare(g);
+    const click = log.findIndex((l) => l.startsWith('click:'));
+    expect(log.indexOf('wait:mark')).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf('wait:mark')).toBeLessThan(click);
+    expect(log.slice(0, click).filter((l) => l === 'box').length).toBeGreaterThanOrEqual(4);
+    expect(log[click]).toBe('click:#callPanel .shareBanner .sharebtn:Open');
+    expect(g.flag).not.toHaveBeenCalled();
+  });
+
+  it('clicks Open a second time when the first did nothing, says so once as a MINOR finding, and goes on', async () => {
+    const { g, log } = fake({ opensOn: 2 });
+    await expect(openLargeShare(g)).resolves.toBeUndefined();
+    expect(log.filter((l) => l.startsWith('click:'))).toHaveLength(2);
+    expect(g.flag).toHaveBeenCalledTimes(1);
+    expect(g.flag.mock.calls[0][0]).toMatchObject({ level: 'MINOR', text: 'share-large needed a second click on Open' });
+  });
+
+  it('stops with a plain reason when two clicks did not open it', async () => {
+    const { g, log } = fake({ opensOn: 0 });
+    await expect(openLargeShare(g)).rejects.toThrow('the large share did not open after a second click');
+    expect(log.filter((l) => l.startsWith('click:'))).toHaveLength(2);
+  });
+
+  it('does not click or flag when there is no Open button to settle', async () => {
+    const { g, log } = fake();
+    (g as { eval: () => Promise<unknown> }).eval = async () => null;
+    await expect(openLargeShare(g)).rejects.toThrow('no Open button on the share banner');
+    expect(log.some((l) => l.startsWith('click:'))).toBe(false);
+    expect(g.flag).not.toHaveBeenCalled();
   });
 });
