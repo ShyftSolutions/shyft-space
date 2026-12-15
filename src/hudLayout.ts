@@ -60,7 +60,10 @@ const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y <
  * Where a map label (centered on `cx`, sitting on `bottom`) is drawn so it stays on the page, under the top row and clear of
  * the boxes in `avoid` (the call panel): it goes above such a box when there is room, otherwise below it.
  * `aside` holds the boxes it may only step sideways around (a side panel, the chat): when the up/down result still overlaps
- * one of those (or an `avoid` box), it moves to the side of that box, keeping its bottom; when no spot is free it stays as is.
+ * one of those (or an `avoid` box), it moves to the side of that box, keeping its bottom. When neither side is free (a side panel
+ * on the right and the call panel next to it), it goes on the row under the call panel, at its own `cx` or beside a box on that row
+ * (the lowest row that has a spot wins; never under an `aside` box). When no spot is free anywhere it stays as the up/down pass left it.
+ * Every gap is HUD_GAP. Pure and cheap: the extra rows are only looked at when the first three steps found nothing.
  */
 export function placeMapLabel(
   label: { cx: number; bottom: number; w: number; h: number },
@@ -76,20 +79,38 @@ export function placeMapLabel(
   let bottom = Math.max(minBottom, Math.min(label.bottom, maxBottom));
   for (const box of avoid) {
     if (!overlaps({ x: cx - w / 2, y: bottom - h, w, h }, box)) continue;
-    const above = box.y - 4;
-    bottom = above >= minBottom ? above : Math.min(box.y + box.h + 4 + h, maxBottom);
+    const above = box.y - HUD_GAP;
+    bottom = above >= minBottom ? above : Math.min(box.y + box.h + HUD_GAP + h, maxBottom);
   }
   const all = [...avoid, ...aside];
-  const clearAt = (x: number) => all.every((b) => !overlaps({ x: x - w / 2, y: bottom - h, w, h }, b));
-  if (clearAt(cx)) return { cx, bottom };
+  const at = (x: number, bt: number): Box => ({ x: x - w / 2, y: bt - h, w, h });
+  const clearAt = (x: number, bt: number) => all.every((b) => !overlaps(at(x, bt), b));
+  if (clearAt(cx, bottom)) return { cx, bottom };
   const inPage = (x: number) => x - w / 2 >= margin && x + w / 2 <= page.w - margin;
-  const sideways: number[] = [];
-  for (const b of all) {
-    if (!overlaps({ x: cx - w / 2, y: bottom - h, w, h }, b)) continue;
-    sideways.push(b.x - 4 - w / 2, b.x + b.w + 4 + w / 2);
+  /** The in-page spots beside the boxes that the label at (cx, bt) overlaps, clear of every box, nearest to cx first. */
+  const sideSpots = (bt: number) => {
+    const spots: number[] = [];
+    for (const b of all) {
+      if (!overlaps(at(cx, bt), b)) continue;
+      spots.push(b.x - HUD_GAP - w / 2, b.x + b.w + HUD_GAP + w / 2);
+    }
+    return spots.filter(inPage);
+  };
+  const side = sideSpots(bottom);
+  const best = side.filter((x) => clearAt(x, bottom)).sort((p, q) => Math.abs(p - cx) - Math.abs(q - cx))[0];
+  if (best !== undefined) return { cx: best, bottom };
+  // Step 4: the call panel is what stops the side spots; try the row under each call-panel box a side spot ran into.
+  const rows = avoid
+    .filter((b) => side.some((x) => overlaps(at(x, bottom), b)))
+    .map((b) => b.y + b.h + HUD_GAP + h)
+    .filter((bt) => bt <= maxBottom)
+    .sort((p, q) => p - q);
+  for (const bt of rows) {
+    if (clearAt(cx, bt)) return { cx, bottom: bt };
+    const spot = sideSpots(bt).filter((x) => clearAt(x, bt)).sort((p, q) => Math.abs(p - cx) - Math.abs(q - cx))[0];
+    if (spot !== undefined) return { cx: spot, bottom: bt };
   }
-  const best = sideways.filter(inPage).sort((p, q) => Math.abs(p - cx) - Math.abs(q - cx)).find(clearAt);
-  return { cx: best ?? cx, bottom };
+  return { cx, bottom };
 }
 
 /**

@@ -59,28 +59,49 @@ describe('placeMapLabel (the room label on the map)', () => {
       const l = { cx: 832.5, bottom: 120, w: 215, h: 25 };
       const call = { x: 511, y: 68, w: 258, h: 145.8 }, keys = { x: 904.9, y: 68, w: 359.1, h: 375 };
       const r = placeMapLabel(l, { w: 1280, h: 720 }, [call], 64, 8, [keys]);
-      expect(r.bottom).toBeCloseTo(242.8, 5);
-      expect(r.cx + l.w / 2).toBeLessThanOrEqual(900.9 + 1e-9);
+      expect(r.bottom).toBeCloseTo(246.8, 5);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(896.9 + 1e-9);
       expect(clear(r, l, [call, keys])).toBe(true);
     });
     it('(b) moves left of Keys at 900x700', () => {
       const l = { cx: 448, bottom: 120, w: 216, h: 25 };
       const call = { x: 258, y: 68, w: 259.3, h: 145.8 }, keys = { x: 524.9, y: 68, w: 359.1, h: 375 };
       const r = placeMapLabel(l, { w: 900, h: 700 }, [call], 64, 8, [keys]);
-      expect(r.cx + l.w / 2).toBeLessThanOrEqual(520.9 + 1e-9);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(516.9 + 1e-9);
       expect(clear(r, l, [call, keys])).toBe(true);
     });
     it('(c) moves right of the chat at 1280x600', () => {
       const l = { cx: 448.5, bottom: 120, w: 219, h: 25 };
       const call = { x: 251, y: 68, w: 779.2, h: 218 }, chat = { x: 16, y: 301.8, w: 420, h: 218.3 };
       const r = placeMapLabel(l, { w: 1280, h: 600 }, [call], 64, 8, [chat]);
-      expect(r.cx - l.w / 2).toBeGreaterThanOrEqual(chat.x + chat.w);
+      expect(r.cx - l.w / 2).toBeGreaterThanOrEqual(chat.x + chat.w + 8);
       expect(clear(r, l, [call, chat])).toBe(true);
     });
     it('(d) keeps the up/down result when no sideways spot is free', () => {
       const l = { cx: 448, bottom: 120, w: 216, h: 25 };
       const call = { x: 258, y: 68, w: 259.3, h: 145.8 }, wall = { x: 0, y: 0, w: 900, h: 700 };
       expect(placeMapLabel(l, { w: 900, h: 700 }, [call], 64, 8, [wall])).toEqual(placeMapLabel(l, { w: 900, h: 700 }, [call], 64));
+    });
+    it('(e) goes under the call panel when the side spot would sit on it, at 1440x900', () => {
+      const l = { cx: 992.5, bottom: 94, w: 215, h: 25 };
+      const call = { x: 591, y: 68, w: 258, h: 145.8 }, keys = { x: 1064.9, y: 68, w: 359.1, h: 375 };
+      const r = placeMapLabel(l, { w: 1440, h: 900 }, [call], 64, 8, [keys]);
+      expect(r.bottom).toBeCloseTo(246.8, 5);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(1056.9 + 1e-9);
+      expect(clear(r, l, [call, keys])).toBe(true);
+    });
+    it('(f) goes under the call panel when the side spot would sit on it, at 1920x1080', () => {
+      const l = { cx: 1472, bottom: 94, w: 218, h: 25 };
+      const call = { x: 579, y: 68, w: 762.9, h: 257.8 }, keys = { x: 1544.9, y: 68, w: 359.1, h: 375 };
+      const r = placeMapLabel(l, { w: 1920, h: 1080 }, [call], 64, 8, [keys]);
+      expect(r.bottom - l.h).toBeGreaterThanOrEqual(call.y + call.h + 8 - 1e-9);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(keys.x - 8 + 1e-9);
+      expect(clear(r, l, [call, keys])).toBe(true);
+    });
+    it('(g) keeps the up/down result when the row under the call panel would leave the page', () => {
+      const l = { cx: 992.5, bottom: 94, w: 215, h: 25 };
+      const call = { x: 591, y: 68, w: 258, h: 145.8 }, keys = { x: 1064.9, y: 68, w: 359.1, h: 375 };
+      expect(placeMapLabel(l, { w: 1440, h: 250 }, [call], 64, 8, [keys])).toEqual({ cx: 992.5, bottom: 94 });
     });
     it('leaves the result alone when the aside list is empty or not in the way', () => {
       const away = { x: 1000, y: 500, w: 100, h: 100 };
