@@ -58,6 +58,7 @@ import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { takeAdminKey } from './admin-key';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -1762,7 +1763,7 @@ async function start() {
     }
     renderPeople();
   };
-  const admin = new URLSearchParams(location.search).get('admin') ?? undefined;
+  const admin = takeAdminKey();
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {

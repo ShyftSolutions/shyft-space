@@ -263,7 +263,7 @@ The office's look is data in the layout, on top of what the builder places, and 
 Start the server with a secret and open the app with it in the URL:
 
 ```sh
-ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/?admin=letmein
+ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/#admin=letmein
 ```
 
 Admins get an **Admin** button: switch desk pods between ambient and cubicle, choose who may walk into restricted
@@ -291,7 +291,7 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It only decides whose address the per-address limit on character lookups counts, behind a proxy every visitor would otherwise look like one. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
-| `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
+| `ADMIN_TOKEN` | Enables the admin role for `#admin=<token>`: the part after `#` is not sent to the server or written in a proxy log, and the page takes it out of the address and remembers it for this tab (`?admin=<token>` still works) |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
 | `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
 | `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
