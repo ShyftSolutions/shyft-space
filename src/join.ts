@@ -5,7 +5,7 @@ import {
 } from '../shared/wardrobe';
 import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
-import { at } from './base';
+import { at, portal } from './base';
 import { session } from './session';
 import { readLocal, writeLocal } from './storage';
 
@@ -39,9 +39,15 @@ export function newMemberUuid(): string {
  */
 export function getMemberId(): string {
   if (memberId) return memberId;
+  if (portal) return (memberId = newMemberUuid()); // behind a portal the id comes from the account (useMemberId); nothing is stored
   memberId = readLocal(MEMBER_KEY) || newMemberUuid();
   writeLocal(MEMBER_KEY, memberId);
   return memberId;
+}
+
+/** Behind a portal: the id the account gave, used for this visit only and not stored. */
+export function useMemberId(id: string): void {
+  memberId = id;
 }
 
 function loadProfile(): Partial<Profile> | null {
@@ -67,7 +73,8 @@ async function fetchSprites(): Promise<SpriteIndex> {
 /** The character the server saved for this member, so it follows them to any device (none for a new member or offline). */
 async function fetchSavedCharacter(): Promise<AvatarChoice | null> {
   try {
-    const res = await fetch(at('/api/character'), { headers: { 'X-Shyft-Member': getMemberId() } });
+    // Behind a portal the server knows who is asking and ignores this header, so it is not sent.
+    const res = await fetch(at('/api/character'), portal ? undefined : { headers: { 'X-Shyft-Member': getMemberId() } });
     return res.ok ? ((await res.json()) as { avatar?: AvatarChoice }).avatar ?? null : null;
   } catch {
     return null;
@@ -86,8 +93,8 @@ function stillValid(choice: AvatarChoice | undefined, sprites: SpriteIndex): cho
 }
 
 /** Shows the character creator and resolves once the user enters the office. */
-export async function showJoinScreen(): Promise<Profile> {
-  const profile = await runPicker({ initial: loadProfile(), joining: true });
+export async function showJoinScreen(opts: { fixedName?: string } = {}): Promise<Profile> {
+  const profile = await runPicker({ initial: loadProfile(), joining: true, fixedName: opts.fixedName });
   return profile!; // joining cannot be cancelled
 }
 
@@ -96,7 +103,7 @@ export function changeCharacter(current: Profile): Promise<Profile | null> {
   return runPicker({ initial: current, joining: false });
 }
 
-async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean }): Promise<Profile | null> {
+async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean; fixedName?: string }): Promise<Profile | null> {
   const sprites = await fetchSprites();
   session.sprites = sprites;
 
@@ -113,7 +120,14 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   overlay.hidden = false;
   const nameInput = document.getElementById('name') as HTMLInputElement;
   // Inside the office the name is not editable here: only the look changes.
-  nameInput.parentElement!.hidden = !opts.joining;
+  // Behind a portal the account gives the name: it shows as text, not as a field.
+  const fixed = opts.joining ? opts.fixedName : undefined;
+  nameInput.parentElement!.hidden = !opts.joining || fixed !== undefined;
+  document.getElementById('joinWho')?.remove();
+  if (fixed !== undefined) {
+    const who = Object.assign(document.createElement('p'), { id: 'joinWho', className: 'hint', textContent: `Signed in as ${fixed}` });
+    nameInput.parentElement!.after(who);
+  }
   overlay.querySelector('h1')!.textContent = opts.joining ? 'Shyft Office' : 'Your character';
   overlay.querySelector('button.primary')!.textContent = opts.joining ? 'Enter office' : 'Save character';
   const cancel = document.getElementById('joinCancel') as HTMLButtonElement;
@@ -392,7 +406,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     raf = requestAnimationFrame(draw);
   };
   raf = requestAnimationFrame(draw);
-  if (opts.joining) nameInput.focus();
+  if (opts.joining && fixed === undefined) nameInput.focus();
 
   return new Promise((resolve) => {
     cancel.onclick = () => {
@@ -402,7 +416,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     };
     (document.getElementById('joinForm') as HTMLFormElement).onsubmit = (e) => {
       e.preventDefault();
-      const name = opts.joining ? nameInput.value.trim().slice(0, 24) || 'Guest' : saved?.name ?? 'Guest';
+      const name = opts.joining ? fixed ?? (nameInput.value.trim().slice(0, 24) || 'Guest') : saved?.name ?? 'Guest';
       const profile: Profile = {
         name,
         look: { ...look },

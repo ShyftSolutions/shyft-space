@@ -80,6 +80,13 @@ describe('every address goes through at()', () => {
   });
 });
 
+describe('the sign-in question', () => {
+  it('is asked only from portal-client.ts, which runs only behind a portal', () => {
+    const where = all.filter((f) => f.lines.some((l) => l.includes('/api/me'))).map((f) => f.name);
+    expect(where).toEqual(['portal-client.ts']);
+  });
+});
+
 describe('every stored name goes through storageName()', () => {
   const ALLOWED = new Set(['storage.ts', 'admin-key.ts', 'jam/mixer.ts']);
 

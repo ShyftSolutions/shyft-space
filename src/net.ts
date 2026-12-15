@@ -1,6 +1,15 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { at } from './base';
 
+/** What the page decided after a close: `retry` goes on with the backoff as ever, `stop` ends the connection for good. */
+export type CloseVerdict = 'retry' | 'stop';
+
+/**
+ * Asked after every lost connection (`code` is 0 when the page itself dropped it). A quick answer is used at once; a promise
+ * holds every new socket back until it settles. Unset, a lost connection is handled exactly as it always was.
+ */
+export type CloseHook = (facts: { code: number; opened: boolean }) => CloseVerdict | Promise<CloseVerdict>;
+
 /** WebSocket client that reconnects with backoff and re-joins automatically. */
 export class Net {
   onMessage: (msg: ServerMsg) => void = () => {};
@@ -11,6 +20,12 @@ export class Net {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private handlerFailures = 0;
   private readonly random: () => number;
+  /** Set by the page when it wants a say after a close (behind a portal). */
+  onClose: CloseHook | null = null;
+  private opened = false;
+  /** An answer to the close hook is awaited: no socket opens meanwhile. */
+  private deciding = false;
+  private halted = false;
 
   constructor(opts: { random?: () => number } = {}) {
     this.random = opts.random ?? Math.random;
@@ -19,6 +34,11 @@ export class Net {
   /** How many message handler calls have thrown (the socket keeps going). */
   get handlerErrors(): number {
     return this.handlerFailures;
+  }
+
+  /** The page decided to stop: no socket opens again, whoever asks. */
+  get stopped(): boolean {
+    return this.halted;
   }
 
   connect(join: ClientMsg) {
@@ -43,7 +63,7 @@ export class Net {
    * Does nothing while a socket is open or connecting.
    */
   checkNow() {
-    if (!this.join) return;
+    if (!this.join || this.halted || this.deciding) return;
     const ws = this.ws;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     if (ws) this.lost(ws); // closing or closed, but its close event has not arrived yet
@@ -54,24 +74,61 @@ export class Net {
   }
 
   /** One lost connection: tell the page once and plan the next try. A late close event of the same socket is ignored. */
-  private lost(ws: WebSocket) {
+  private lost(ws: WebSocket, code = 0) {
     if (this.ws !== ws) return;
     this.ws = null;
+    const opened = this.opened;
     this.onStatus(false);
+    const hook = this.onClose;
+    if (!hook) return this.retryLater();
+    let verdict: CloseVerdict | Promise<CloseVerdict>;
+    try {
+      verdict = hook({ code, opened });
+    } catch (err) {
+      console.error('net: close hook failed', err);
+      verdict = 'retry';
+    }
+    if (verdict === 'retry') return this.retryLater();
+    if (verdict === 'stop') return this.halt();
+    this.deciding = true; // no socket and no timer until the answer is in
+    void verdict.then(
+      (v) => v,
+      (err): CloseVerdict => {
+        console.error('net: close hook failed', err);
+        return 'retry';
+      },
+    ).then((v) => {
+      this.deciding = false;
+      if (this.halted) return;
+      if (v === 'stop') this.halt();
+      else this.retryLater();
+    });
+  }
+
+  private halt() {
+    this.halted = true;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private retryLater() {
     // wait a random part (half to all) of the step so many clients don't reconnect together
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      this.open();
+      if (!this.halted && !this.deciding) this.open();
     }, this.retryMs * (0.5 + 0.5 * this.random()));
     this.retryMs = Math.min(this.retryMs * 2, 10000);
   }
 
   private open() {
+    if (this.halted || this.deciding) return;
+    this.opened = false;
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${at('/ws')}`;
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return; // given up before it opened
+      this.opened = true;
       this.retryMs = 500;
       ws.send(JSON.stringify(this.join));
       this.onStatus(true);
@@ -91,6 +148,6 @@ export class Net {
         console.error('net: handler failed for', msg?.t, err);
       }
     };
-    ws.onclose = () => this.lost(ws);
+    ws.onclose = (e) => this.lost(ws, e?.code);
   }
 }

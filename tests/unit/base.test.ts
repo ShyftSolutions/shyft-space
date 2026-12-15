@@ -17,6 +17,10 @@ describe('reading the tag', () => {
     expect(readOfficeTag(tagDoc(null))).toEqual({ base: '', portal: false });
   });
 
+  it('takes a stand-in document without querySelector (a test) as no tag', () => {
+    expect(readOfficeTag({} as unknown as Pick<Document, 'querySelector'>)).toEqual({ base: '', portal: false });
+  });
+
   it('reads an empty tag as the plain office', () => {
     expect(readOfficeTag(tagDoc({ 'data-base': '', 'data-sign-in': '' }))).toEqual({ base: '', portal: false });
   });

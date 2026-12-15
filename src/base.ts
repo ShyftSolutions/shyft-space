@@ -14,7 +14,8 @@ const SAFE_BASE = /^(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
 
 /** Reads the tag from a document; no document or no tag gives the plain office. */
 export function readOfficeTag(doc: Pick<Document, 'querySelector'> | undefined): OfficeTag {
-  const tag = doc?.querySelector('meta[name="office"]');
+  // A stand-in document in a test may have no querySelector: that is no tag too.
+  const tag = typeof doc?.querySelector === 'function' ? doc.querySelector('meta[name="office"]') : null;
   const raw = tag?.getAttribute('data-base') ?? '';
   return { base: SAFE_BASE.test(raw) ? raw : '', portal: tag?.getAttribute('data-sign-in') === 'portal' };
 }
