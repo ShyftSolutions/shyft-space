@@ -4,7 +4,7 @@
 import { MAP_H, MAP_W, getWorld, isWall, tileAt } from '../shared/map';
 import type { World } from '../shared/world';
 import {
-  TEX, hash, makeCanvas, makeMaterials,
+  TEX, makeCanvas, makeMaterials,
   type Dir, type SpriteArt, type Texture,
 } from './art';
 import { viewTexture } from './custom-objects';
@@ -12,8 +12,9 @@ import { isStyleMat, materialFor } from './materials';
 import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
 import { FloorBaker } from './floor-bake';
+import { fadeColour, isLampTile, roomLightAt } from './light-bake';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
-import { fillFace, fillFloorCeiling, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
+import { fillFace, fillFloorCeiling, fog, isNeutral, shadeLit, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
 import { withPalette } from './art';
 import { paletteFor } from './palette';
@@ -112,7 +113,7 @@ export class Raycaster {
   /** Filled by each render: where each visible pet or plant landed on the (small) framebuffer, and how far it is. */
   companionLabels: { x: number; y: number; bottom: number; unit: number; d: number; companion: Companion }[] = [];
 
-  /** Contact shadows (and later light) baked into copies of the floor cells, once per world change, first person only. */
+  /** Room light and contact shadows baked into copies of the floor and ceiling cells, once per world change, first person only. */
   private readonly baker: FloorBaker;
 
   /** `bake: false` (the desk-look thumbnail) draws the plain cells and never bakes. */
@@ -135,10 +136,11 @@ export class Raycaster {
     let r = 0, g = 0, b = 0, fr = 0, fg = 0, fb = 0;
     for (const [dx, dy, wt] of pts) {
       const t = themeById(world.styleAt(Math.floor(px + dx), Math.floor(py + dy))).light;
+      const fade = this.baker.enabled ? fadeColour(t.fog) : t.fog;
       r += t.r * wt;
       g += t.g * wt;
       b += t.b * wt;
-      const n = parseInt(t.fog.slice(1), 16);
+      const n = parseInt(fade.slice(1), 16);
       fr += ((n >> 16) & 255) * wt;
       fg += ((n >> 8) & 255) * wt;
       fb += (n & 255) * wt;
@@ -179,7 +181,7 @@ export class Raycaster {
         const lit = jamTiles.has(y * MAP_W + x) ? jamTint(cell) : cell;
         this.floorCells.push(pointingTiles.has(y * MAP_W + x) ? pointingTint(lit) : lit);
         const ceil = ceilingTextures(world.styleAt(x, y));
-        this.ceilCells.push(hash(x * 3, y * 5) < 0.18 ? ceil.light : ceil.plain);
+        this.ceilCells.push(isLampTile(x, y) ? ceil.light : ceil.plain);
         if (isWall(world.grid[y][x])) {
           for (const face of ['n', 'e', 's', 'w'] as const) {
             this.wallFaces[(y * MAP_W + x) * 4 + FACE_INDEX[face]] = wallFaceTexture(world, x, y, face);
@@ -217,11 +219,13 @@ export class Raycaster {
 
     const light = this.lightAt(px, py);
     const plain = isNeutral(light);
-    const lit = (c: number, f: number) => (plain ? shade(c, f) : shadeRGB(c, f, light));
+    const lit = (c: number, f: number) => (plain ? shadeLit(c, f) : shadeRGB(c, f, light));
 
     // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
     // so each half has its own row distances.
     const cells = this.baker.get();
+    const roomLight = cells.light;
+    const room = (x: number, y: number) => (roomLight ? roomLightAt(roomLight, x, y) : 1);
     fillFloorCeiling({
       pix, w, h, px, py, dirX, dirY, planeX, planeY, K, horizon, eye, ceilingZ: CEILING_Z, mapW: MAP_W, mapH: MAP_H,
       floorCells: cells.floor, ceilCells: cells.ceil, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
@@ -257,7 +261,8 @@ export class Raycaster {
       const top = horizon - (CEILING_Z - eye) * unit, bottom = horizon + eye * unit;
       const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(h, Math.ceil(bottom));
 
-      let wallX = side === 0 ? py + dist * rdy : px + dist * rdx;
+      const hitX = px + dist * rdx, hitY = py + dist * rdy;
+      let wallX = side === 0 ? hitY : hitX;
       wallX -= Math.floor(wallX);
       let tx = Math.floor(wallX * TEX);
       if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = TEX - 1 - tx;
@@ -269,7 +274,7 @@ export class Raycaster {
       const cellAt = (my * MAP_W + mx) * 4 + face;
       const tex = (onMap && this.wallFaces[cellAt]) || this.defaultWall;
       const plain = (onMap && this.plainFaces[cellAt]) || this.defaultWall;
-      const f = fog(dist) * (side === 1 ? 0.82 : 1);
+      const f = fog(dist) * (side === 1 ? 0.82 : 1) * room(hitX, hitY);
       for (let y = y0; y < y1; y++) {
         const z = eye + (horizon - (y + 0.5)) / unit; // height on the wall at this pixel
         const t = z <= 1 ? tex : plain;
@@ -290,11 +295,12 @@ export class Raycaster {
       if (dx * dx + dy * dy > range * range) continue;
       if (cam.invDet * (-cam.planeY * dx + cam.planeX * dy) < -2) continue; // well behind us
       if (outsideView(cam, m.cx, m.cy, this.meshRadii[mi])) continue; // wholly outside the field of view: nothing of it can be on screen
+      const here = room(m.litAt?.x ?? m.cx, m.litAt?.y ?? m.cy); // one light for the whole piece, so its boxes never differ where they meet
       const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
       for (const face of m.faces) {
         if (!faceVisible(face, px, py, eye)) continue;
         const tex = mats[face.mat] ?? viewTexture(face.mat, now) ?? (isStyleMat(face.mat) ? materialFor(face.mat) : null);
-        if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light); // a custom sheet that is still loading has no texture yet
+        if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light, here); // a custom sheet that is still loading has no texture yet
       }
     }
 
@@ -335,7 +341,7 @@ export class Raycaster {
       const left = screenX - sw / 2;
       // Feet on the floor: the empty rows under a frame's feet go below the floor line (people by their standing frame, so a step does not bob; pets measured; plants none).
       const sink = s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
-      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, fog(tY), !!s.player && dims(s.player.status), lit, sink);
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, fog(tY) * room(s.x, s.y), !!s.player && dims(s.player.status), lit, sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));

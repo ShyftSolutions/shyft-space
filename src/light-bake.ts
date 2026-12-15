@@ -163,3 +163,9 @@ export function wallShadeTexels(world: World, x: number, y: number): Float32Arra
   }
   return t;
 }
+
+// ------------------------------------------------------------------ far things
+
+/** What far things fade to where a theme would fade them to black: a warm grey, so a long view stays calm, not dark. */
+export const WARM_FADE = '#3a3234';
+export const fadeColour = (themeFog: string) => (themeFog === '#000000' ? WARM_FADE : themeFog);

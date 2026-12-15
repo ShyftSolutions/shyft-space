@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { DIM_ALPHA } from '../../shared/status';
 import type { Texture } from '../../src/art';
 import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, personSinkRows, type FloorView } from '../../src/billboard';
-import { fog, shade, shadeRGB, type Light } from '../../src/raster';
+import { fog, shade, shadeLit, shadeRGB, type Light } from '../../src/raster';
 
 const W = 96, H = 72;
 
@@ -185,5 +185,16 @@ describe('feet on the floor', () => {
     let lowest = -1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (pix[y * W + x]) lowest = y;
     expect(lowest).toBe(bottom - 1);
+  });
+});
+
+describe('a person under a lamp', () => {
+  it('white stays white when the light is a little over 1', () => {
+    const pix = new Uint32Array(W * H), depth = new Float32Array(W * H).fill(Infinity);
+    const white: Texture = { w: 16, h: 16, data: new Uint32Array(256).fill(0xffffffff) };
+    drawBillboard(pix, depth, W, H, 20, 60, 40, 40, 0.5, white, 1.08, false, shadeLit);
+    const drawn = Array.from(pix).filter((c) => c !== 0);
+    expect(drawn.length).toBe(1600);
+    expect(drawn.every((c) => c >>> 0 === 0xffffffff)).toBe(true);
   });
 });

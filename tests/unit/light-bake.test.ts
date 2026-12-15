@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { compileDefault } from '../../shared/map';
 import type { World } from '../../shared/world';
 import { TEX } from '../../src/art';
-import { LIGHT_MAX, LIGHT_MIN, bakeLight, falloff, roomLightAt, wallShade, wallShadeTexels } from '../../src/light-bake';
+import { LIGHT_MAX, LIGHT_MIN, WARM_FADE, bakeLight, fadeColour, falloff, roomLightAt, wallShade, wallShadeTexels } from '../../src/light-bake';
 
 /** Just the parts of a world the light reads. */
 const rows = (...grid: string[]) => ({ w: grid[0].length, h: grid.length, grid }) as unknown as World;
@@ -46,7 +46,7 @@ describe('room light', () => {
 
   it('has no steps at tile lines', () => {
     const m = bakeLight(compileDefault());
-    for (let y = 2.3; y < 26; y += 3.1) {
+    for (const y of [1, 2.3, 5.4, 8.5, 9, 11.6, 14.7, 17.8, 20.9, 24]) { // 1 and 9: along the face of a wall
       for (let x = 2; x < 38; x++) expect(Math.abs(roomLightAt(m, x - 1e-4, y) - roomLightAt(m, x + 1e-4, y))).toBeLessThan(1e-3);
     }
   });
@@ -94,5 +94,13 @@ describe('the shade along walls', () => {
     const corner = wallShadeTexels(rows('#..', '...', '...'), 1, 1)!; // only a corner touches a wall
     expect(corner[0]).toBeCloseTo(0.72);
     expect(corner[TEX - 1]).toBe(1);
+  });
+});
+
+describe('far things', () => {
+  it('fade to a warm grey where the theme says black, and to the theme colour otherwise', () => {
+    expect(WARM_FADE).toBe('#3a3234');
+    expect(fadeColour('#000000')).toBe(WARM_FADE);
+    expect(fadeColour('#dfe6ea')).toBe('#dfe6ea');
   });
 });
