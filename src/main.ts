@@ -1707,19 +1707,17 @@ function renderZone() {
   const measure = measureGate.shouldMeasure(layoutKey());
   if (measure) {
     // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
-    const avoid: { x: number; y: number; w: number; h: number }[] = [];
-    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel'), $('placeChip'), $('people')]) {
-      const b = el && !el.hidden ? el.getBoundingClientRect() : null;
-      if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
-    }
-    renderer2d.labelAvoid = avoid;
+    const boxes = (els: readonly (HTMLElement | null)[]) => {
+      const out: { x: number; y: number; w: number; h: number }[] = [];
+      for (const el of els) {
+        const b = el && !el.hidden ? el.getBoundingClientRect() : null;
+        if (b && b.width > 0 && b.height > 0) out.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+      }
+      return out;
+    };
+    renderer2d.labelAvoid = boxes([document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel'), $('placeChip'), $('people')]);
     // The side panels' slot and the open chat: the label steps sideways around these instead of moving up or down.
-    const aside: { x: number; y: number; w: number; h: number }[] = [];
-    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="side"]'), document.getElementById('chat')]) {
-      const b = el && !el.hidden ? el.getBoundingClientRect() : null;
-      if (b && b.width > 0 && b.height > 0) aside.push({ x: b.left, y: b.top, w: b.width, h: b.height });
-    }
-    renderer2d.labelAside = aside;
+    renderer2d.labelAside = boxes([document.querySelector<HTMLElement>('[data-hud-zone="side"]'), document.getElementById('chat')]);
   }
   updateArea(priv);
   wantDeskId = mode === '3d' && !deskCardOpen() ? facedDesk() : null;
