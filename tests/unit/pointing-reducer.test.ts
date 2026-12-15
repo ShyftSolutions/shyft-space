@@ -164,6 +164,39 @@ describe('ops', () => {
     no(s, ADMIN, { op: 'stack', on: false }, 'not-listed');
   });
 
+  describe('discard (a session that never started)', () => {
+    it('the host may discard before Start: the effect and a note, the input unchanged', () => {
+      const s = deepFreeze(ready());
+      const r = applyOp(s, A, { op: 'discard' }, 5);
+      expect(r.refused).toBeUndefined();
+      expect(r.effects.discarded).toBe(true);
+      expect(r.effects.note).toBe('Ana discarded the session');
+      expect(r.effects.ended).toBeUndefined();
+    });
+
+    it('a stand-in host may discard', () => {
+      const s = { ...ready(), host: pidOf(ready(), 'ben') };
+      const r = applyOp(deepFreeze(s), B, { op: 'discard' }, 5);
+      expect(r.effects).toMatchObject({ discarded: true, note: 'Ben discarded the session' });
+    });
+
+    it('an office admin may discard even when not listed', () => {
+      const r = applyOp(deepFreeze(ready()), { ...ADMIN, name: 'Boss' }, { op: 'discard' }, 5);
+      expect(r.effects).toMatchObject({ discarded: true, note: 'Boss discarded the session' });
+      const r2 = applyOp(deepFreeze(ready()), ADMIN, { op: 'discard' }, 5);
+      expect(r2.effects).toMatchObject({ discarded: true, note: 'An office admin discarded the session' });
+    });
+
+    it('is refused after Start, for a non-host, for someone not listed, and once ended', () => {
+      const started = ok(ready(), A, { op: 'start' });
+      no(started, A, { op: 'discard' }, 'already-started');
+      no(started, ADMIN, { op: 'discard' }, 'already-started');
+      no(ready(), B, { op: 'discard' }, 'not-host');
+      no(ready(), OUT, { op: 'discard' }, 'not-listed');
+      no(ok(started, A, { op: 'end' }), A, { op: 'discard' }, 'ended');
+    });
+  });
+
   it('host hand-over by the original host moves host and original host; by a stand-in, host only', () => {
     const s = ready();
     const ben = pidOf(s, 'ben');

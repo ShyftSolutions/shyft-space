@@ -28,6 +28,8 @@ export interface Participant {
   skipped: boolean;
   /** Set while the person is out of the room (after Start, and for the host before Start). */
   awaySince?: number;
+  /** Turn time so far, in ms (counted by the server with `turnClock`). Missing = 0. */
+  turnMs?: number;
 }
 
 export interface TaskExtra {
@@ -99,6 +101,8 @@ export interface PointingSession {
   /** Since when nobody has been inside the room. */
   emptySince?: number;
   turn: Pid | null;
+  /** Server time the turn holder's running clock started; set only while `turnCounting` names someone. */
+  turnSince?: number;
   stackMode: boolean;
   scale: ScaleId;
   jiraBase: string;
@@ -222,9 +226,12 @@ export function jiraLink(base: string, key: string): string | null {
 export type MoveTarget = { column: string } | { gap: number } | { queue: true; index?: number };
 
 export type PointingOp =
-  | { op: 'new' }
+  /** `carry`: an ended session of this room whose tickets left in the queue start the new session (its host only). */
+  | { op: 'new'; carry?: string }
   | { op: 'start' }
   | { op: 'end' }
+  /** Throws away a session that never started (host or office admin). */
+  | { op: 'discard' }
   | { op: 'host'; to: Pid }
   | { op: 'skipPerson'; p: Pid; skipped: boolean }
   | { op: 'endTurn' }
@@ -280,8 +287,11 @@ export function checkOp(raw: unknown): PointingOp | null {
   const r = raw as Record<string, unknown>;
   switch (r.op) {
     case 'new':
+      if (r.carry === undefined) return { op: 'new' };
+      return isSessionId(r.carry) ? { op: 'new', carry: r.carry } : null;
     case 'start':
     case 'end':
+    case 'discard':
     case 'endTurn':
     case 'skipTask':
     case 'samples':
@@ -449,6 +459,37 @@ export const stackTop = (s: PointingSession): Task | null => queue(s)[0] ?? null
 export const openFloor = (s: PointingSession): boolean =>
   s.startedAt !== undefined && s.endedAt === undefined && !s.tasks.some((t) => t.column === null);
 
+/**
+ * Whose turn clock runs (ruling Q4): the turn holder, while the session runs, they are inside the room and the queue
+ * still holds tickets (open floor counts for nobody). Null otherwise.
+ */
+export function turnCounting(s: PointingSession): Pid | null {
+  if (s.startedAt === undefined || s.endedAt !== undefined || s.turn === null) return null;
+  const p = participantOf(s, s.turn);
+  if (!p || isAway(p) || openFloor(s)) return null;
+  return p.pid;
+}
+
+/**
+ * Carries turn time from `prev` to `next` at `now`, at every point the server commits a session: when `prev`'s clock
+ * stops or moves to someone else, its holder gets `now − turnSince`; `turnSince` follows whoever counts in `next`.
+ * Returns `next` itself when nothing changed (the server saves only changed sessions).
+ */
+export function turnClock(prev: PointingSession, next: PointingSession, now: number): PointingSession {
+  const was = turnCounting(prev);
+  const is = turnCounting(next);
+  const add = was !== null && was !== is && prev.turnSince !== undefined ? Math.max(0, now - prev.turnSince) : 0;
+  const since = is === null ? undefined : is === was && prev.turnSince !== undefined ? prev.turnSince : now;
+  if (add === 0 && since === next.turnSince) return next;
+  const n: PointingSession = { ...next };
+  if (since === undefined) delete n.turnSince;
+  else n.turnSince = since;
+  if (add > 0) {
+    n.participants = next.participants.map((p) => (p.pid === was ? { ...p, turnMs: (p.turnMs ?? 0) + add } : p));
+  }
+  return n;
+}
+
 /** Why `pid` may not move `taskId` now, or null when they may. */
 export function moveRefusal(s: PointingSession, pid: Pid, taskId: string): RefusalCode | null {
   const me = participantOf(s, pid);
@@ -472,6 +513,7 @@ export const mayMove = (s: PointingSession, pid: Pid, taskId: string): boolean =
 export const HOST_ONLY: ReadonlySet<OpName> = new Set<OpName>([
   'start',
   'end',
+  'discard',
   'host',
   'skipPerson',
   'skipTask',
@@ -622,8 +664,10 @@ export function createSession(a: NewSession): { s: PointingSession; refused?: un
 
 export interface Actor {
   member: string;
-  /** An office admin: may end any session. Not the same as the session's host. */
+  /** An office admin: may end or discard any session. Not the same as the session's host. */
   isAdmin: boolean;
+  /** The office name, for a note about an admin who is not on the list. */
+  name?: string;
 }
 
 export interface TaskDetail {
@@ -637,6 +681,8 @@ export interface TaskDetail {
 /** What the engine does besides saving and sending the new board. */
 export interface OpEffects {
   ended?: true;
+  /** A never-started session was thrown away: the engine deletes it with its file. */
+  discarded?: true;
   /** For the asker only. */
   detail?: TaskDetail;
   /** For everyone inside the room. */
@@ -666,6 +712,37 @@ function appendTask(s: PointingSession, row: ImportRow): void {
 
 const sampleRows = (): ImportRow[] => importRows(SAMPLE_CSV).rows;
 
+/**
+ * A new session with the tickets left in `from`'s queue, in order (the server checks who may carry which session).
+ * The new session takes `from`'s Jira address and its tag list (built-ins and custom tags, same ids, names and colours),
+ * so carried keys stay links and carried tags keep their look. Each ticket gets an id minted past every id of `from`;
+ * its text, fields and tag are copied, never its column, placement or comments. Capped at the ticket limit.
+ * Pure: `s` and `from` are not changed.
+ */
+export function carryLeftovers(s: PointingSession, from: PointingSession): PointingSession {
+  const n = structuredClone(s) as PointingSession;
+  n.next = Math.max(n.next, from.next);
+  n.jiraBase = from.jiraBase;
+  n.tags = from.tags.map((g) => ({ ...g }));
+  const known = new Set(n.tags.map((g) => g.id));
+  for (const t of queue(from).slice(0, Math.max(0, LIMITS.tasks - n.tasks.length))) {
+    n.tasks.push({
+      id: mint(n, 't'),
+      key: t.key,
+      title: t.title,
+      description: t.description,
+      issueType: t.issueType,
+      status: t.status,
+      priority: t.priority,
+      extra: { ...t.extra },
+      column: null,
+      order: queueEnd(n),
+      ...(t.tag !== undefined && known.has(t.tag) ? { tag: t.tag } : {}),
+    });
+  }
+  return n;
+}
+
 /** Applies one op for `actor` at `now`. Pure: returns a new session and never changes the one passed in. */
 export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: number): OpResult {
   const no = (refused: RefusalCode): OpResult => ({ s, refused, effects: {} });
@@ -681,7 +758,7 @@ export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: nu
   }
 
   const me = participantByMember(s, actor.member);
-  const adminEnd = op.op === 'end' && actor.isAdmin;
+  const adminEnd = (op.op === 'end' || op.op === 'discard') && actor.isAdmin;
   if (!me && !adminEnd) return no('not-listed');
   if (s.endedAt !== undefined) return no('ended');
   if (HOST_ONLY.has(op.op) && !adminEnd && me?.pid !== s.host) return no('not-host');
@@ -709,6 +786,11 @@ export function applyOp(s: PointingSession, actor: Actor, op: SessionOp, now: nu
       if (n.startedAt === undefined) return no('not-started');
       n.endedAt = now;
       effects.ended = true;
+      break;
+    case 'discard':
+      if (n.startedAt !== undefined) return no('already-started');
+      effects.discarded = true;
+      effects.note = `${me ? nameOf(n, me.pid) : actor.name || 'An office admin'} discarded the session`;
       break;
     case 'host': {
       const to = participantOf(n, op.to);
@@ -1011,8 +1093,13 @@ export function tick(s: PointingSession, now: number): TickResult {
   return { s: restoreTurn(n), notes };
 }
 
-/** After a server restart: everyone counts as away since `now`, and the empty-room clock starts again. */
+/**
+ * After a server restart: everyone counts as away since `now`, and the empty-room clock starts again. The turn that ran
+ * at the crash is not counted (`turnSince` dropped).
+ */
 export function restored(s: PointingSession, now: number): PointingSession {
   if (s.endedAt !== undefined) return s;
-  return { ...s, participants: s.participants.map((p) => ({ ...p, awaySince: now })), emptySince: now };
+  const n: PointingSession = { ...s, participants: s.participants.map((p) => ({ ...p, awaySince: now })), emptySince: now };
+  delete n.turnSince;
+  return n;
 }

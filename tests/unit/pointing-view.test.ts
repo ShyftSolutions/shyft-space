@@ -62,6 +62,28 @@ describe('viewOf', () => {
     expect(v.participants[3].guest).toBe(true);
   });
 
+  it('fills head.turnSince while a turn runs and turnMs per person, omitting both when unset or 0', () => {
+    let { s } = base();
+    const v0 = viewOf(s);
+    expect(v0.head).not.toHaveProperty('turnSince');
+    for (const p of v0.participants) expect(p).not.toHaveProperty('turnMs');
+    s = { ...s, turnSince: 42_000, participants: s.participants.map((p, i) => ({ ...p, turnMs: i === 1 ? 30_000 : 0 })) };
+    const v = viewOf(s);
+    expect(v.head.turnSince).toBe(42_000);
+    expect(v.participants[1].turnMs).toBe(30_000);
+    expect(v.participants[0]).not.toHaveProperty('turnMs');
+    expect(v.participants[2]).not.toHaveProperty('turnMs');
+  });
+
+  it('views a v1 session saved without the turn-time fields with no turnMs and no turnSince', () => {
+    const { s } = base();
+    const old = JSON.parse(JSON.stringify(s)) as PointingSession;
+    expect(old).not.toHaveProperty('turnSince');
+    const text = JSON.stringify(viewOf(old));
+    expect(text).not.toContain('turnMs');
+    expect(text).not.toContain('turnSince');
+  });
+
   it('re-exports displayNames', () => {
     expect(displayNames([{ pid: 'p1', name: 'A', joinedAt: 1 }]).get('p1')).toBe('A');
   });

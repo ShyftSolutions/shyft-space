@@ -562,6 +562,25 @@ export class Renderer2D {
       ctx.fillText(`\u266A ${area.name}`, ox + x0 * s + 6 * k, oy + y0 * s + 4 * k);
     }
 
+    // Pointing Rooms: a soft cool tint and a diamond beside the name, whether or not you are inside.
+    // The label sits at the room's top-left corner, like the Jam note; a private room's occupancy tag is drawn later, centred on its top edge.
+    for (const area of this.built.areas) {
+      if (!area.pointing) continue;
+      ctx.fillStyle = 'rgba(110, 160, 230, 0.10)';
+      for (const [x0, y0, x1, y1] of area.rects) ctx.fillRect(ox + x0 * s, oy + y0 * s, (x1 - x0 + 1) * s, (y1 - y0 + 1) * s);
+      const [x0, y0] = area.rects[0];
+      const theme = themeById(this.built.styleAt(x0, y0));
+      ctx.font = `800 ${Math.round(11 * k)}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2 * 2 * Math.max(1, k / 2);
+      ctx.strokeStyle = theme.labelHalo;
+      ctx.strokeText(`\u25C6 ${area.name}`, ox + x0 * s + 6 * k, oy + y0 * s + 4 * k);
+      ctx.fillStyle = theme.labelInk;
+      ctx.fillText(`\u25C6 ${area.name}`, ox + x0 * s + 6 * k, oy + y0 * s + 4 * k);
+    }
+
     const sorted = [...players].sort((a, b) => a.y - b.y);
     const clock = Date.now();
     // Pets and plants are painted in the same far-to-near order as people, so whoever is in front covers the other.

@@ -55,6 +55,10 @@ import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
 import { Station } from './jam/station';
+import { PointingClient } from './pointing/client';
+import { PointingBoard, PointingCue } from './pointing/board';
+import { boardKey } from './pointing/keys';
+import { isGuestId } from './pointing/guest';
 import { DeskLookPanel } from './desk-look/panel';
 import { setSeason } from './surfaces';
 import { extraLight } from './light';
@@ -148,6 +152,34 @@ const jamCard = new JamCard($('jamCard'), jamMixer, (m) => net.send(m));
 const jamClient = new JamClient({ send: (m) => net.send(m), mixer: jamMixer, station: new Station(jamMixer), player: new JamPlayer(jamCard.playerHost) });
 jamCard.bind(jamClient);
 jamClient.onChange = () => jamCard.render();
+// Pointing Rooms: the board and the cue stay hidden until the server says we are inside one. The server decides everything.
+const pointingClient = new PointingClient({ send: (m) => net.send(m), now: () => officeNow() });
+const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), pointingClient, {
+  guest: () => isGuestId(me.memberId), // same test as the server (not a UUID); the server still refuses a guest host; only this boolean reaches the board
+  admin: () => session.isAdmin,
+  avatarOf: (id) => (id === me.id ? me : others.get(id))?.avatar.frames.down[0], // the character the call panel draws
+  callPanel: $('callPanel'),
+  topBar: $('viewToggle'), // the old top-right buttons are gone: the view switch stands in until Task 4.10 gives the board the new reserves
+  notice: (text) => notice(text, { key: 'pointing-import', ttlMs: 4000 }),
+  // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open (also the Build button).
+  // The call panel, the top-right buttons and the notices stay usable.
+  covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue', 'buildBtn'].map((id) => $(id)),
+  onOpenChange: (open) => {
+    if (open) {
+      keys.clear(); // held keys stop at once
+      document.exitPointerLock?.();
+    }
+    shareStage.setFolded(open); // a running share folds to one bar line in the call panel
+    callPanel.setCompact(open); // and the call panel shrinks to one row of small tiles
+    pointingCue.render();
+    updateLockHint(); // closing in first person shows "Click to look around" again
+  },
+});
+const pointingCue = new PointingCue($('pointingCue'), pointingBoard, pointingClient);
+pointingClient.onChange = (kind) => {
+  pointingBoard.onClientChange(kind);
+  pointingCue.render();
+};
 // Pets and plants (feature 014): what exists, where each pet is, looking after them, and the 🐾 panel.
 const officeNow = () => Date.now() + session.clockOffset;
 const pets: PetsClient = new PetsClient({
@@ -355,6 +387,18 @@ function hudOverlayOpen(): boolean {
   return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor;
 }
 
+/** Closes the Admin or Status panel when one is open (their own buttons toggle them; the first click on a hover-opened Status panel only pins it). */
+function closeTopRightPanel(): boolean {
+  let closed = false;
+  for (const [panelId, btnId] of [['adminPanel', 'adminBtn'], ['statusPanel', 'statusBtn']] as const) {
+    for (let i = 0; i < 2 && !$(panelId).hidden; i++) {
+      $(btnId).click();
+      closed = true;
+    }
+  }
+  return closed;
+}
+
 window.addEventListener('keydown', (e) => {
   if (studio.isOpen) return; // the studio handles its own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
@@ -363,7 +407,26 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (typingInField(e.target)) {
-    if (e.key === 'Escape') (e.target as HTMLElement).blur();
+    if (e.key === 'Escape') {
+      // In a field of an open board dialog (a comment, a new tag), Esc closes the dialog; elsewhere it only leaves the field.
+      if (pointingBoard.isOpen && pointingBoard.hasDialog) pointingBoard.escape();
+      else (e.target as HTMLElement).blur();
+    }
+    return;
+  }
+  if (pointingBoard.isOpen) {
+    // While the board is open: Esc and P close it, M, C and V work as usual, and every other key is the board's (no walking, Tab moves focus inside it).
+    const action = boardKey(e);
+    if (action === 'close') {
+      // Esc closes the top-most thing first: a Status or Admin panel opened from the top right sits above the board.
+      if (!e.repeat && !(e.key === 'Escape' && closeTopRightPanel())) pointingBoard.escape();
+      e.preventDefault();
+      return;
+    }
+    if (action === 'board') return;
+  } else if (e.code === 'KeyP' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && pointingClient.inRoom && !builder.active) {
+    e.preventDefault();
+    pointingBoard.open();
     return;
   }
   // Who gets this key: a bar button, the chip or the view switch that has keyboard focus (Space and Enter press it), or the game (rule F1, src/hudKeys.ts).
@@ -1198,6 +1261,7 @@ function setMode(next: ViewMode) {
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
   minimapEl.hidden = mode !== '3d'; // the small map is under the view switch in first person only
+  pointingBoard.place(); // the board's room changes with the view (first person has the small map column); it stays open and the call goes on
   updateHints();
   scheduleHudLayout(); // the side slot starts under the map in first person
   sendState(true);
@@ -1240,7 +1304,7 @@ function applyHints() {
 
 /** "Click to look around" wants to show in first person until the mouse is captured, but never under a centre dialog. */
 function updateLockHint() {
-  wantLook = mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre();
+  wantLook = mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre() && !pointingBoard.isOpen;
   applyHints();
 }
 hudPanels.notify = (text) => notice(text, { key: 'hud-hold', ttlMs: 3000 });
@@ -1382,6 +1446,19 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'jamNote':
       notice(msg.text.replace(/\*/g, '"'), { key: 'jam-note', ttlMs: 4000 });
+      break;
+    case 'pointing':
+    case 'pointingPast':
+    case 'pointingPatch':
+    case 'pointingDetail':
+    case 'pointingComment':
+    case 'pointingReport':
+    case 'pointingRefused':
+      pointingClient.onMessage(msg);
+      break;
+    case 'pointingNote':
+      pointingClient.onMessage(msg);
+      notice(msg.text, { key: 'pointing-note', ttlMs: 5000 });
       break;
     case 'office':
       setOffice(msg);
@@ -1864,12 +1941,16 @@ function render(now: number) {
     raycaster.companions = pets.list;
     raycaster.resize(w, h);
     raycaster.extraLight = extraLight(getWorld(), me.x, me.y, session.season, Date.now(), session.clockOffset, session.tzOffsetMin);
-    // Jam Rooms carry a note mark on their label, whether or not you are inside.
+    // Jam Rooms carry a note mark on their label, Pointing Rooms a diamond, whether or not you are inside.
     raycaster.markers = [
       ...deskMarkers(),
       ...getWorld().areas.filter((a) => a.jam).map((a) => {
         const [x0, y0, x1, y1] = a.rects[0];
         return { x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2, text: `\u266A ${a.name}` };
+      }),
+      ...getWorld().areas.filter((a) => a.pointing).map((a) => {
+        const [x0, y0, x1, y1] = a.rects[0];
+        return { x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2, text: `\u25C6 ${a.name}` };
       }),
     ];
     raycaster.fx = arenaFx3d();
@@ -1978,6 +2059,7 @@ async function start() {
       others.clear();
       arena.onArena({ t: 'arena', match: null });
       jamClient.onMessage({ t: 'jam', room: null });
+      pointingClient.reset(); // closes the board and the cue; the server sends a fresh snapshot after reconnecting
       links = [];
       conversation = null;
       convFull = false;
@@ -1998,6 +2080,7 @@ async function start() {
     refreshCallPanel();
   };
   shareStage.onScreenVolume = (sharer, value) => media.setScreenGain(sharer, value);
+  shareStage.onShowFolded = () => pointingBoard.close(); // Show closes the board and the share is shown as before
   shareStage.bindInk({
     store: inkStore,
     selfId: () => me.id,
@@ -2046,6 +2129,8 @@ async function start() {
       renderZone();
       renderPeople();
       arenaPanel.update();
+      pointingClient.tick();
+      pointingBoard.tickClock();
     }
     requestAnimationFrame(frame);
   };

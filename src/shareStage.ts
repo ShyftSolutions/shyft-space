@@ -44,6 +44,13 @@ export function stagePlan(input: StageInput, prevIds: Iterable<string> = []): St
   };
 }
 
+/** The line a folded stage shows: who is sharing (`others` = how many more shares are running). */
+export function foldText(large: Pick<StageItem, 'name' | 'self'>, others = 0): string {
+  const first = large.self ? 'You are' : `${large.name} is`;
+  if (!others) return `${first} sharing`;
+  return `${large.self ? 'You' : large.name} and ${others} more are sharing`;
+}
+
 /** Whether a share gets a speaker button and a level slider. */
 export const soundControlsFor = (share: Pick<ShareInfo, 'audio'>): boolean => share.audio;
 
@@ -79,6 +86,8 @@ const CUE_MS = 3000;
 export class ShareStage {
   /** Called when the viewer clicks a thumbnail. */
   onPick: (shareId: string) => void = () => {};
+  /** Called when the viewer presses Show on the folded bar. */
+  onShowFolded: () => void = () => {};
   /** Called with the sharer's peer id and a 0-1 level for their shared sound. */
   onScreenVolume: (sharer: string, value: number) => void = () => {};
 
@@ -97,6 +106,11 @@ export class ShareStage {
   private shownId: string | null = null;
   private shownTrack: MediaStreamTrack | undefined;
   private current: StageItem | null = null;
+  /** Folded to one bar line (the Pointing board is open): the shares keep running, the stage is not shown. */
+  private folded = false;
+  private others = 0;
+  private foldBar = document.createElement('div');
+  private foldLabel = document.createElement('span');
   private lastFrameAt = 0;
   private cueTimer = 0;
   private watchTimer = 0;
@@ -131,6 +145,14 @@ export class ShareStage {
     this.cue.className = 'stageCue';
     this.cue.hidden = true;
     this.thumbRow.className = 'stageThumbs';
+    this.foldBar.className = 'stageFold';
+    this.foldBar.hidden = true;
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'stagebtn';
+    show.textContent = 'Show';
+    show.onclick = () => this.onShowFolded();
+    this.foldBar.append(this.foldLabel, show);
 
     this.mute.type = 'button';
     this.mute.className = 'stagebtn';
@@ -205,7 +227,8 @@ export class ShareStage {
   render(view: StageView) {
     const { large } = view;
     this.current = large;
-    this.el.hidden = !large;
+    this.others = view.thumbs.length;
+    this.syncFold();
     if (!large) {
       if (document.fullscreenElement === this.el) void document.exitFullscreen();
       this.main.srcObject = null;
@@ -239,6 +262,28 @@ export class ShareStage {
     this.dropEnded([large, ...view.thumbs].map((s) => s.shareId));
     if (view.started.length) this.showCue(view.started);
     this.updateStatus();
+  }
+
+  /**
+   * Folds a showing share to a bar ("Ana is sharing · Show") or unfolds it. Nothing stops: the pictures keep arriving.
+   * The pen is put down and a full-window view is left, as there is nothing to draw on.
+   */
+  setFolded(on: boolean) {
+    if (this.folded === on) return;
+    this.folded = on;
+    if (on) {
+      if (document.fullscreenElement === this.el) void document.exitFullscreen();
+      if (this.penOn) this.setPen(false);
+    }
+    this.syncFold();
+  }
+
+  private syncFold() {
+    const c = this.current;
+    this.el.hidden = !c || this.folded;
+    if (!this.foldBar.isConnected) this.el.before(this.foldBar);
+    this.foldBar.hidden = !c || !this.folded;
+    if (c) this.foldLabel.textContent = foldText(c, this.others);
   }
 
   private levelOf(shareId: string) {

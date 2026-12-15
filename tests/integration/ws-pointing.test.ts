@@ -1,8 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileDefault, setWorld } from '../../shared/map';
 import { TIMINGS } from '../../shared/pointing';
 import type { TestClient } from './helpers';
-import { newMemberId } from './helpers';
+import { api, newMemberId } from './helpers';
 import {
   LOBBY, MEET_A, ROOM, ROOM2, advance, board, bootPointing, connect, enterRoom, notes, pointingText, publish, queueOf,
   refusals, sleep, snap, tick, tickRoom, until, view, type Booted,
@@ -61,6 +63,7 @@ describe('a whole session', () => {
   it('runs from new to End: turns, refusals, skips, stack off, open floor, the same report for both', async () => {
     const ids = [newMemberId(), newMemberId()];
     const [A, B] = await session(['Ben'], ids);
+    const W = await join('Walt'); // stays in the Lobby
     expect(view(A)!.head).toMatchObject({ host: 'p1', hostHome: 'p1', turn: null });
     expect(person(A, 'p1')).toMatchObject({ name: 'Ana', skipped: true });
     op(A, { op: 'samples' });
@@ -96,10 +99,63 @@ describe('a whole session', () => {
     expect(view(A)!.tasks.find((t) => t.id === moved)?.by).toBe('p2');
     op(A, { op: 'end' });
     await until(() => A.all('pointingReport').length === 1 && B.all('pointingReport').length === 1, 'both reports');
-    expect(A.all('pointingReport')[0]).toEqual(B.all('pointingReport')[0]);
+    const [ra, rb] = [A.all('pointingReport')[0], B.all('pointingReport')[0]];
+    expect(ra.report).toEqual(rb.report);
+    // Only the host may fix points or carry the leftovers: the flag is per person, and Ben's message has no field.
+    expect(ra.mayEdit).toBe(true);
+    expect('mayEdit' in rb).toBe(false);
+    expect(ra.report.people.map((p) => [p.pid, p.name, p.placed])).toEqual([['p1', 'Ana', expect.any(Number)], ['p2', 'Ben', expect.any(Number)]]);
+    expect(ra.report.people.find((p) => p.pid === 'p2')!.turnMs).toBeGreaterThan(0);
+    expect(ra.report.stats.durationMs).toBeGreaterThan(0);
     await until(() => { const s = snap(A); return !!s && s.room !== null && s.session === null; }, 'the empty board');
     await until(() => (A.all('pointingPast').at(-1)?.past.length ?? 0) === 1, 'the past list');
+    // Opening it again from the past list carries the same per-person flag.
+    for (const c of [A, B]) op(c, { op: 'report', id: ra.report.id });
+    await until(() => A.all('pointingReport').length === 2 && B.all('pointingReport').length === 2, 'the reopened reports');
+    expect(A.all('pointingReport')[1].mayEdit).toBe(true);
+    expect('mayEdit' in B.all('pointingReport')[1]).toBe(false);
+    expect(W.all('pointingReport')).toEqual([]);
+    expect(pointingText(W)).toBe('');
     for (const c of [A, B]) for (const id of ids) expect(pointingText(c)).not.toContain(id);
+  });
+});
+
+describe('discard', () => {
+  it('throws away a never-started session: both inside get an empty board and the note, the file goes, no report', async () => {
+    const [A, B] = await session(['Ben']);
+    const id = view(A)!.head.id;
+    op(A, { op: 'samples' });
+    await until(() => queueOf(view(B)).length === 30, 'the samples');
+    const file = path.join(b.dataDir, 'pointing', `${id}.json`);
+    await until(() => fs.existsSync(file), 'the session file');
+    op(B, { op: 'discard' });
+    await until(() => refusals(B).includes('not-host'), 'Ben refused');
+    op(A, { op: 'discard' });
+    for (const c of [A, B]) {
+      await until(() => notes(c).includes('Ana discarded the session'), 'the note');
+      expect(snap(c)).toMatchObject({ room: 'meet-b', me: null, session: null });
+    }
+    await until(() => !fs.existsSync(file), 'the file to go');
+    for (const c of [A, B]) expect(c.all('pointingPast').at(-1)?.past ?? []).toEqual([]);
+    expect(A.all('pointingReport')).toEqual([]);
+    const late = await api(b.server.port, A, 'POST', '/api/pointing/import', { rows: [{ key: 'I-1', title: 'One' }] });
+    expect(late).toEqual({ status: 409, body: { error: 'no-session' } });
+    op(A, { op: 'new' });
+    await until(() => board(A)?.me === 'p1' && view(A)!.head.id !== id, 'a new session straight after');
+  });
+
+  it('is refused after Start, and nothing changes', async () => {
+    const [A, B] = await session(['Ben']);
+    op(A, { op: 'samples' });
+    await until(() => queueOf(view(B)).length === 30, 'the samples');
+    op(A, { op: 'start' });
+    await until(() => turn(B) === 'p2', 'Ben’s turn');
+    const before = board(A)!.seq;
+    op(A, { op: 'discard' });
+    await until(() => refusals(A).includes('already-started'), 'the refusal');
+    await sleep(50);
+    expect(board(A)!.seq).toBe(before);
+    expect(view(A)!.head.startedAt).toBeDefined();
   });
 });
 
@@ -260,12 +316,16 @@ describe('report edits', () => {
     await until(() => B.all('pointingReport').length === 1 && C.all('pointingReport').length === 1, 'the reports');
     expect(A.all('pointingReport')).toEqual([]);
     const id = B.all('pointingReport')[0].report.id;
+    expect(B.all('pointingReport')[0].mayEdit).toBe(true);
+    expect('mayEdit' in C.all('pointingReport')[0]).toBe(false);
     const pastB = B.all('pointingPast').length;
     op(C, { op: 'new' });
     await until(() => board(C)?.me === 'p1', 'Cy’s new session');
     op(B, { op: 'scale', session: id, scale: 'linear' });
     await until(() => B.all('pointingReport').length === 2 && C.all('pointingReport').length === 2, 'the new report');
     expect(B.all('pointingReport')[1].report).toMatchObject({ id, scale: 'linear' });
+    expect(B.all('pointingReport')[1].mayEdit).toBe(true);
+    expect('mayEdit' in C.all('pointingReport')[1]).toBe(false);
     expect(B.all('pointingPast').length).toBeGreaterThan(pastB);
     expect(view(C)!.head.scale).toBe('fibonacci');
     op(C, { op: 'scale', session: id, scale: 'tshirt' });
@@ -303,6 +363,41 @@ describe('report edits', () => {
     for (const c of [O, Q]) op(c, { op: 'scale', session: id, scale: 'linear' });
     await until(() => [O, Q].every((c) => refusals(c).length === 2), 'the edits refused');
     expect([O, Q].map((c) => refusals(c)[1])).toEqual(['no-report', 'no-report']);
+  });
+});
+
+describe('a new session with the tickets left', () => {
+  it('starts from the ended session’s queue for the host; Ben is refused and nobody else sees the old ids', async () => {
+    const [A, B] = await session(['Ben']);
+    op(A, { op: 'samples' });
+    await until(() => queueOf(view(B)).length === 30, 'the samples');
+    op(A, { op: 'start' });
+    await until(() => turn(B) === 'p2', 'Ben’s turn');
+    const tagged = queueOf(view(B))[0].id;
+    op(A, { op: 'jira', url: 'https://acme.atlassian.net' });
+    op(A, { op: 'newTag', name: 'Spike', color: 'blue', task: tagged });
+    await until(() => view(B)?.tags.some((g) => g.name === 'Spike') === true, 'the custom tag');
+    const spike = view(B)!.tags.find((g) => g.name === 'Spike')!;
+    op(A, { op: 'end' });
+    await until(() => A.all('pointingReport').length === 1, 'the report');
+    const { report } = A.all('pointingReport')[0];
+    expect(report.queue).toHaveLength(29);
+    op(B, { op: 'new', carry: report.id });
+    await until(() => refusals(B).includes('not-host'), 'Ben refused');
+    op(A, { op: 'new', carry: report.id });
+    await until(() => board(B) !== undefined, 'the new session');
+    await until(() => queueOf(view(B)).length === 29, 'the carried tickets');
+    expect(queueOf(view(B)).map((t) => t.key)).toEqual(report.queue.map((q) => q.key));
+    const old = new Set([...report.queue.map((q) => q.id), ...report.tasks.map((t) => t.id)]);
+    expect(queueOf(view(B)).some((t) => old.has(t.id))).toBe(false);
+    // The Jira address and the tags come along: the custom tag keeps its name and colour, the rest keep the default.
+    expect(view(B)!.head.jiraBase).toBe('https://acme.atlassian.net');
+    expect(view(B)!.tags.find((g) => g.id === spike.id)).toEqual(spike);
+    const carried = queueOf(view(B));
+    expect(carried[0].tag).toBe(spike.id);
+    expect(carried.slice(1).every((t) => t.tag === 'ready-for-dev')).toBe(true);
+    op(A, { op: 'new', carry: report.id });
+    await until(() => refusals(A).includes('live-session'), 'a second carry refused');
   });
 });
 

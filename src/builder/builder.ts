@@ -863,7 +863,7 @@ export class Builder {
       seasonal: this.layout.seasonal === true,
       daylight: this.layout.daylight === true,
       season: session.season,
-      rooms: this.layout.rooms.map((r) => ({ id: r.id, name: r.name, private: r.private, restricted: r.restricted, ...(r.jam ? { jam: true } : {}), ...(r.style ? { style: r.style.theme } : {}), ...(r.capacity === undefined ? {} : { capacity: r.capacity }) })),
+      rooms: this.layout.rooms.map((r) => ({ id: r.id, name: r.name, private: r.private, restricted: r.restricted, ...(r.jam ? { jam: true } : {}), ...(r.pointing ? { pointing: true } : {}), ...(r.style ? { style: r.style.theme } : {}), ...(r.capacity === undefined ? {} : { capacity: r.capacity }) })),
       pods: this.layout.pods.map((p) => ({ id: p.id, name: p.name, mode: p.mode })),
       region: this.region,
       customs: [...customObjects()],

@@ -32,6 +32,15 @@
   --green: #40ba44;
   --red: #e5534b;
   --red-fill: #c13c35;
+  /* The ticket tag colours of the Pointing board (a tag's colour name is data; the shade is ours). Dark text sits on every one of them. */
+  --tag-yellow: #e6bf45;
+  --tag-green: #5fbf7f;
+  --tag-red: #e8776f;
+  --tag-blue: #6b9df2;
+  --tag-purple: #b48ae3;
+  --tag-orange: #f29a52;
+  --tag-pink: #ee8cbb;
+  --tag-cyan: #5ccbd9;
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --radius: 14px;
   --radius-sm: 10px;
@@ -933,3 +942,191 @@ body.building #keysCard, body.building #deskCard, body.building #deskHint, body.
 
 /* The `?perf` frame-time readout: a small box in the bottom-right corner, never in the way of a click. */
 #perfHud { position: fixed; right: 8px; bottom: 8px; z-index: var(--z-notice); margin: 0; pointer-events: none; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+/* ---------------------------------------------------------------- Pointing Room */
+/* The cue sits where the music card does (a room is never both: the bottom band's left column, above the chat); the board fills the page between the place chip row and the hint line. */
+#pointingCue { grid-area: jamL; justify-self: start; margin-bottom: 8px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; z-index: var(--z-overlay); }
+#pointingCue .pcTitle { font: 800 14px/1.2 var(--font); }
+#pointingCue .pcState { font-size: 13px; color: var(--muted); }
+#pointingCue .pcOpen { font-size: 12px; padding: 3px 12px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; }
+body.building #pointingCue { display: none; }
+/* Above the map, the people list and the chat; the side panels (--z-side), the notices and the character screen stay above it. The bar, the view switch and the
+   small map are never under it (src/pointing/layout.ts). The call panel keeps its own layer: the board is placed below it and never overlaps it. */
+#pointingBoard { z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+#pointingBoard .pbHead { display: flex; align-items: center; gap: 12px; flex: none; }
+#pointingBoard .pbTitle { margin: 0; font: 800 16px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pointingBoard .pbState { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pointingBoard .pbClose { flex: none; padding: 2px 10px; }
+#pointingBoard .pbBanner { margin: 0; flex: none; font: 700 14px/1.4 var(--font); }
+#pointingBoard .pbBody { flex: 1; min-height: 0; overflow: auto; position: relative; }
+#pointingBoard .pbMain { display: flex; gap: 8px; height: 100%; min-height: 300px; position: relative; }
+#pointingBoard .pbStatusLine { margin: 0; flex: none; font-size: 13px; font-weight: 700; color: var(--accent-soft); }
+#pointingBoard .pbBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
+#pointingBoard .pbPrimary { background: var(--accent); color: #fff; font-weight: 800; }
+#pointingBoard .pbPrimary:hover { filter: brightness(1.15); }
+#pointingBoard .pbDanger { background: var(--red-fill); color: #fff; }
+#pointingBoard .pbDanger:hover { filter: brightness(1.15); }
+#pointingBoard .pbConfirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#pointingBoard .pbAsk { font-size: 13px; }
+#pointingBoard .pbSmall { font-size: 12px; padding: 2px 8px; }
+#pointingBoard button:disabled { opacity: 0.45; cursor: default; }
+#pointingBoard .pbPeople { flex: none; width: 200px; display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; }
+#pointingBoard .pbPeopleHead { margin: 0; font: 800 13px/1.2 var(--font); color: var(--muted); }
+#pointingBoard .pbPeopleList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#pointingBoard .pbPerson { display: grid; grid-template-columns: 28px 1fr; gap: 2px 8px; align-items: center; padding: 4px 6px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
+#pointingBoard .pbPerson.mine { border: 1px solid var(--line); }
+#pointingBoard .pbPerson.pointing { background: rgba(143, 154, 255, 0.16); }
+#pointingBoard .pbPerson.away, #pointingBoard .pbPerson.skipped { opacity: 0.6; }
+#pointingBoard .pbHead28 { width: 28px; height: 28px; image-rendering: pixelated; }
+#pointingBoard .pbPersonText { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; font-size: 13px; }
+#pointingBoard .pbName { font-weight: 800; overflow-wrap: anywhere; }
+#pointingBoard .pbStar { color: var(--accent-soft); }
+#pointingBoard .pbNote { font-size: 11px; color: var(--muted); font-style: italic; }
+#pointingBoard .pbTime { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#pointingBoard .pbStatus { font-size: 11px; color: var(--muted); }
+#pointingBoard .pbStatus.strong { color: var(--accent-soft); font-weight: 800; }
+#pointingBoard .pbPersonTools { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+#pointingBoard .pbPersonTools:not(:has(> :not([hidden]))) { display: none; }
+#pointingBoard .pbHelp { margin: 0; flex: none; font-size: 12px; color: var(--muted); }
+#pointingBoard .pbHelp b { color: var(--text); font-weight: 800; }
+#pointingBoard .pbColumns { flex: 1; min-width: 0; overflow: auto; }
+#pointingBoard .pbStrip { display: flex; align-items: stretch; width: max-content; min-width: 100%; min-height: 100%; }
+#pointingBoard .pbCol { flex: none; width: 190px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
+#pointingBoard .pbCol.lit { border-color: var(--accent-soft); background: rgba(143, 154, 255, 0.12); }
+#pointingBoard .pbColHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+#pointingBoard .pbColHead b { font: 800 22px/1 var(--font); }
+#pointingBoard .pbColCount { font-size: 12px; color: var(--muted); }
+#pointingBoard .pbColList, #pointingBoard .pbQueueList { display: flex; flex-direction: column; gap: 6px; }
+#pointingBoard .pbGap { flex: none; width: 14px; margin: 0 2px; border-radius: 6px; border: 1px solid transparent; }
+#pointingBoard.pbDragging .pbGap { background: rgba(255, 255, 255, 0.06); border: 1px dashed var(--line); }
+#pointingBoard .pbGap.lit { background: rgba(143, 154, 255, 0.35); border: 1px solid var(--accent-soft); }
+#pointingBoard .pbGap.empty { flex: 1; width: auto; display: flex; align-items: center; justify-content: center; padding: 16px; font-size: 13px; text-align: center; color: var(--muted); border: 1px dashed var(--line); }
+#pointingBoard .pbGap.empty.lit { color: var(--text); }
+#pointingBoard .pbQueue { flex: none; width: 260px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
+#pointingBoard .pbQueue.lit { border-color: var(--accent-soft); background: rgba(143, 154, 255, 0.12); }
+#pointingBoard .pbQueueHead { margin: 0; font: 800 13px/1.3 var(--font); }
+#pointingBoard .pbQueueTools { display: flex; flex-wrap: wrap; gap: 6px; }
+#pointingBoard .pbQueueTools button { font-size: 12px; padding: 3px 10px; }
+#pointingBoard .pbQueueEmpty { margin: 0; font-size: 13px; color: var(--muted); }
+#pointingBoard .pbAdd { display: flex; flex-direction: column; gap: 4px; }
+#pointingBoard .pbAdd input { width: 100%; box-sizing: border-box; }
+#pointingBoard .pbAdd button { align-self: flex-start; font-size: 12px; padding: 3px 10px; }
+/* A ticket card. Three different states: the top of the queue is filled, the last placed has a dashed outline, keyboard focus is a solid outline. */
+#pointingBoard .pbCard { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--raise2); font-size: 13px; }
+#pointingBoard .pbCard.grab { cursor: grab; touch-action: none; user-select: none; }
+#pointingBoard .pbCard.top { background: var(--accent); border-color: var(--accent-soft); color: #fff; }
+#pointingBoard .pbCard.dimmed { opacity: 0.5; }
+#pointingBoard .pbCard.last { outline: 2px dashed var(--muted); outline-offset: 0; }
+#pointingBoard .pbCard:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+#pointingBoard .pbCard.top:focus-visible { outline-color: var(--text); }
+#pointingBoard .pbCard.pending { opacity: 0.75; }
+#pointingBoard .pbCard.dragging { opacity: 0.35; }
+#pointingBoard .pbGhost { position: fixed; z-index: var(--z-centre); margin: 0; pointer-events: none; opacity: 0.92; box-shadow: var(--shadow); }
+#pointingBoard .pbCardHead { display: flex; align-items: center; gap: 6px; }
+#pointingBoard .pbKey { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pointingBoard .pbTop { font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: var(--radius-pill); background: var(--ink); color: var(--accent-soft); }
+#pointingBoard .pbInfo { flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 12px; font-style: italic; line-height: 1; }
+#pointingBoard .pbCard.top .pbInfo { background: rgba(0, 0, 0, 0.25); color: #fff; }
+#pointingBoard .pbCardTitle { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#pointingBoard .pbCardFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11px; }
+#pointingBoard .pbCardFoot:empty { display: none; }
+#pointingBoard .pbPlacing { font-style: italic; color: var(--muted); }
+#pointingBoard .pbCard.top .pbPlacing { color: #fff; }
+#pointingBoard .pbTagChip { padding: 0 6px; border-radius: var(--radius-pill); font-weight: 700; color: var(--ink); }
+#pointingBoard .tagc-yellow { background: var(--tag-yellow); }
+#pointingBoard .tagc-green { background: var(--tag-green); }
+#pointingBoard .tagc-red { background: var(--tag-red); }
+#pointingBoard .tagc-blue { background: var(--tag-blue); }
+#pointingBoard .tagc-purple { background: var(--tag-purple); }
+#pointingBoard .tagc-orange { background: var(--tag-orange); }
+#pointingBoard .tagc-pink { background: var(--tag-pink); }
+#pointingBoard .tagc-cyan { background: var(--tag-cyan); }
+/* The ticket's details sit over the board; the board behind them is inert. */
+#pointingBoard .pbModal { position: absolute; inset: 0; z-index: var(--z-side); display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0, 0, 0, 0.6); }
+#pointingBoard .pbModalBox { box-sizing: border-box; width: min(680px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); }
+#pointingBoard .pbModalBox:focus { outline: none; }
+#pointingBoard .pbModalHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#pointingBoard .pbModalTitle { margin: 0; font: 800 16px/1.3 var(--font); overflow-wrap: anywhere; }
+#pointingBoard .pbModalMsg { margin: 0; min-height: 0; font-size: 13px; font-weight: 700; color: var(--accent-soft); }
+#pointingBoard .pbModalMsg:empty { display: none; }
+#pointingBoard .pbModalHint { margin: 0; font-size: 12px; color: var(--muted); }
+#pointingBoard .pbModalSection { display: flex; flex-direction: column; gap: 6px; }
+#pointingBoard .pbModalSection h4 { margin: 0; font: 800 12px/1.2 var(--font); color: var(--muted); text-transform: uppercase; }
+#pointingBoard .pbMeta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
+#pointingBoard .pbMeta dt { color: var(--muted); }
+#pointingBoard .pbMeta dd { margin: 0; overflow-wrap: anywhere; }
+#pointingBoard .pbDescription { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
+#pointingBoard .pbDescription.muted { color: var(--muted); }
+#pointingBoard .pbMoveRow, #pointingBoard .pbTagList { display: flex; flex-wrap: wrap; gap: 6px; }
+#pointingBoard .pbMoveRow button { font-size: 12px; padding: 3px 10px; }
+#pointingBoard .pbTagItem { display: inline-flex; align-items: center; gap: 4px; }
+#pointingBoard .pbTagPick { font-size: 12px; padding: 2px 10px; border-radius: var(--radius-pill); color: var(--ink); opacity: 0.55; }
+#pointingBoard .pbTagPick[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--text); }
+#pointingBoard .pbTagForm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#pointingBoard .pbTagForm input { width: 150px; }
+#pointingBoard .pbTagForm button[type="submit"] { font-size: 12px; padding: 3px 10px; }
+#pointingBoard .pbSwatches { display: inline-flex; gap: 4px; }
+#pointingBoard .pbSwatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+#pointingBoard .pbSwatch[aria-pressed="true"] { border-color: var(--text); }
+#pointingBoard .pbComments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+#pointingBoard .pbComment { padding: 4px 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); font-size: 13px; }
+#pointingBoard .pbCommentWho { font-size: 11px; color: var(--muted); }
+#pointingBoard .pbCommentWho b { color: var(--text); }
+#pointingBoard .pbCommentText { white-space: pre-wrap; overflow-wrap: anywhere; }
+#pointingBoard .pbModalBox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 8px; }
+#pointingBoard .pbModalBox textarea:focus { border-color: var(--accent-soft); }
+#pointingBoard .pbModalBox > button, #pointingBoard .pbModalSection > button { align-self: flex-start; }
+#callPanel .stageFold { flex-basis: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; font: 800 12px/1.4 var(--font); }
+/* Import preview (the host's CSV) */
+#pointingBoard .pbImport { width: min(720px, 100%); }
+#pointingBoard .pbImport > * { flex-shrink: 0; } /* the progress line is never squeezed against the Done button */
+#pointingBoard .pbImportNotes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--accent-soft); }
+#pointingBoard .pbImportAll { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+#pointingBoard .pbImportRows { list-style: none; margin: 0; padding: 4px 8px; max-height: min(320px, 40vh); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--ink); }
+#pointingBoard .pbImportRows label { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; font-size: 13px; }
+#pointingBoard .pbImportRows b { flex: none; color: var(--muted); }
+#pointingBoard .pbImportRows span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pointingBoard .pbImportFoot { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Results (after End, and an opened past session): in place of the columns; no motion */
+#pointingBoard .pbResults { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 12px 16px 16px; max-width: 720px; }
+#pointingBoard .pbResults[hidden] { display: none; }
+#pointingBoard .pbResTotals { margin: 0; font: 800 18px/1.4 var(--font); }
+#pointingBoard .pbResScale { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+#pointingBoard .pbResEmpty, #pointingBoard .pbResNote { margin: 0; font-size: 13px; color: var(--muted); }
+#pointingBoard .pbResCol, #pointingBoard .pbResLeft { align-self: stretch; display: flex; flex-direction: column; gap: 4px; }
+#pointingBoard .pbResColHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 0; font: 800 14px/1.3 var(--font); }
+#pointingBoard .pbResColHead b { font-size: 22px; line-height: 1; }
+#pointingBoard .pbResPts { color: var(--accent-soft); }
+#pointingBoard .pbResPoints { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--accent-soft); }
+#pointingBoard .pbResPoints input { width: 6ch; }
+#pointingBoard .pbResHead { margin: 0; font: 800 14px/1.3 var(--font); color: var(--muted); }
+#pointingBoard .pbResTickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+#pointingBoard .pbResKey { color: var(--muted); }
+#pointingBoard .pbResMore { color: var(--muted); }
+#pointingBoard .pbResTurns { align-self: stretch; }
+#pointingBoard .pbResTurnHead { margin: 0 0 2px; font: 700 11px/1.3 var(--font); color: var(--muted); }
+#pointingBoard .pbResTurnList { list-style: none; margin: 0; padding: 0; font-size: 11px; color: var(--muted); }
+#pointingBoard .pbResTurnName { font-weight: 700; }
+#pointingBoard .pbResTurnPlaced { opacity: 0.8; }
+#pointingBoard .pbEndedButtons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#pointingBoard .pbCopyNote { font-size: 13px; color: var(--muted); }
+/* Recent sessions: a button in the header and a short list under it; no motion */
+#pointingBoard .pbRecent { position: relative; flex: none; }
+#pointingBoard .pbRecent[hidden], #pointingBoard .pbRecentList[hidden] { display: none; }
+#pointingBoard .pbRecentList { position: absolute; top: 100%; right: 0; z-index: var(--z-overlay); margin: 4px 0 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 4px; min-width: 260px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); }
+#pointingBoard .pbRecentList li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+
+/* While the pointing board is open the call panel is one row of small tiles, 112x63 at every width, so the strip stays under 80px tall (placement stays with the panel's own rules). */
+#callPanel.compact { flex-wrap: nowrap; justify-content: safe center; align-items: center; gap: 6px; padding: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+#callPanel.compact .head { display: none; } /* Share screen is the bar's button now, so the strip has no heading */
+#callPanel.compact .tile { flex: none; width: 112px; height: auto; aspect-ratio: 16 / 9; transition: none; }
+#callPanel.compact .tile canvas { width: 36px; height: 36px; }
+#callPanel.compact .tile .who { padding: 1px 4px; font-size: 11px; }
+#callPanel.compact .tile .tilebar { bottom: 16px; }
+#callPanel.compact .tile .tilebtn { padding: 0 6px; font-size: 10px; }
+#callPanel.compact .tile .tilebtn svg { width: 12px; height: 12px; }
+#callPanel.compact .tile .sharemark { top: 2px; right: 2px; width: 16px; height: 16px; }
+#callPanel.compact .stageFold, #callPanel.compact .shareBanner { flex: none; flex-basis: auto; display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+#callPanel.compact .shareBanner video { display: none; }
+#callPanel.compact .shareBanner .bannerText { flex-direction: row; align-items: center; gap: 6px; font-size: 11px; }
+#callPanel.compact .shareBanner .bannerActions { gap: 4px; }
+#callPanel.compact .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }

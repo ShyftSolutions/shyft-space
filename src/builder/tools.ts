@@ -552,7 +552,7 @@ export function deleteRegion(l: Layout, kind: RegionKind, id: string): Layout {
   return c;
 }
 
-export interface RoomPatch { name?: string; private?: boolean; capacity?: number | null; restricted?: boolean; jam?: boolean; /** A theme id, or null to follow the office theme. */ style?: string | null }
+export interface RoomPatch { name?: string; private?: boolean; capacity?: number | null; restricted?: boolean; jam?: boolean; pointing?: boolean; /** A theme id, or null to follow the office theme. */ style?: string | null }
 
 export function updateRoom(l: Layout, id: string, patch: RoomPatch): Edit {
   const c = cloneLayout(l);
@@ -567,6 +567,10 @@ export function updateRoom(l: Layout, id: string, patch: RoomPatch): Edit {
   if (patch.jam !== undefined) {
     if (patch.jam) r.jam = true;
     else delete r.jam;
+  }
+  if (patch.pointing !== undefined) {
+    if (patch.pointing) r.pointing = true;
+    else delete r.pointing;
   }
   if (patch.style !== undefined) {
     if (patch.style === null) delete r.style;

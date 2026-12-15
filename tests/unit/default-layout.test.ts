@@ -19,6 +19,13 @@ describe('the default layout', () => {
     expect(world.pods.map((p) => p.id)).toEqual(['pod-1', 'pod-2', 'pod-3']);
   });
 
+  it('ships Meeting Room B as the Pointing Room and the Kitchen as the Jam Room, no room both', () => {
+    const rooms = defaultLayout().rooms;
+    expect(rooms.filter((r) => r.pointing).map((r) => r.id)).toEqual(['meet-b']);
+    expect(rooms.filter((r) => r.jam).map((r) => r.id)).toEqual(['kitchen']);
+    expect(rooms.filter((r) => r.jam && r.pointing)).toEqual([]);
+  });
+
   it('has 12 desks in 3 pods of 4, named after their left tile, with the chair as the seat', () => {
     expect(world.desks).toHaveLength(12);
     for (const pod of world.pods) expect(world.desks.filter((d) => d.podId === pod.id)).toHaveLength(4);

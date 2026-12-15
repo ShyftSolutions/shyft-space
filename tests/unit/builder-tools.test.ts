@@ -182,6 +182,16 @@ describe('rooms and pods', () => {
     expect(updateRoom(emptyLayout(), 'nope', {}).ok).toBe(false);
   });
 
+  it('ticks and unticks a Pointing Room (the flag is removed, not set to false)', () => {
+    const r = newRegion(emptyLayout(), 'room', 'Room') as Edit & { id: string };
+    const ticked = edit(updateRoom(edit(r), r.id, { pointing: true }));
+    expect(ticked.rooms[0].pointing).toBe(true);
+    const cleared = edit(updateRoom(ticked, r.id, { pointing: false }));
+    expect('pointing' in cleared.rooms[0]).toBe(false);
+    // An unrelated patch leaves the flag alone.
+    expect(edit(updateRoom(ticked, r.id, { name: 'Sizing' })).rooms[0].pointing).toBe(true);
+  });
+
   it('places the ready-made pod and meeting room, and everything they add is checked clean and editable', () => {
     const l = emptyLayout(30, 20);
     const pod = edit(placePrefab(l, 'pod-4', 10, 4));
