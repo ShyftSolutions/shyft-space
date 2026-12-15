@@ -34,7 +34,7 @@ export interface Config {
   allowedOrigins: string[];
   /** STUN and, with TURN_URL and no TURN_SECRET, those addresses with their fixed login. */
   ice: IceServer[];
-  /** With TURN_SECRET: the relay that gets a fresh time-limited login in every welcome (server/turn.ts). */
+  /** With TURN_SECRET: the relay each page gets its own time-limited logins for (server/turn.ts). */
   turn?: TurnConfig;
   /** OFFICE_FAKE_DATE in ms: the server's clock starts there and runs on. */
   fakeDate?: number;
