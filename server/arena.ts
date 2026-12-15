@@ -34,6 +34,7 @@ export interface ArenaDeps {
 /** The slack on the fire rate: a shot may come this fraction early. */
 const RATE_SLACK = 0.9;
 const HOST_ONLY = 'Only the host can do that';
+const ENDED_ALONE = 'The match ended: everyone else left.';
 
 /**
  * The one match the office can have. It holds the state and applies the pure rules in shared/arena.ts; browsers only send
@@ -127,6 +128,12 @@ export class MatchEngine {
     const next = removePlayer(m, id);
     this.match = next;
     if (!next) this.returnTo.clear();
+    else if (next.phase !== 'lobby' && next.players.length < 2) {
+      // A begun match with one player left has no one to play: it ends, and they are told why and sent back.
+      for (const p of next.players) this.deps.send(p.id, { t: 'notify', kind: 'error', text: ENDED_ALONE });
+      this.shutdown();
+      return null;
+    }
     // A team that just lost its last player ends the round.
     else this.advance();
     this.afterChange();
