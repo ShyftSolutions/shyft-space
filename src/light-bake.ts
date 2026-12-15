@@ -13,6 +13,12 @@ const LAMP = 1;
 const WINDOW = 1.3;
 /** How far the light typically strays from 1 (its standard deviation), before the limits above. */
 const SPREAD = 0.06;
+/**
+ * The light is rounded to steps of 1/512 (under half a level of an 8-bit channel, so it shows nowhere). A change in one
+ * corner of the office moves the whole-floor gain and shift by a hair; without rounding every corner would differ, with it
+ * the far ones usually come out the same, and the baked floor there can be reused (src/floor-bake.ts).
+ */
+const STEP = 512;
 
 /** Whether the ceiling over this tile is a lit lamp panel. */
 export const isLampTile = (x: number, y: number) => hash(x * 3, y * 5) < 0.18;
@@ -124,7 +130,7 @@ export function bakeLight(world: World, lamp: (x: number, y: number) => boolean 
     else hi = shift;
   }
   const shift = (lo + hi) / 2;
-  for (let i = 0; i < corners.length; i++) corners[i] = corners[i] < 0 ? 1 : clamp(1 + shift + (corners[i] - mean) * gain);
+  for (let i = 0; i < corners.length; i++) corners[i] = corners[i] < 0 ? 1 : clamp(Math.round((1 + shift + (corners[i] - mean) * gain) * STEP) / STEP); // rounded, then held inside the limits
   return { w, h, corners };
 }
 

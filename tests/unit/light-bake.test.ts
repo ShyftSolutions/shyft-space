@@ -77,6 +77,42 @@ describe('room light', () => {
   });
 });
 
+describe('room light is rounded, so a change in one corner of the office leaves the far corners alone', () => {
+  const big = (extra = '') => {
+    const row = (y: number) => (y === 0 || y === 29 ? '#'.repeat(60) : '#' + '.'.repeat(58) + '#');
+    const grid = Array.from({ length: 30 }, (_, y) => row(y));
+    if (extra) grid[3] = grid[3].slice(0, 56) + extra + grid[3].slice(57);
+    return rows(...grid);
+  };
+
+  it('steps by 1/512, inside the limits, with walls exactly 1', () => {
+    const m = bakeLight(compileDefault());
+    const w = compileDefault();
+    for (let y = 0; y <= m.h; y++) {
+      for (let x = 0; x <= m.w; x++) {
+        const c = m.corners[y * (m.w + 1) + x];
+        const inside = [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]].every(([tx, ty]) => tx < 0 || ty < 0 || tx >= w.w || ty >= w.h || '#GWBK'.includes(w.grid[ty][tx]));
+        if (inside) expect(c).toBe(1);
+        expect(c).toBeGreaterThanOrEqual(Math.fround(LIGHT_MIN));
+        expect(c).toBeLessThanOrEqual(Math.fround(LIGHT_MAX));
+        if (c !== Math.fround(LIGHT_MIN) && c !== Math.fround(LIGHT_MAX)) expect(c * 512).toBe(Math.round(c * 512));
+      }
+    }
+  });
+
+  it('keeps most corners far from an added wall the very same value', () => {
+    const a = bakeLight(big()), b = bakeLight(big('#'));
+    let far = 0, same = 0;
+    for (let y = 0; y <= a.h; y++) {
+      for (let x = 0; x <= 30; x++) { // more than REACH + 2 tiles from the wall at x = 56
+        far++;
+        if (a.corners[y * (a.w + 1) + x] === b.corners[y * (b.w + 1) + x]) same++;
+      }
+    }
+    expect(same / far).toBeGreaterThan(0.85);
+  });
+});
+
 describe('the shade along walls', () => {
   it('is 0.72 against the wall and gone at 0.35 tile', () => {
     expect(wallShade(0)).toBeCloseTo(0.72);

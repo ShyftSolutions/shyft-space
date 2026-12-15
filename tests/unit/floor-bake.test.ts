@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
 import { compileWorld, type World } from '../../shared/world';
 import { TEX, type Texture } from '../../src/art';
-import { CONTACT_DARK, FloorBaker, lightCeilCells, shadeFloorCells } from '../../src/floor-bake';
+import { CONTACT_DARK, FloorBaker, lightCeilCells, shadeFloorCells, type BakedCells } from '../../src/floor-bake';
 import { roomLightAt, type LightMap } from '../../src/light-bake';
-import { emptyLayout, withObject } from './fixtures/layouts';
+import type { Layout } from '../../shared/layout';
+import { emptyLayout, withObject, withWall } from './fixtures/layouts';
 
 const GREY = 0xff808080, RUG = 0xff3050c0;
 const solid = (c: number): Texture => ({ w: TEX, h: TEX, data: new Uint32Array(TEX * TEX).fill(c) });
@@ -143,5 +144,230 @@ describe('FloorBaker', () => {
     expect(b.count).toBe(0);
     got.floor.forEach((c, i) => expect(c).toBe(floor[i]));
     got.ceil.forEach((c, i) => expect(c).toBe(ceil[i]));
+  });
+});
+
+describe('FloorBaker keeps its last bake', () => {
+  const W = 30, H = 20;
+  // A fixed pool of pictures, like the cached ones the renderer hands over: a rebuild gives a new array of the same objects.
+  const pool = (n: number, c: number) => Array.from({ length: n }, (_, i) => solid(c + (i % 7)));
+  const compile = (l: Layout) => compileWorld(l, builtInCatalog());
+  const base = () => emptyLayout(W, H);
+  const chairAt = (l: Layout, x: number, y: number) => withObject(l, { id: 'c1', kind: 'chair', x, y, rot: 0 });
+  const sameTexels = (a: Texture, b: Texture) => a.w === b.w && a.h === b.h && a.data.length === b.data.length && a.data.every((v, i) => v === b.data[i]);
+  const fresh = (w: World, floor: Texture[], ceil: Texture[]) => {
+    const b = new FloorBaker();
+    b.invalidate(w, floor, ceil);
+    return b.get();
+  };
+  /** Every baked tile and the light equal those of a baker that never saw anything before. */
+  const expectLikeFresh = (got: BakedCells, w: World, floor: Texture[], ceil: Texture[]) => {
+    const want = fresh(w, floor, ceil);
+    const badFloor = got.floor.findIndex((t, i) => !sameTexels(t, want.floor[i]));
+    const badCeil = got.ceil.findIndex((t, i) => !sameTexels(t, want.ceil[i]));
+    expect({ badFloor, badCeil, size: got.floor.length }).toEqual({ badFloor: -1, badCeil: -1, size: want.floor.length });
+    expect(got.light!.corners).toEqual(want.light!.corners);
+  };
+  const step = (b: FloorBaker, w: World, floor: Texture[], ceil: Texture[]) => {
+    b.invalidate(w, floor.slice(), ceil.slice());
+    return b.get();
+  };
+
+  it('after one chair moves, tiles away from the old and new place are the very same Texture objects', () => {
+    const w1 = compile(chairAt(base(), 5, 5)), w2 = compile(chairAt(base(), 20, 12));
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    const one = step(b, w1, floor, ceil);
+    const two = step(b, w2, floor, ceil);
+    expect(b.count).toBe(2);
+    expect(two.light).toBe(one.light);
+    let same = 0;
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const near = (cx: number, cy: number) => Math.abs(tx - cx) <= 2 && Math.abs(ty - cy) <= 2;
+        const i = ty * W + tx;
+        expect(two.ceil[i]).toBe(one.ceil[i]);
+        if (near(5, 5) || near(20, 12)) continue;
+        expect(two.floor[i]).toBe(one.floor[i]);
+        same++;
+      }
+    }
+    expect(same).toBeGreaterThanOrEqual(W * H - 50);
+    expect(b.rebaked).toBeLessThanOrEqual(20); // the two chairs' tiles, nothing else
+    expectLikeFresh(two, w2, floor, ceil);
+  });
+
+  it('never writes a tile it reuses, nor the input cells', () => {
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const inputs = [...floor, ...ceil].map((t) => t.data.slice());
+    const b = new FloorBaker();
+    const one = step(b, compile(chairAt(base(), 5, 5)), floor, ceil);
+    const snap = [...one.floor, ...one.ceil].map((t) => t.data.slice());
+    step(b, compile(chairAt(base(), 20, 12)), floor, ceil);
+    [...one.floor, ...one.ceil].forEach((t, i) => expect(t.data).toEqual(snap[i]));
+    [...floor, ...ceil].forEach((t, i) => expect(t.data).toEqual(inputs[i]));
+  });
+
+  const edits: [string, (l: Layout) => Layout][] = [
+    ['a wall added', (l) => withWall(l, 14, 9, '#')],
+    ['a wall removed', (l) => withWall(l, 14, 0, ' ')],
+    ['a window made', (l) => withWall(l, 10, 0, 'G')],
+    ['a window changed to a wall', (l) => withWall(l, 3, 0, '#')],
+    ['a chair removed', (l) => ({ ...l, objects: [] })],
+  ];
+  for (const [name, edit] of edits) {
+    it(`gives the pixels of a bake from scratch after ${name}`, () => {
+      const start = withWall(chairAt(base(), 8, 8), 3, 0, 'G');
+      const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+      const b = new FloorBaker();
+      step(b, compile(start), floor, ceil);
+      const w2 = compile(edit(start));
+      expectLikeFresh(step(b, w2, floor, ceil), w2, floor, ceil);
+    });
+  }
+
+  it('reuses what is far from an added wall and still equals a bake from scratch', () => {
+    const BW = 70, BH = 40; // a bigger office: the light is normalised over the whole floor, which a small one feels more
+    const start = chairAt(emptyLayout(BW, BH), 8, 8);
+    const floor = pool(BW * BH, 0xff404040), ceil = pool(BW * BH, 0xff909090);
+    const b = new FloorBaker();
+    const one = step(b, compile(start), floor, ceil);
+    const w2 = compile(withWall(start, 66, 3, '#'));
+    const two = step(b, w2, floor, ceil);
+    expect(two.light).not.toBe(one.light);
+    let kept = 0, shaded = 0;
+    two.floor.forEach((t, i) => {
+      if (one.floor[i] === floor[i]) return;
+      shaded++;
+      if (t === one.floor[i]) kept++;
+    });
+    expect(kept).toBeGreaterThan(shaded * 0.6);
+    expectLikeFresh(two, w2, floor, ceil);
+  });
+
+  it('a source cell swapped for another picture is baked from the new one', () => {
+    const w = compile(chairAt(base(), 8, 8));
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    step(b, w, floor, ceil);
+    const f2 = floor.slice(), c2 = ceil.slice();
+    f2[10 * W + 12] = solid(RUG);
+    c2[10 * W + 12] = solid(0xffeeeeee);
+    expectLikeFresh(step(b, w, f2, c2), w, f2, c2);
+  });
+
+  it('a source re-made with equal pixels is reused, one re-made with other pixels is not', () => {
+    const w = compile(chairAt(base(), 8, 8));
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    const one = step(b, w, floor, ceil);
+    // Three tiles away from the chair where both the floor and the ceiling got light to apply, so each is a copy.
+    const lit: number[] = [];
+    for (let idx = 0; idx < W * H && lit.length < 3; idx++) {
+      const tx = idx % W, ty = Math.floor(idx / W);
+      if (tx > 12 && tx < W - 2 && ty > 2 && ty < H - 2 && one.floor[idx] !== floor[idx] && one.ceil[idx] !== ceil[idx]) lit.push(idx);
+    }
+    expect(lit).toHaveLength(3);
+    const [i, j, k] = lit;
+    const remake = (t: Texture): Texture => ({ w: t.w, h: t.h, data: t.data.slice() });
+    const f2 = floor.slice(), c2 = ceil.slice();
+    f2[i] = remake(floor[i]);
+    c2[i] = remake(ceil[i]);
+    f2[j] = remake(floor[j]);
+    f2[j].data[5] = RUG;
+    const two = step(b, w, f2, c2);
+    expect(two.floor[i]).toBe(one.floor[i]);
+    expect(two.ceil[i]).toBe(one.ceil[i]);
+    expect(two.floor[j]).not.toBe(one.floor[j]);
+    expect(two.floor[k]).toBe(one.floor[k]);
+    expect(b.rebaked).toBe(1);
+    expectLikeFresh(two, w, f2, c2);
+  });
+
+  it('a tile with nothing to shade follows the new input Texture when it is re-made', () => {
+    const w = compile(base());
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    const one = step(b, w, floor, ceil);
+    const wall = 0; // the corner tile is a wall: nothing to shade
+    expect(one.floor[wall]).toBe(floor[wall]);
+    const f2 = floor.slice();
+    f2[wall] = { w: TEX, h: TEX, data: floor[wall].data.slice() };
+    expect(step(b, w, f2, ceil).floor[wall]).toBe(f2[wall]);
+  });
+
+  it('a season repaint (every cell new) bakes every tile again', () => {
+    const w = compile(chairAt(base(), 8, 8));
+    const b = new FloorBaker();
+    step(b, w, pool(W * H, 0xff404040), pool(W * H, 0xff909090));
+    const f2 = pool(W * H, 0xff2030c0), c2 = pool(W * H, 0xffa0a0a0);
+    expectLikeFresh(step(b, w, f2, c2), w, f2, c2);
+  });
+
+  it('a changed map size starts over', () => {
+    const b = new FloorBaker();
+    step(b, compile(chairAt(base(), 8, 8)), pool(W * H, 0xff404040), pool(W * H, 0xff909090));
+    const w2 = compile(chairAt(emptyLayout(24, 14), 8, 8));
+    const f2 = pool(24 * 14, 0xff404040), c2 = pool(24 * 14, 0xff909090);
+    const got = step(b, w2, f2, c2);
+    expect(got.floor).toHaveLength(24 * 14);
+    expectLikeFresh(got, w2, f2, c2);
+  });
+
+  it('a world changed in place is baked again from what it holds now', () => {
+    const w = compile(chairAt(base(), 8, 8));
+    const floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    const one = step(b, w, floor, ceil);
+    const snap = one.light!.corners.slice();
+    w.grid[9] = w.grid[9].slice(0, 14) + '#' + w.grid[9].slice(15);
+    const two = step(b, w, floor, ceil);
+    expect(two.light).not.toBe(one.light);
+    expect(one.light!.corners).toEqual(snap);
+    expectLikeFresh(two, w, floor, ceil);
+    w.objects.length = 0; // and its furniture, in place
+    expectLikeFresh(step(b, w, floor, ceil), w, floor, ceil);
+  });
+
+  it('a seeded run of mixed edits equals a bake from scratch at every step', () => {
+    let seed = 12345;
+    const rnd = (n: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * n);
+    };
+    let layout = chairAt(base(), 6, 6);
+    let floor = pool(W * H, 0xff404040), ceil = pool(W * H, 0xff909090);
+    const b = new FloorBaker();
+    for (let n = 0; n < 40; n++) {
+      const kind = rnd(7);
+      if (kind === 0) layout = withWall(layout, 1 + rnd(W - 2), 1 + rnd(H - 2), '#');
+      else if (kind === 1) layout = withWall(layout, 1 + rnd(W - 2), 1 + rnd(H - 2), ' ');
+      else if (kind === 2) layout = withWall(layout, rnd(W), 0, rnd(2) ? 'G' : '#');
+      else if (kind === 3) layout = { ...layout, objects: layout.objects.map((o) => ({ ...o, x: 1 + rnd(W - 3), y: 1 + rnd(H - 3) })) };
+      else if (kind === 4) {
+        floor = floor.slice();
+        floor[rnd(W * H)] = rnd(2) ? solid(0xff000000 + rnd(0xffffff)) : floor[rnd(W * H)];
+      } else if (kind === 5) {
+        ceil = ceil.map((t) => (rnd(20) ? t : { w: t.w, h: t.h, data: t.data.slice() })); // some re-made with equal pixels
+      } else layout = withObject(layout, { id: `x${n}`, kind: rnd(2) ? 'chair' : 'desk', x: 1 + rnd(W - 4), y: 1 + rnd(H - 4), rot: 0 });
+      const w = compile(layout);
+      expectLikeFresh(step(b, w, floor, ceil), w, floor, ceil);
+    }
+    expect(b.count).toBe(40);
+  });
+
+  it('first bake, laziness and count stay as they were', () => {
+    const b = new FloorBaker();
+    expect(b.get().floor).toEqual([]);
+    const w = compile(chairAt(base(), 8, 8));
+    b.invalidate(w, pool(W * H, 1), pool(W * H, 2));
+    expect(b.count).toBe(0);
+    b.get();
+    b.get();
+    expect(b.count).toBe(1);
+    b.invalidate(w, pool(W * H, 1), pool(W * H, 2));
+    expect(b.count).toBe(1);
+    b.get();
+    expect(b.count).toBe(2);
   });
 });
