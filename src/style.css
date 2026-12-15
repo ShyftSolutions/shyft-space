@@ -445,10 +445,22 @@ body.building #buildBtn { display: none; }
   flex-direction: column;
   gap: 6px;
 }
-#chatLog { max-height: 26vh; overflow-y: auto; overflow-wrap: anywhere; font-size: 15px; }
+#chatLog { max-height: 26vh; overflow-y: auto; overflow-wrap: anywhere; font-size: 15px; line-height: 21px; }
 #chatLog .sys { color: var(--muted); }
 #chatInput { flex: 1; min-width: 0; font-size: 15px; }
 .chatRow { display: flex; gap: 6px; }
+/* Closed (the start): the same log, clipped to its last two lines (the script keeps it scrolled to the end). It is clipped, never hidden, so a
+   screen reader still hears new lines (role="log"); only the input row goes while it is closed. Nothing fades. With no line yet the box has no size. */
+#chat[data-open="false"] #chatLog { max-height: 42px; overflow: hidden; }
+#chat[data-open="false"] .chatRow { display: none; }
+#chat[data-open="false"]:has(#chatLog:empty) { padding: 0; background: none; border-color: transparent; box-shadow: none; }
+/* The unread count on the Chat button: a white number on the primary blue (the one allowed use of --accent as a fill). */
+#chatBtn .badge {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 9px;
+  background: var(--accent); color: #fff; font: 700 11px/1 var(--font); pointer-events: none;
+}
+#chatBtn .badge[hidden] { display: none; }
 
 /* The keys card (bottom right, above the bar): the keys for the view you are in. */
 #keysCard {

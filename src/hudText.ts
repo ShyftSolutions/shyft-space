@@ -55,6 +55,27 @@ export function chatBadgeDelta(kind: ChatLineKind, chatOpen: boolean): 0 | 1 {
   return kind === 'person' && !chatOpen ? 1 : 0;
 }
 
+/** The number on the Chat button's badge: nothing for 0, the count up to 99, then "99+". */
+export function chatBadgeText(unread: number): string {
+  const n = whole(unread);
+  return n === 0 ? '' : n > 99 ? '99+' : String(n);
+}
+
+/** The Chat button's name (its tip and aria-label): "Chat", or "Chat, 3 unread". */
+export function chatButtonLabel(unread: number): string {
+  const n = whole(unread);
+  return n === 0 ? 'Chat' : `Chat, ${n} unread`;
+}
+
+/**
+ * Whether the "your browser blocks the camera or microphone" help also shows as a notice. `addedToChat` is whether the help went into the chat as
+ * a new line (postDeviceHelp does not add it again when it is already the last line). With the chat closed only its last two lines show, so the
+ * help is a notice too; with it open the new line is seen, and a notice stands in only when the line was not added.
+ */
+export function deviceHelpNeedsNotice(addedToChat: boolean, chatOpen: boolean): boolean {
+  return !addedToChat || !chatOpen;
+}
+
 /** The key under which this browser remembers it has seen the keys card (via src/storage.ts), and the value written. */
 export const KEYS_SEEN_KEY = 'keysSeen';
 export const KEYS_SEEN_VALUE = '1';

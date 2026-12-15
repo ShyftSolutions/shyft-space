@@ -47,6 +47,7 @@ import { hudPanels } from './hudPanels';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
+import { chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, type ChatLineKind } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -85,6 +86,16 @@ const canvas = $<HTMLCanvasElement>('game');
 const ctx = canvas.getContext('2d')!;
 const chatInput = $<HTMLInputElement>('chatInput');
 const chatLog = $('chatLog');
+const chatBox = $('chat');
+const chatBtn = $<HTMLButtonElement>('chatBtn');
+/** The chat is open (the whole log and the input) or closed (the last two lines, clipped): it starts closed (ui-redesign Q6). */
+let chatOpen = false;
+/** How the open chat was opened: with the keyboard on the Chat button (Esc then gives the focus back to it) or any other way (Esc gives the keys to the game). */
+let chatOpener: 'button-key' | 'other' = 'other';
+/** Lines from other people that came in while the chat was closed. */
+let chatUnread = 0;
+const chatBadgeEl = Object.assign(document.createElement('span'), { className: 'badge', hidden: true });
+chatBadgeEl.setAttribute('aria-hidden', 'true'); // the count is in the button's name
 const minimapEl = $<HTMLCanvasElement>('minimap');
 const minimapCtx = minimapEl.getContext('2d')!;
 
@@ -304,14 +315,14 @@ function dropHudFocus() {
 }
 /** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
 function hudOverlayOpen(): boolean {
-  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || selfLarge || shareStage.penOn || !!pets.menuFor;
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor;
 }
 
 window.addEventListener('keydown', (e) => {
   if (studio.isOpen) return; // the studio handles its own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
-    if (e.key === 'Escape') chatInput.blur();
+    if (e.key === 'Escape') closeChat();
     return;
   }
   if (typingInField(e.target)) {
@@ -382,8 +393,7 @@ window.addEventListener('keydown', (e) => {
   if (builder.active && builder.handleKey(e)) return;
   if (e.key === 'Enter') {
     e.preventDefault();
-    keys.clear();
-    chatInput.focus();
+    setChatOpen(true);
     return;
   }
   if ((e.code === 'KeyM' || e.code === 'KeyC') && !e.repeat) {
@@ -430,6 +440,11 @@ window.addEventListener('keydown', (e) => {
   }
   // Then the open panel at the top right (never build mode or Customize desk); focus goes back to its button.
   if (e.key === 'Escape' && hudPanels.escape()) return;
+  // An open chat closes with Esc (with the focus in its input the branch at the top of this handler does it).
+  if (e.key === 'Escape' && chatOpen) {
+    closeChat();
+    return;
+  }
   // V switches the view. Tab no longer does: it moves focus along the bar (rule F1).
   if (viewSwitchKey(e.code)) {
     e.preventDefault();
@@ -719,6 +734,57 @@ chatScopeBtn.onclick = () => {
   chatScopeBtn.blur();
 };
 
+// The Chat button opens and closes the chat; a number on it counts lines from others that came in while it was closed.
+chatBtn.append(chatBadgeEl);
+chatBtn.onclick = (e) => {
+  const byKey = e.detail === 0; // a click with the mouse has a detail of 1 or more; Enter or Space on the focused button has 0
+  if (chatOpen) {
+    chatOpener = byKey ? 'button-key' : 'other';
+    closeChat();
+    blurAfterMouse(e);
+  } else {
+    setChatOpen(true, byKey ? 'button-key' : 'other');
+  }
+};
+
+/** Opens the chat (and puts the cursor in its input) or, when it is open, just puts the cursor there. Opening clears the unread count. */
+function setChatOpen(open: boolean, by: 'button-key' | 'other' = 'other') {
+  if (open !== chatOpen) {
+    chatOpen = open;
+    chatBox.dataset.open = String(open);
+    chatBtn.setAttribute('aria-expanded', String(open));
+    chatBtn.classList.toggle('on', open);
+    if (open) {
+      chatOpener = by;
+      setUnread(0);
+    }
+    chatLog.scrollTop = chatLog.scrollHeight; // the newest lines stay in view, closed (two lines) or open
+    scheduleHudLayout(); // the bottom-left column's height is the notices' and the music card's floor
+  }
+  if (open) {
+    keys.clear();
+    chatInput.focus();
+  }
+}
+
+/** Closes the chat: the keys go back to the game, or to the Chat button when it was opened with the keyboard there. */
+function closeChat() {
+  const back = chatOpener === 'button-key';
+  setChatOpen(false);
+  chatInput.blur();
+  if (back) chatBtn.focus({ preventScroll: true });
+}
+
+/** Writes the unread count on the Chat button (its badge and its name), only when it changed. */
+function setUnread(n: number) {
+  if (n === chatUnread) return;
+  chatUnread = n;
+  const text = chatBadgeText(n);
+  chatBadgeEl.textContent = text;
+  chatBadgeEl.hidden = !text;
+  chatBtn.setAttribute('aria-label', chatButtonLabel(n));
+}
+
 /** The scope switch only matters in open-floor conversations; private areas keep chat inside the room. */
 function updateChatScope() {
   chatScopeBtn.hidden = !(conversation && conversation.context === 'open');
@@ -823,7 +889,9 @@ async function applyDevices() {
     const last = chatLog.lastElementChild;
     const lastText = last?.classList.contains('sys') ? (last.textContent ?? undefined) : undefined;
     // Same message already on the last line: show a short notice instead of a second identical row.
-    if (!postDeviceHelp(r.error, lastText, systemLine)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
+    const added = postDeviceHelp(r.error, lastText, systemLine);
+    // With the chat closed only its last two lines show, so the help is also a notice there; open, the new line is the help.
+    if (deviceHelpNeedsNotice(added, chatOpen)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
   }
 }
 
@@ -1342,15 +1410,17 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
   line.append(who, document.createTextNode(` ${text}`));
   if (zone) line.prepend(Object.assign(document.createElement('span'), { className: 'tag', textContent: '🔒' }));
   else if (scope === 'nearby') line.prepend(Object.assign(document.createElement('span'), { className: 'tag', textContent: '👥' }));
-  appendLine(line);
+  appendLine(line, id === me.id ? 'own' : 'person');
 }
 
 function systemLine(text: string) {
-  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }));
+  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
 }
 
-function appendLine(el: HTMLElement) {
+function appendLine(el: HTMLElement, kind: ChatLineKind) {
   chatLog.append(el);
+  const more = chatBadgeDelta(kind, chatOpen);
+  if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
 }

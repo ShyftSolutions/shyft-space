@@ -52,7 +52,7 @@
       <!-- The bottom band is one grid: the music card (left or right by a class, never moved), the chat, and two small columns. -->
       <div data-hud-zone="bottom">
         <div id="jamCard" class="panel" hidden></div>
-        <div id="chat" class="panel">
+        <div id="chat" class="panel" data-open="false">
           <div id="chatLog" role="log" aria-label="Chat messages"></div>
           <div class="chatRow">
             <button id="chatScope" type="button" title="Who hears your messages" hidden>Nearby</button>
@@ -89,7 +89,7 @@
             <button id="shareBtn" type="button" aria-pressed="false" aria-label="Share screen"></button>
           </div>
           <div class="grp">
-            <button id="chatBtn" type="button" aria-label="Chat" aria-keyshortcuts="Enter"></button>
+            <button id="chatBtn" type="button" aria-label="Chat" aria-keyshortcuts="Enter" aria-expanded="false" aria-controls="chat"></button>
           </div>
           <div class="grp">
             <button id="leaveMatchBtn" type="button" aria-label="Leave match" hidden></button>
