@@ -57,11 +57,11 @@ describe('cleanName', () => {
   });
 
   it('removes direction characters, so a name cannot reverse what follows it', () => {
-    expect(cleanName('Ann‮nimdA')).toBe('AnnnimdA');
-    for (const c of ['‪', '‫', '‬', '‭', '⁦', '⁧', '⁨', '⁩', '‎', '‏', '؜']) {
+    expect(cleanName('Ann\u202EnimdA')).toBe('AnnnimdA');
+    for (const c of ['\u202A', '\u202B', '\u202C', '\u202D', '\u2066', '\u2067', '\u2068', '\u2069', '\u200E', '\u200F', '\u061C']) {
       expect(cleanName('A' + c + 'B')).toBe('AB');
     }
-    expect(cleanName('‮')).toBe('Guest');
+    expect(cleanName('\u202E')).toBe('Guest');
   });
 
   it('keeps a joined emoji whole and an Arabic name unchanged', () => {
