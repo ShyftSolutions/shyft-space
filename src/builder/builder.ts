@@ -16,7 +16,7 @@ import { session } from '../session';
 import { api, published } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
-import { NOTHING_TO_PUBLISH, nothingToPublish } from './same';
+import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
@@ -787,7 +787,7 @@ export class Builder {
       this.message = `${this.strokeGone} ${this.strokeGone === 1 ? 'item' : 'items'} went with ${this.strokeGone === 1 ? 'its' : 'their'} desk or wall`;
     }
     if (JSON.stringify(next.rooms) !== JSON.stringify(this.layout.rooms) || JSON.stringify(next.pods) !== JSON.stringify(this.layout.pods)) this.setLayout(next, false);
-    else if (next.floor !== this.layout.floor || next.walls !== this.layout.walls || next.floorPaint !== this.layout.floorPaint || next.wallPaint !== this.layout.wallPaint || next.objects.length !== this.layout.objects.length) {
+    else if (tilesChanged(this.layout, next)) {
       this.setLayout(next, false);
     }
   }

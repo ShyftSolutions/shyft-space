@@ -61,6 +61,19 @@ export function sameLayout(a: Layout, b: Layout): boolean {
   return a === b || canonical(a) === canonical(b);
 }
 
+/**
+ * Whether a stroke step changed the tiles of the draft: floor, walls, the paint grids, the paint table or the object count.
+ * The paint table is part of it because painting a tile a new finish can swap the old one out of the table while the grid
+ * string stays the same. Cheap on purpose (strings and a short list): it runs on every mouse move of a stroke.
+ */
+export function tilesChanged(prev: Layout, next: Layout): boolean {
+  if (next.floor !== prev.floor || next.walls !== prev.walls || next.floorPaint !== prev.floorPaint || next.wallPaint !== prev.wallPaint) return true;
+  if (next.objects.length !== prev.objects.length) return true;
+  const a = prev.paints ?? [];
+  const b = next.paints ?? [];
+  return a.length !== b.length || a.some((k, i) => k !== b[i]);
+}
+
 export const NOTHING_TO_PUBLISH = 'Nothing to publish: your draft is the same as the office.';
 
 /**

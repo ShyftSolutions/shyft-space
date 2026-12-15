@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
 import { cloneLayout } from '../../shared/layout';
 import { History } from '../../src/builder/history';
-import { NOTHING_TO_PUBLISH, nothingToPublish, sameLayout } from '../../src/builder/same';
-import { paintFloor, paintRegion, paintWall } from '../../src/builder/tools';
+import { NOTHING_TO_PUBLISH, nothingToPublish, sameLayout, tilesChanged } from '../../src/builder/same';
+import { paintFloor, paintFloorKey, paintRegion, paintWall, paintWallKey } from '../../src/builder/tools';
 import { emptyLayout, withObject, withPod, withRoom } from './fixtures/layouts';
 import { tinyLayout, withPaint } from './paint-helpers';
 
@@ -130,5 +130,36 @@ describe('publishing with nothing changed', () => {
     draft.seasonal = false;
     draft.daylight = false;
     expect(nothingToPublish(o, 3, draft, false)).toBe(true);
+  });
+});
+
+describe('tilesChanged', () => {
+  const ok = <T extends { ok: boolean }>(r: T): T & { ok: true } => {
+    expect(r.ok).toBe(true);
+    return r as T & { ok: true };
+  };
+
+  it('counts painting a finish over a painted floor tile as a change when the old finish is then used nowhere', () => {
+    const a = ok(paintFloorKey(tinyLayout(), [[2, 2]], 'grass')).layout;
+    const b = ok(paintFloorKey(a, [[2, 2]], 'carpet.office')).layout;
+    expect(b.floorPaint).toBe(a.floorPaint);
+    expect(b.paints).not.toEqual(a.paints);
+    expect(tilesChanged(a, b)).toBe(true);
+  });
+
+  it('counts painting a finish over a painted wall tile as a change when the old finish is then used nowhere', () => {
+    const a = ok(paintWallKey(tinyLayout(), [[2, 2]], 'grass', cat)).layout;
+    const b = ok(paintWallKey(a, [[2, 2]], 'carpet.office', cat)).layout;
+    expect(b.wallPaint).toBe(a.wallPaint);
+    expect(b.paints).not.toEqual(a.paints);
+    expect(tilesChanged(a, b)).toBe(true);
+  });
+
+  it('is no change when the same finish is painted again, or for a copy', () => {
+    const f = ok(paintFloorKey(tinyLayout(), [[2, 2]], 'grass')).layout;
+    expect(tilesChanged(f, ok(paintFloorKey(f, [[2, 2]], 'grass')).layout)).toBe(false);
+    const w = ok(paintWallKey(tinyLayout(), [[2, 2]], 'grass', cat)).layout;
+    expect(tilesChanged(w, ok(paintWallKey(w, [[2, 2]], 'grass', cat)).layout)).toBe(false);
+    expect(tilesChanged(f, cloneLayout(f))).toBe(false);
   });
 });
