@@ -1,9 +1,21 @@
 import type { ShareInfo } from '../shared/protocol';
+import { MAX_SHARES } from '../shared/screen-share';
 import { icon } from './icons';
 import { InkLayer, type InkOut } from './inkLayer';
 import type { InkStore } from './inkModel';
 
 // ------------------------------------------------------------------ the plan (pure)
+
+/** When this many people already share in the conversation: the button's words and the visible reason, else null. */
+export function shareFullControl(sharing: number): { unavailable: string; label: string } | null {
+  if (sharing < MAX_SHARES) return null;
+  return { label: 'Sharing full', unavailable: `${MAX_SHARES} people are already sharing here. Try again when one stops.` };
+}
+
+/** The visible reason line under the Share button: only for a state that carries its own label (today "Sharing full"); other unavailable states keep just the tooltip. */
+export function shareNoteText(state: 'idle' | 'picking' | 'sharing' | { unavailable: string; label?: string }): string {
+  return typeof state === 'object' && state.label ? state.unavailable : '';
+}
 
 export interface StageInput {
   shares: ShareInfo[];

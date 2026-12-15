@@ -29,6 +29,8 @@ export interface ObjectMesh {
   cx: number;
   cy: number;
   faces: Face[];
+  /** Where its room light is read, when not at the centre: wall decor takes the light of the wall it hangs on, not of inside the wall. */
+  litAt?: { x: number; y: number };
   /** Small decoration: not worth drawing as far away as furniture. */
   minor?: boolean;
 }
@@ -105,7 +107,8 @@ export function wallDecorMesh(d: WallDecorPiece): ObjectMesh {
   else if (d.face === 'n') [x, y] = [d.x + 0.5 - fw / 2, d.y - WALL_GAP - fd];
   else if (d.face === 'e') [x, y] = [d.x + 1 + WALL_GAP, d.y + 0.5 - fw / 2];
   else [x, y] = [d.x - WALL_GAP - fd, d.y + 0.5 - fw / 2];
-  return { id: d.obj.id, cx: d.x + 0.5, cy: d.y + 0.5, faces: itemFaces(d.item, rot, x, y, hang), minor: fw <= 0.5 };
+  const litAt = { x: d.x + { s: 0.5, n: 0.5, e: 1, w: 0 }[d.face], y: d.y + { s: 1, n: 0, e: 0.5, w: 0.5 }[d.face] };
+  return { id: d.obj.id, cx: d.x + 0.5, cy: d.y + 0.5, faces: itemFaces(d.item, rot, x, y, hang), litAt, minor: fw <= 0.5 };
 }
 
 /**

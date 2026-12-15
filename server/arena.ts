@@ -34,6 +34,7 @@ export interface ArenaDeps {
 /** The slack on the fire rate: a shot may come this fraction early. */
 const RATE_SLACK = 0.9;
 const HOST_ONLY = 'Only the host can do that';
+const ENDED_ALONE = 'The match ended: everyone else left.';
 
 /**
  * The one match the office can have. It holds the state and applies the pure rules in shared/arena.ts; browsers only send
@@ -73,9 +74,11 @@ export class MatchEngine {
   /** The public summary, with no money, health or gear. */
   summary(): Extract<ServerMsg, { t: 'arena' }> {
     const m = this.match;
-    if (!m) return { t: 'arena', match: null };
+    const enabled = this.deps.enabled();
+    if (!m) return { t: 'arena', match: null, enabled };
     return {
       t: 'arena',
+      enabled,
       match: {
         phase: m.phase,
         round: m.round,
@@ -91,12 +94,30 @@ export class MatchEngine {
 
   // ------------------------------------------------------------------ joining and leaving
 
-  start(id: string): string | null {
+  /**
+   * Why `start` or `join` would be refused right now, or null when it would work. Asks only, changes nothing, so the server can
+   * check before it ends anything (a screen share) on the way into a match.
+   */
+  refusal(op: 'start' | 'join', id: string): string | null {
     if (!this.deps.enabled()) return 'The Arena is switched off';
-    if (this.match) return 'A match is already running';
-    const pose = this.deps.pose(id);
-    if (!pose) return 'You are not in the office';
-    if (!this.spawnTiles()) return 'This office has no room for a match';
+    const m = this.match;
+    if (op === 'start') {
+      if (m) return 'A match is already running';
+      if (!this.deps.pose(id)) return 'You are not in the office';
+      if (!this.spawnTiles()) return 'This office has no room for a match';
+      return null;
+    }
+    if (!m) return 'There is no match to join';
+    if (m.players.some((p) => p.id === id)) return null;
+    if (!canJoin(m, id)) return 'The match is full';
+    if (!this.deps.pose(id)) return 'You are not in the office';
+    return null;
+  }
+
+  start(id: string): string | null {
+    const no = this.refusal('start', id);
+    if (no) return no;
+    const pose = this.deps.pose(id)!;
     this.match = createMatch(`m${this.now()}`, id, this.now());
     this.returnTo.set(id, pose);
     this.afterChange();
@@ -104,13 +125,11 @@ export class MatchEngine {
   }
 
   join(id: string): string | null {
-    const m = this.match;
-    if (!this.deps.enabled()) return 'The Arena is switched off';
-    if (!m) return 'There is no match to join';
+    const no = this.refusal('join', id);
+    if (no) return no;
+    const m = this.match!;
     if (m.players.some((p) => p.id === id)) return null;
-    if (!canJoin(m, id)) return 'The match is full';
-    const pose = this.deps.pose(id);
-    if (!pose) return 'You are not in the office';
+    const pose = this.deps.pose(id)!;
     this.match = addPlayer(m, id, this.now());
     this.returnTo.set(id, pose);
     this.afterChange();
@@ -127,6 +146,12 @@ export class MatchEngine {
     const next = removePlayer(m, id);
     this.match = next;
     if (!next) this.returnTo.clear();
+    else if (next.phase !== 'lobby' && next.players.length < 2) {
+      // A begun match with one player left has no one to play: it ends, and they are told why and sent back.
+      for (const p of next.players) this.deps.send(p.id, { t: 'notify', kind: 'error', text: ENDED_ALONE });
+      this.shutdown();
+      return null;
+    }
     // A team that just lost its last player ends the round.
     else this.advance();
     this.afterChange();

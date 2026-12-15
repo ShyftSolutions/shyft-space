@@ -1,0 +1,230 @@
+# Image: on every merge to main, runs the merge gate (typecheck, tests), builds the container image, runs the image
+# smoke check on that very image and, when the two repository settings below are set, pushes it to a private Amazon
+# ECR repository tagged with the full commit SHA. See README.md "Deploying".
+#
+# This repository and its run logs are public. GitHub prints `env:` and `with:` values in the log and masks only
+# secrets, only as the exact string. So the two settings are repository secrets (neither is a key), and the push job
+# masks the parts it derives from them (registry host, account number, repository path) before it does anything else.
+#
+# Settings (Settings > Secrets and variables > Actions > Secrets). Without both, the push is skipped and the rest runs:
+#   IMAGE_REPOSITORY  the repository address, no tag: <account>.dkr.ecr.<region>.amazonaws.com/<name>
+#   IMAGE_PUSH_ROLE   the ARN of the role the push job assumes with GitHub's OIDC token (no stored keys)
+name: Image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per commit, never cancelled: every merge gets its image, and a commit never builds twice at once.
+concurrency:
+  group: image-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      push: ${{ steps.gate.outputs.push }}
+      short: ${{ steps.short.outputs.short }}
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install from the lockfile
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      # The image smoke expects this same value in /health, so the image is built with it.
+      - name: Short commit
+        id: short
+        run: |
+          set -euo pipefail
+          echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        env:
+          SHORT: ${{ steps.short.outputs.short }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --build-arg "GIT_SHA=${SHORT}" --tag "shyft-office-ci:${SHORT}" .
+          arch="$(docker image inspect --format '{{.Architecture}}' "shyft-office-ci:${SHORT}")"
+          echo "image architecture: ${arch}"
+          test "${arch}" = "amd64"
+
+      - name: Smoke check of that image
+        env:
+          SHORT: ${{ steps.short.outputs.short }}
+        run: |
+          set -euo pipefail
+          SMOKE_IMAGE="shyft-office-ci:${SHORT}" npm run docker:smoke
+
+      # Only booleans reach this step: the `secrets` context cannot be used in `if:`, and the values are not needed here.
+      - name: May we push?
+        id: gate
+        env:
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          HAVE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY != '' }}
+          HAVE_ROLE: ${{ secrets.IMAGE_PUSH_ROLE != '' }}
+        run: |
+          set -euo pipefail
+          push=false
+          why=""
+          if [ "${ON_MAIN}" != "true" ]; then
+            why="this run is not on main"
+          else
+            missing=""
+            [ "${HAVE_REPOSITORY}" = "true" ] || missing="IMAGE_REPOSITORY"
+            if [ "${HAVE_ROLE}" != "true" ]; then
+              missing="${missing:+${missing}, }IMAGE_PUSH_ROLE"
+            fi
+            if [ -n "${missing}" ]; then
+              why="missing setting: ${missing}"
+            else
+              push=true
+            fi
+          fi
+          echo "push=${push}" >> "$GITHUB_OUTPUT"
+          if [ "${push}" = "true" ]; then
+            echo "The image passed the checks and goes to the push job." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::The checks passed; the image is not pushed (${why})."
+            echo "The checks passed. The image was not pushed: ${why}." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Save the image
+        if: steps.gate.outputs.push == 'true'
+        env:
+          SHORT: ${{ steps.short.outputs.short }}
+        run: |
+          set -euo pipefail
+          docker save "shyft-office-ci:${SHORT}" | gzip > image.tar.gz
+
+      - name: Hand the image to the push job
+        if: steps.gate.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ github.sha }}
+          path: image.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  push:
+    name: Push the image
+    needs: build
+    if: needs.build.outputs.push == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # First, before anything else: whatever is derived from the secrets is masked before it is used or passed on.
+      - name: Read and mask the settings
+        id: address
+        env:
+          IMAGE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY }}
+          IMAGE_PUSH_ROLE: ${{ secrets.IMAGE_PUSH_ROLE }}
+        run: |
+          set -euo pipefail
+          address_form='^([0-9]{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/([a-z0-9][a-z0-9._/-]*)$'
+          role_form='^arn:aws:iam::([0-9]{12}):role/(.+)$'
+          if [[ ! "${IMAGE_REPOSITORY}" =~ ${address_form} ]]; then
+            echo "::error::IMAGE_REPOSITORY is not an Amazon ECR repository address of the form <account>.dkr.ecr.<region>.amazonaws.com/<name> without a tag."
+            exit 1
+          fi
+          account="${BASH_REMATCH[1]}"
+          region="${BASH_REMATCH[2]}"
+          repo_path="${BASH_REMATCH[3]}"
+          registry="${account}.dkr.ecr.${region}.amazonaws.com"
+          echo "::add-mask::${registry}"
+          echo "::add-mask::${account}"
+          echo "::add-mask::${repo_path}"
+          if [[ ! "${IMAGE_PUSH_ROLE}" =~ ${role_form} ]]; then
+            echo "::error::IMAGE_PUSH_ROLE is not the ARN of an IAM role (arn:aws:iam::<account>:role/<name>)."
+            exit 1
+          fi
+          echo "::add-mask::${BASH_REMATCH[1]}"
+          echo "::add-mask::${BASH_REMATCH[2]}"
+          # Masked above, so these may now travel to the later steps.
+          {
+            echo "ECR_REGISTRY=${registry}"
+            echo "ECR_ACCOUNT=${account}"
+            echo "ECR_PATH=${repo_path}"
+          } >> "$GITHUB_ENV"
+          echo "region=${region}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to AWS with the OIDC token
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.IMAGE_PUSH_ROLE }}
+          aws-region: ${{ steps.address.outputs.region }}
+          mask-aws-account-id: true
+
+      - name: Log in to the registry
+        env:
+          AWS_REGION: ${{ steps.address.outputs.region }}
+        run: |
+          set -euo pipefail
+          aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
+
+      - name: Fetch the image from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ github.sha }}
+          path: image
+
+      - name: Load, tag and push
+        env:
+          AWS_REGION: ${{ steps.address.outputs.region }}
+          SHORT: ${{ needs.build.outputs.short }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker load --input image/image.tar.gz
+          # Does the tag exist already? Only "not found" goes on; any other answer (login, network, permission) fails the job.
+          set +e
+          answer="$(aws ecr describe-images --region "${AWS_REGION}" --registry-id "${ECR_ACCOUNT}" --repository-name "${ECR_PATH}" --image-ids "imageTag=${COMMIT}" 2>&1)"
+          status=$?
+          set -e
+          if [ "${status}" -eq 0 ]; then
+            echo "::notice::The image for this commit is in the registry already; nothing pushed (the first image wins)."
+            echo "The image for commit ${COMMIT} was already in the registry, so this run pushed nothing." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! grep -q 'ImageNotFoundException' <<< "${answer}"; then
+            code="$(grep -o 'An error occurred ([A-Za-z]*)' <<< "${answer}" | head -n 1 || true)"
+            echo "::error::Could not tell whether the tag exists (${code:-no error code in the answer}); nothing pushed."
+            exit 1
+          fi
+          target="${ECR_REGISTRY}/${ECR_PATH}:${COMMIT}"
+          docker tag "shyft-office-ci:${SHORT}" "${target}"
+          docker push "${target}"
+          digest="$(aws ecr describe-images --region "${AWS_REGION}" --registry-id "${ECR_ACCOUNT}" --repository-name "${ECR_PATH}" --image-ids "imageTag=${COMMIT}" --query 'imageDetails[0].imageDigest' --output text)"
+          {
+            echo "Image pushed."
+            echo ""
+            echo "- tag: \`${COMMIT}\`"
+            echo "- digest: \`${digest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

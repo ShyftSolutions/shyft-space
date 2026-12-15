@@ -12,10 +12,10 @@ import {
 import { compileWorld } from '../shared/world';
 import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ServerMsg } from '../shared/protocol';
 import { isMemberId, isUuid } from '../shared/member';
-import { positionContext } from '../shared/proximity';
+import { LINK_DWELL_MS, positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
-import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
+import { awayText, cleanStatus, devicesOff, shownStatus } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
 import { who } from './log-format';
@@ -41,6 +41,7 @@ import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
 import { StateStore, loadState, refuseNewerState } from './store';
 import { loadCharacter } from './characters';
 import { Cooldown, RateWindow, type Limit } from './rate';
+import { safetyHeaders } from './safety-headers';
 import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
 import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
@@ -59,7 +60,10 @@ export interface ServerOptions {
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
-  /** TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts). */
+  /**
+   * TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts), and every
+   * half of its lifetime each page is sent a new one.
+   */
   turn?: TurnConfig;
   /** How often links are recomputed regardless of movement. */
   tickMs?: number;
@@ -68,6 +72,10 @@ export interface ServerOptions {
    * (the first at once, the rest together at the end of the window). Default 50; 0 recomputes on every one.
    */
   linkCoalesceMs?: number;
+  /** How long a new open-floor pair waits before it links. Default `LINK_DWELL_MS`; 0 links at once, as before. */
+  linkDwellMs?: number;
+  /** The link rules' clock, in ms; tests drive it. Default `performance.now`. */
+  linkNow?: () => number;
   /** Most custom-object uploads one member may make in a minute. Default 10. */
   uploadsPerMinute?: number;
   /** Least time between one member's publishes. Default 2 s. */
@@ -129,6 +137,14 @@ export interface ServerOptions {
   signIn?: SignInConfig & { now?: () => number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
   /** Loads the sign-in module; tests replace it. Only called when `signIn` is set. */
   signInLoader?: () => Promise<typeof import('./oidc')>;
+  /** PUBLIC_URL: when it is https, every answer also carries HSTS (server/safety-headers.ts). */
+  publicUrl?: string;
+  /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame. Default none. */
+  frameAncestors?: string[];
+  /** MAX_SOCKETS: all open sockets; one more is refused with 503. Default 500. */
+  maxSockets?: number;
+  /** MAX_SOCKETS_PER_ADDRESS: open sockets from one client address (as `trustProxy` reads it); one more is refused with 429. Default 100. */
+  maxSocketsPerAddress?: number;
 }
 
 export interface RunningServer {
@@ -149,6 +165,7 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 /**
@@ -250,7 +267,22 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
 };
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
-const cleanName = (n: unknown) => String(n ?? '').trim().slice(0, 24) || 'Guest';
+const NAME_MAX = 24;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
+ * paragraph separators, no direction characters (they can reverse the text after the name), at most 24 UTF-16 units, cut only between whole characters.
+ */
+export function cleanName(n: unknown): string {
+  const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '').trim();
+  let out = '';
+  for (const { segment } of graphemes.segment(s)) {
+    if (out.length + segment.length > NAME_MAX) break;
+    out += segment;
+  }
+  return out.trim() || 'Guest';
+}
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
@@ -295,6 +327,8 @@ function guarded<A extends unknown[]>(source: string, fn: (...args: A) => void):
 export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const distDir = opts.distDir ?? path.resolve(import.meta.dirname, '../dist');
   const ice = opts.ice ?? [{ urls: 'stun:stun.l.google.com:19302' }];
+  /** The list for one page. With a relay secret each call makes a new login, so a list is never sent to two pages. */
+  const iceList = () => (opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice);
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
   const startedAt = Date.now();
@@ -356,9 +390,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Who a socket is, from the upgrade request's cookie, while sign-in is on. */
   const upgradeIds = new WeakMap<http.IncomingMessage, Identity>();
   const socketIds = new WeakMap<WebSocket, Identity>();
+  const safety = Object.entries(safetyHeaders({ publicUrl: opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
 
   // Serves the built client in production; during development Vite serves it.
   const server = http.createServer((req, res) => {
+    // First, so every answer has them: files, the API, the probes and errors alike.
+    for (const [name, value] of safety) res.setHeader(name, value);
     // One bad request must never take the office down for everyone.
     try {
       serveHttp(req, res);
@@ -423,23 +460,42 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
   const allowedOrigins = opts.allowedOrigins ?? [];
   const refusedOrigins = new Set<string>();
+  // Open sockets, all and per client address. ws finishes an accepted upgrade at once, so the counts are exact.
+  const maxSockets = opts.maxSockets ?? 500;
+  const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 100;
+  const socketsByAddress = new Map<string, number>();
+  const socketAddress = (req: http.IncomingMessage) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /** One line per reason a minute at most. */
+  const limitLog = new Cooldown(60_000);
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
     if (draining) return done(false, 503); // the office is stopping: the page reconnects to the next process
     const origin = info.req.headers.origin;
     const host = info.req.headers.host;
-    if (originAllowed(origin, host, allowedOrigins)) {
-      if (signIn) {
-        const identity = signIn.identifyUpgrade(info.req);
-        if (!identity) return done(false, 401);
-        upgradeIds.set(info.req, identity);
+    if (!originAllowed(origin, host, allowedOrigins)) {
+      if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
+        refusedOrigins.add(origin);
+        console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
       }
-      return done(true);
+      return done(false, 403);
     }
-    if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
-      refusedOrigins.add(origin);
-      console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
+    if (signIn) {
+      const identity = signIn.identifyUpgrade(info.req);
+      if (!identity) return done(false, 401);
+      upgradeIds.set(info.req, identity);
     }
-    done(false, 403);
+    if (wss.clients.size >= maxSockets) {
+      if (limitLog.ready('total')) console.warn(`connection refused: ${maxSockets} connections are open, the most MAX_SOCKETS allows (raise MAX_SOCKETS if the office needs more)`);
+      return done(false, 503);
+    }
+    const address = socketAddress(info.req);
+    if ((socketsByAddress.get(address) ?? 0) >= maxSocketsPerAddress) {
+      if (limitLog.ready('address')) {
+        const from = logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
+        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)`);
+      }
+      return done(false, 429);
+    }
+    done(true);
   };
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient });
   const conns = new Map<WebSocket, Conn>();
@@ -578,6 +634,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
     coalesceMs: opts.linkCoalesceMs ?? 50,
+    dwellMs: opts.linkDwellMs ?? LINK_DWELL_MS,
+    now: opts.linkNow,
   });
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
@@ -649,6 +707,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const moveLogTimer = setInterval(guarded('move check log', () => logMoveRefused(false)), 60_000);
   moveLogTimer.unref();
+  // An open page's relay login is replaced at half its lifetime, long before it stops working.
+  const relayTimer = opts.turn && setInterval(guarded('relay login refresh', () => {
+    for (const ws of conns.keys()) send(ws, { t: 'ice', ice: iceList() });
+  }), opts.turn.ttlS * 500);
+  relayTimer?.unref();
   const MATCH_REFUSED = 'Not during a match';
   const arena = new MatchEngine({
     pose: (id) => {
@@ -864,6 +927,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       runtime.socketOpened(ws, identity);
       ws.on('close', () => runtime.socketClosed(ws));
     }
+    const address = socketAddress(req);
+    socketsByAddress.set(address, (socketsByAddress.get(address) ?? 0) + 1);
+    ws.on('close', () => {
+      const left = (socketsByAddress.get(address) ?? 1) - 1;
+      if (left > 0) socketsByAddress.set(address, left);
+      else socketsByAddress.delete(address);
+    });
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     // ws closes the socket itself after an error (an oversized or malformed frame); without a listener
@@ -943,9 +1013,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   /** Tells the sender of a ring or wave when the target's status keeps conversations away ("Sam is at lunch · back at 1"). */
   function tellAway(ws: WebSocket, target: Conn) {
-    const st = target.p.status;
-    if (!blocksConversations(st)) return;
-    const text = [`${target.p.name} ${STATUS_PRESETS[statusId(st)].phrase}`, st.text, timeLeftText(st, Date.now())].filter(Boolean).join(' · ');
+    const text = awayText(target.p.name, target.p.status, Date.now());
+    if (text === null) return;
     send(ws, { t: 'notify', kind: 'awayInfo', from: target.p.id, text });
   }
 
@@ -1006,7 +1075,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
         office: office.snapshot(),
         sprites: sprites.index,
-        ice: opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice,
+        ice: iceList(),
         isAdmin: c.isAdmin,
         session: c.session,
         layoutRev: layouts.current.rev,
@@ -1260,6 +1329,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           office.save();
         }
         if (!msg.enabled) arena.shutdown();
+        broadcast(arena.summary()); // everyone's Arena panel shows the switch, with or without a match
         for (const o of conns.values()) sendAdminState(o);
       } else if (msg.op === 'areaAllowed' && areaById(String(msg.areaId)) && Array.isArray(msg.memberIds)) {
         const ids = msg.memberIds.filter(isUuid).slice(0, 200);
@@ -1415,6 +1485,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!within('arena', me.id)) return;
       const fail = (text: string | null) => text && send(ws, { t: 'notify', kind: 'error', text });
       if (msg.op === 'start' || msg.op === 'join') {
+        // A refused start or join changes nothing: asked before the share is touched.
+        const no = arena.refusal(msg.op, me.id);
+        if (no) return void fail(no);
         // Joining stops a screen share first: the share cannot go on inside a match.
         if (shares.stop(me.id)) {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
@@ -1624,6 +1697,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     clearInterval(pointingTimer);
     clearInterval(seasonTimer);
     clearInterval(moveLogTimer);
+    clearInterval(relayTimer);
     logMoveRefused(true);
     const open = [...wss.clients];
     for (const ws of open) ws.close(1012, 'office restarting');
@@ -1656,6 +1730,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(pointingTimer);
       clearInterval(seasonTimer);
       clearInterval(moveLogTimer);
+      clearInterval(relayTimer);
       reject(err); // e.g. the port is already in use
     };
     wss.once('error', fail);

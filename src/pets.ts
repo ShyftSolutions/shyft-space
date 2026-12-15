@@ -4,11 +4,12 @@
 import {
   ACTION_NAMES, CARE_RANGE, MOOD_NAMES, PET_ACTIONS, PET_KINDS, PLANT_ACTIONS, PLANT_KINDS, STAGE_NAMES, Trail, canCare, careCheck,
   droopy, hashString, moodOf, petPose, stageOf,
-  type CareAction, type CareEntry, type CareTarget, type Mood, type PetPose, type PetView, type PlantView,
+  type CareAction, type CareEntry, type CareTarget, type Mood, type PetColor, type PetKind, type PetPoseName, type PetView, type PlantView,
 } from '../shared/pets';
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { dirFromAngle } from './render2d';
-import { REACTION_MS, petCanvas, petTexture, plantCanvas, plantTexture } from './pets-art';
+import { PLANT_SIZE, PetDisplay, petSize } from './pet-display';
+import { REACTION_MS, petCanvas, plantCanvas, plantTexture } from './pets-art';
 import type { Texture } from './art';
 import type { Player } from './types';
 
@@ -16,10 +17,18 @@ import type { Player } from './types';
 export interface Companion {
   key: string;
   target: CareTarget;
+  /** Where it is shown, in both views: what is drawn, labelled and clicked. */
   x: number;
   y: number;
+  /** Where a pet really is, as the server works it out, when that differs while the shown one trots over. */
+  poseX?: number;
+  poseY?: number;
+  /** The top-down picture. */
   canvas: HTMLCanvasElement;
-  tex: Texture;
+  /** A plant's picture in first person; a pet's depends on where you look from (see `pet`). */
+  tex?: Texture;
+  /** What first person needs to pick a pet's picture: `a` is the way it faces. */
+  pet?: { kind: PetKind; color: PetColor; pose: PetPoseName; step: number; a: number };
   /** World size in first person. */
   size: number;
   /** A pet's name under it; plants show theirs only on hover. */
@@ -48,6 +57,8 @@ export interface PetsDeps {
   onSummary(entries: Extract<ServerMsg, { t: 'careSummary' }>['entries']): void;
 }
 
+/** The place the care range is measured from: the real one, so it agrees with the server. */
+const carePlace = (c: Companion) => ({ x: c.poseX ?? c.x, y: c.poseY ?? c.y });
 const keyOf = (t: CareTarget) => ('pet' in t ? `pet:${t.pet}` : `plant:${t.plant}`);
 const ago = (at: number, now: number) => {
   const m = Math.max(0, Math.round((now - at) / 60_000));
@@ -63,7 +74,7 @@ export class PetsClient {
   pets = new Map<string, PetView>();
   plants = new Map<string, PlantView>();
   private trails = new Map<string, Trail>();
-  private poses = new Map<string, PetPose>();
+  private displays = new Map<string, PetDisplay>();
   private reactions = new Map<string, { action: CareAction; at: number; grew: boolean }>();
   private far: { key: string; until: number } | null = null;
   /** The pet or plant whose care menu is open. */
@@ -88,7 +99,7 @@ export class PetsClient {
         break;
       case 'petGone':
         this.pets.delete(msg.owner);
-        this.poses.delete(msg.owner);
+        this.displays.delete(msg.owner);
         if (this.menuFor && 'pet' in this.menuFor && this.menuFor.pet === msg.owner) this.closeMenu();
         break;
       case 'plantUpsert':
@@ -129,7 +140,7 @@ export class PetsClient {
   reset(companions: { pets: PetView[]; plants: PlantView[] } | undefined) {
     this.pets = new Map((companions?.pets ?? []).map((p) => [p.owner, p]));
     this.plants = new Map((companions?.plants ?? []).map((p) => [p.id, p]));
-    this.poses.clear();
+    this.displays.clear();
     this.closeMenu();
     this.d.changed();
   }
@@ -169,16 +180,17 @@ export class PetsClient {
       const owner = pet.follow ? this.d.player(pet.follow) : undefined;
       const trail = pet.follow ? this.trails.get(pet.follow) : undefined;
       const pose = petPose({ petId: pet.owner, now, rest: pet.rest, ...(owner && trail ? { follow: { trail, x: owner.x, y: owner.y } } : {}) });
-      this.poses.set(pet.owner, pose);
+      let d = this.displays.get(pet.owner);
+      if (!d) this.displays.set(pet.owner, (d = new PetDisplay()));
+      d.update(pose, clock);
       const mood = moodOf(pet.lastCareAt, now);
       // A sleepy pet that is sitting shuts its eyes; walking it is awake whatever its mood.
-      const shown = mood === 'sleepy' && pose.pose !== 'walk' ? 'sleep' : pose.pose;
-      const dir = dirFromAngle(pose.a);
-      const step = Math.floor(clock / 180) % 2;
+      const shown = mood === 'sleepy' && d.pose !== 'walk' ? 'sleep' : d.pose;
       const key = `pet:${pet.owner}`;
       list.push({
-        key, target: { pet: pet.owner }, x: pose.x, y: pose.y,
-        canvas: petCanvas(pet.kind, pet.color, dir, shown, step), tex: petTexture(pet.kind, pet.color, dir, shown, step), size: 0.62,
+        key, target: { pet: pet.owner }, x: d.x, y: d.y, poseX: pose.x, poseY: pose.y,
+        canvas: petCanvas(pet.kind, pet.color, dirFromAngle(d.a), shown, d.step), size: petSize(pet.kind),
+        pet: { kind: pet.kind, color: pet.color, pose: shown, step: d.step, a: d.a },
         label: pet.name, mood, seed: hashString(pet.owner) % 1000, reaction: reaction(key),
       });
     }
@@ -189,7 +201,7 @@ export class PetsClient {
       const key = `plant:${plant.id}`;
       list.push({
         key, target: { plant: plant.id }, x: plant.spot.x + 0.5, y: plant.spot.y + 0.5,
-        canvas: plantCanvas(plant.kind, stage, droop), tex: plantTexture(plant.kind, stage, droop), size: 0.5,
+        canvas: plantCanvas(plant.kind, stage, droop), tex: plantTexture(plant.kind, stage, droop), size: PLANT_SIZE,
         seed: hashString(plant.id) % 1000, reaction: reaction(key),
       });
     }
@@ -199,8 +211,9 @@ export class PetsClient {
     let best: Companion | null = null, bestD = Infinity;
     if (!this.d.inMatch()) {
       for (const c of list) {
-        const dist = Math.hypot(c.x - me.x, c.y - me.y);
-        if (dist < bestD && canCare(me, c, CARE_RANGE)) [best, bestD] = [c, dist];
+        const at = carePlace(c);
+        const dist = Math.hypot(at.x - me.x, at.y - me.y);
+        if (dist < bestD && canCare(me, at, CARE_RANGE)) [best, bestD] = [c, dist];
       }
     }
     if (best) best.chip = true;
@@ -212,7 +225,7 @@ export class PetsClient {
     // The menu closes when you walk away from what it is for.
     if (this.menuFor) {
       const c = list.find((x) => x.key === keyOf(this.menuFor!));
-      if (!c || this.d.inMatch() || careCheck(me, c, CARE_RANGE + 0.5) !== 'ok') this.closeMenu();
+      if (!c || this.d.inMatch() || careCheck(me, carePlace(c), CARE_RANGE + 0.5) !== 'ok') this.closeMenu();
     }
   }
 
@@ -256,7 +269,7 @@ export class PetsClient {
   /** First person: clicking with one under the crosshair (nearest the middle of the screen). */
   clicked(c: Companion) {
     if (this.d.inMatch()) return;
-    const check = careCheck(this.d.me(), c, CARE_RANGE);
+    const check = careCheck(this.d.me(), carePlace(c), CARE_RANGE);
     if (check === 'ok') this.openMenu(c.target);
     else {
       this.far = { key: c.key, until: performance.now() + 1500 };

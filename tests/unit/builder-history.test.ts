@@ -36,3 +36,53 @@ describe('builder history', () => {
     expect(new History().undo(a)).toBeNull();
   });
 });
+
+describe('builder history while a paint stroke is open', () => {
+  it('does nothing on undo or redo until the stroke ends, then one undo takes back the whole stroke', () => {
+    const h = new History();
+    const earlier = marked(1), before = marked(2), after = marked(3);
+    h.push(earlier);
+    h.beginStroke(before);
+    expect(h.inStroke).toBe(true);
+    expect(h.undo(after)).toBeNull();
+    expect(h.redo(after)).toBeNull();
+    expect(h.endStroke(after)).toBe(true);
+    expect(h.inStroke).toBe(false);
+    const back = h.undo(after)!;
+    expect(back.floor[0]).toBe('2'); // the whole stroke, and not the step before it
+    const again = h.redo(back)!;
+    expect(again.floor[0]).toBe('3');
+    expect(h.undo(again)!.floor[0]).toBe('2');
+    expect(h.undo(back)!.floor[0]).toBe('1');
+  });
+
+  it('keeps what could be redone until the stroke ends', () => {
+    const h = new History();
+    h.push(marked(1));
+    const back = h.undo(marked(2))!;
+    expect(h.canRedo()).toBe(true);
+    h.beginStroke(back);
+    expect(h.canRedo()).toBe(true);
+    expect(h.undo(back)).toBeNull();
+  });
+
+  it('ends a stroke that was never closed when the next one starts, and ignores an end with no start', () => {
+    const h = new History();
+    expect(h.endStroke(marked(1))).toBe(false);
+    h.beginStroke(marked(1));
+    h.beginStroke(marked(2));
+    h.endStroke(marked(3));
+    expect(h.inStroke).toBe(false);
+    expect(h.undo(marked(3))!.floor[0]).toBe('2');
+    expect(h.undo(marked(2))!.floor[0]).toBe('1');
+  });
+
+  it('forgets an open stroke when the history is cleared', () => {
+    const h = new History();
+    h.beginStroke(marked(1));
+    h.clear();
+    expect(h.inStroke).toBe(false);
+    expect(h.endStroke(marked(2))).toBe(false);
+    expect(h.canUndo()).toBe(false);
+  });
+});

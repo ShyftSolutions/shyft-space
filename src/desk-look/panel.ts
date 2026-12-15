@@ -9,8 +9,10 @@ import { rotFootprint, turnPoint, unturnPoint, type Rot } from '../../shared/lay
 import { compileWorld } from '../../shared/world';
 import type { ClientMsg } from '../../shared/protocol';
 import { TILE } from '../art';
+import { hudPanels } from '../hudPanels';
 import { itemPicture } from '../item2d';
 import { buildMapCanvas } from '../render2d';
+import { ADD_KEY, afterRemoveKey, focusedKey, itemKey, keyboardFocusIn, restoreFocus } from './focus';
 import { Raycaster } from '../render3d';
 import type { Player } from '../types';
 import { deskLooks, published } from '../world-client';
@@ -39,7 +41,10 @@ const sameSize = (kind: 'floor', group: string, fp: readonly [number, number]) =
 
 export class DeskLookPanel {
   private draft: DeskLook = { items: [] };
-  private open = false;
+  /** Open is owned by the top-right spot's manager (src/hudPanels.ts), so nothing else can show the panel behind its back. */
+  private get open() {
+    return hudPanels.isOpen('deskLook');
+  }
   private error = '';
   private preview = el('canvas', 'dlPreview');
   private thumb = el('canvas', 'dlThumb');
@@ -50,8 +55,11 @@ export class DeskLookPanel {
   /** The preview's frame: where the desk space lies in the world and how it is scaled on screen. */
   private frame: { x0: number; y0: number; w: number; h: number; desk: { x: number; y: number; rot: number; hw: number; hd: number } } | null = null;
   private grab: { dx: number; dy: number } | null = null;
+  /** Where focus goes after the next redraw, when something other than "stay where it was" is wanted (after Remove). */
+  private focusWanted: string | null = null;
 
   constructor(private root: HTMLElement, private deps: DeskLookDeps) {
+    hudPanels.registerSide('deskLook', { open: () => {}, close: () => this.hideNow() });
     // Typing or choosing here must not walk the character.
     root.addEventListener('keydown', (e) => e.stopPropagation());
     root.addEventListener('keyup', (e) => e.stopPropagation());
@@ -69,16 +77,20 @@ export class DeskLookPanel {
   show() {
     const id = this.deps.deskId();
     if (!id) return;
+    if (!hudPanels.open('deskLook')) return; // build mode holds the spot
     this.draft = structuredClone(deskLooks[id] ?? { items: [] });
     this.error = '';
     this.selected = null;
     this.saving = false;
-    this.open = true;
     this.render();
   }
 
   hide() {
-    this.open = false;
+    if (this.open) hudPanels.close('deskLook');
+    else this.hideNow();
+  }
+
+  private hideNow() {
     this.saving = false;
     this.root.hidden = true;
     this.deps.draft?.(null);
@@ -227,12 +239,19 @@ export class DeskLookPanel {
 
   private render() {
     const t = this.target();
-    this.root.hidden = !this.open || !t;
+    if (this.open && !t) {
+      this.hide(); // the desk is gone: give the top-right spot back too, or every other panel stays refused
+      return;
+    }
+    this.root.hidden = !this.open;
     if (!this.open || !t) return;
     const cat = currentCatalog();
     const [hw, hd] = t.placed.item.footprint;
     const d = this.draft;
     const kids: HTMLElement[] = [];
+    // Keyboard users keep their place through the redraw; nothing takes focus when it was not inside the panel.
+    const focusKey = this.focusWanted ?? focusedKey(this.root, document.activeElement as HTMLElement | null);
+    this.focusWanted = null;
 
     const head = el('div', 'head', 'Customize desk');
     const close = Object.assign(el('button', '', '×'), { type: 'button', title: 'Close' });
@@ -298,6 +317,7 @@ export class DeskLookPanel {
       const line = el('div', 'dlItem' + (isSelected ? ' on' : ''));
       const name = Object.assign(el('button', 'dlName', cat.get(p.kind)?.name ?? p.kind), { type: 'button', title: 'Select, then drag it in the picture' });
       name.setAttribute('aria-pressed', String(isSelected));
+      name.dataset.key = itemKey(i);
       name.onclick = () => {
         this.selected = { kind: 'item', i };
         this.render();
@@ -307,6 +327,7 @@ export class DeskLookPanel {
       rm.onclick = () => this.edit((x) => {
         x.items.splice(i, 1);
         this.selected = null;
+        if (keyboardFocusIn(this.root, document.activeElement as HTMLElement | null)) this.focusWanted = afterRemoveKey(i, x.items.length);
       });
       line.append(rm);
       list.append(line);
@@ -319,6 +340,7 @@ export class DeskLookPanel {
         else this.error = 'There is no free room on the desk for that.';
       });
     }, 'Add a desk item');
+    add.dataset.key = ADD_KEY;
     add.disabled = d.items.length >= DESK_ITEMS_MAX;
     kids.push(el('b', '', 'On the desk'), list, row(`${d.items.length} / ${DESK_ITEMS_MAX}`, add));
 
@@ -376,6 +398,7 @@ export class DeskLookPanel {
     actions.append(save, reset);
     kids.push(actions);
     this.root.replaceChildren(...kids);
+    restoreFocus(this.root, focusKey);
   }
 
   /** A free spot on the desk for something of `kind`, scanning the surface in quarter-tile steps; null when there is none. */
@@ -426,7 +449,7 @@ export class DeskLookPanel {
     if (rect) {
       const c = [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]].map(([fx, fy]) => turnPoint(fx, fy, hw, hd, t.placed.obj.rot));
       const px = c.map(([cx]) => (t.placed.x + cx - x0) * TILE), py = c.map(([, cy]) => (t.placed.y + cy - y0) * TILE);
-      pc.strokeStyle = '#f1c453';
+      pc.strokeStyle = '#8f9aff'; // the interface's accent-soft (src/style.css): marks and rings
       pc.lineWidth = 1;
       pc.setLineDash([3, 2]);
       pc.strokeRect(Math.min(...px) + 0.5, Math.min(...py) + 0.5, Math.max(...px) - Math.min(...px) - 1, Math.max(...py) - Math.min(...py) - 1);
@@ -441,7 +464,7 @@ export class DeskLookPanel {
   /** What the member would see sitting at the desk: the office's own first-person painters over the draft look. */
   private paintThumb(t: NonNullable<ReturnType<DeskLookPanel['target']>>, world: ReturnType<typeof compileWorld>) {
     try {
-      this.thumbView ??= new Raycaster();
+      this.thumbView ??= new Raycaster({ bake: false });
       const view = this.thumbView;
       view.rebuild(world);
       view.resize(16, 10);

@@ -212,6 +212,9 @@ export type ClientMsg =
   | PointingClientMsg
   | ({ t: 'admin' } & AdminOp);
 
+/** One address, or several, a page's calls may use to find a way to each other, with a login where it needs one. */
+export type IceEntry = { urls: string | string[]; username?: string; credential?: string };
+
 export type ServerMsg =
   | {
       t: 'welcome';
@@ -219,7 +222,7 @@ export type ServerMsg =
       players: PlayerState[];
       office?: OfficeSnapshot;
       sprites?: SpriteIndex;
-      ice?: { urls: string | string[]; username?: string; credential?: string }[];
+      ice?: IceEntry[];
       isAdmin?: boolean;
       /** Random token this connection sends as `X-Shyft-Session` when it calls the HTTP API. */
       session?: string;
@@ -244,6 +247,8 @@ export type ServerMsg =
       /** Every pet, every placed plant, and this member's own unplaced plants. */
       companions?: { pets: PetView[]; plants: PlantView[] };
     }
+  /** The whole list again, with a new relay login of this page's own: for calls from now on, and for open ones when they reconnect. */
+  | { t: 'ice'; ice: IceEntry[] }
   /** A pet was adopted or changed (name, color, following or resting, last care). */
   | { t: 'petUpsert'; pet: PetView }
   | { t: 'petGone'; owner: string }
@@ -340,6 +345,8 @@ export type ServerMsg =
         /** Who took the round that just ended (set from the round-end phase on). */
         lastWinner?: Team | 'draw';
       };
+      /** The office's Arena switch (FR-025). Office-wide, sent to everyone; absent means unknown/keep the last value. */
+      enabled?: boolean;
     }
   /** To everyone: a visual tracer. Non-players draw it silently. */
   | { t: 'arenaShot'; from: string; x0: number; y0: number; x1: number; y1: number; hit?: string }

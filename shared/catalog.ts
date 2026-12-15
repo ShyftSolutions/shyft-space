@@ -233,6 +233,20 @@ export function parseLayoutWith(raw: unknown, catalog: Catalog = currentCatalog(
   return parseLayout(raw, (k) => catalog.has(k), (k) => catalog.get(k)?.footprint, (k) => catalog.get(k)?.kind, opts);
 }
 
+/** The kind of a studio item or an uploaded object: things people make, and can delete. Ready-made items (`item:rm-…`) ship with the app. */
+const DELETABLE_KIND = /^(item:(?!rm-)|custom:)[a-z0-9-]{1,32}$/;
+
+/**
+ * `parseLayoutWith` for a layout someone has been editing: studio items and uploaded objects that were deleted meanwhile are
+ * left out instead of refusing the whole layout. Everything else is as strict, also about those objects' own fields. What
+ * stood on one is left without its host, for `normalizeLayout` to take out.
+ */
+export function parseEditedLayout(raw: unknown, catalog: Catalog = currentCatalog()): ParseResult {
+  const parsed = parseLayout(raw, (k) => catalog.has(k) || DELETABLE_KIND.test(k), (k) => catalog.get(k)?.footprint, (k) => catalog.get(k)?.kind);
+  if (!parsed.ok) return parsed;
+  return { ok: true, layout: { ...parsed.layout, objects: parsed.layout.objects.filter((o) => catalog.has(o.kind)) } };
+}
+
 // ------------------------------------------------------------------ prefabs
 
 /** Something that places a floor, walls, furniture and a room or pod in one step. In `floor` a space leaves the floor as it is; in `walls` a space means no wall. */

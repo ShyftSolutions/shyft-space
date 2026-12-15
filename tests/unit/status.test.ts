@@ -5,6 +5,7 @@ import {
   MAX_STATUS_TEXT,
   STATUS_IDS,
   STATUS_PRESETS,
+  awayText,
   blocksConversations,
   cleanStatus,
   devicesOff,
@@ -196,5 +197,25 @@ describe('shownStatus', () => {
   it('treats an expired chosen status as Available', () => {
     expect(shownStatus({ kind: 'busy', preset: 'lunch', until: NOW }, false, true, NOW)).toEqual({ kind: 'available' });
     expect(shownStatus({ kind: 'busy', preset: 'lunch', until: NOW }, true, true, NOW)).toEqual(auto);
+  });
+});
+
+describe('awayText', () => {
+  // The text the server sends with a refused ring or wave: "<name> <phrase> · <text> · <time left>".
+  it('builds the away notice for every status that keeps conversations away', () => {
+    expect(awayText('Sam', { kind: 'dnd' }, NOW)).toBe('Sam has Do Not Disturb on');
+    expect(awayText('Sam', { kind: 'busy', preset: 'focus', until: NOW + 42 * 60_000 }, NOW)).toBe('Sam is focusing · 42 min left');
+    expect(awayText('Sam', { kind: 'busy', preset: 'lunch', text: 'back at 1', until: NOW + 65 * 60_000 }, NOW)).toBe(
+      'Sam is at lunch · back at 1 · 1 h 5 min left',
+    );
+    expect(awayText('Sam', { kind: 'busy', preset: 'coffee', text: 'brb' }, NOW)).toBe('Sam is on a coffee break · brb');
+    expect(awayText('Sam', { kind: 'busy', preset: 'away' }, NOW)).toBe('Sam is away');
+    expect(awayText('Sam', { kind: 'busy', preset: 'out', until: NOW + 1 }, NOW)).toBe('Sam is out for the day · back tomorrow');
+  });
+
+  it('is null when the status lets conversations through', () => {
+    expect(awayText('Sam', { kind: 'available' }, NOW)).toBeNull();
+    expect(awayText('Sam', { kind: 'busy' }, NOW)).toBeNull();
+    expect(awayText('Sam', { kind: 'busy', preset: 'meeting', text: 'standup' }, NOW)).toBeNull();
   });
 });

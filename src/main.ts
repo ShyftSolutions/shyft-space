@@ -1,34 +1,43 @@
 import './style.css';
-import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { walkRules, type WalkContext } from '../shared/path';
 import { gainFor } from '../shared/proximity';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
   AvatarChoice, ChatScope, ClientMsg, ConversationInfo, ItemInfo, Link, PlayerState, PlayerStatus, ServerMsg, ViewMode,
 } from '../shared/protocol';
-import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
+import { awayText, devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftText } from '../shared/status';
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
-import { CallPanel, type TileInfo } from './callPanel';
+import { callDebugOn, startCallDebug } from './call-debug';
+import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
-import { MeshTransport, shareScreen } from './media';
+import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
-import { ShareStage, stagePlan, type StageItem } from './shareStage';
+import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
-  onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
+  noticeShown, officeSnapshot, onOfficeChange,
 } from './office-ui';
+import { initReach } from './reach';
+import { initReachUi, offerCard } from './reach-ui';
+import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
+import { createStatusDevices } from './status-devices';
+import { RejoinQuiet } from './rejoin';
 import { session } from './session';
-import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
+import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
 import { defaultZoom, rescale, stepZoom } from './scale';
 import { handleSocialNotify, initStatus, refreshStatusUi, statusPrefs } from './status';
+import { MOVING_SPEED, SEND_GAP_MS, createMotion, pushSample, sampleAt, shownTime, steadyClock, type MotionOut } from './remote-motion';
 import type { Player } from './types';
 import { statusBadge } from './status-badge';
 import { updateCustomObjects } from './custom-objects';
 import { deskCueText, deskPresenceNow, roomViewNow } from './desk-presence';
-import { icon } from './icons';
+import { icon, type IconName } from './icons';
 import { canJump } from '../shared/jump';
 import { panelPlan } from '../shared/desk-presence';
 import { syncItems, onItemsChanged } from './items-client';
@@ -43,7 +52,14 @@ import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
-import { HUD_GAP, cameraKey, createMeasureGate, jamCardSide, zoneLeft } from './hudLayout';
+import { hudPanels } from './hudPanels';
+import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
+import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
+import { initHudZones, scheduleHudLayout } from './hudZones';
+import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
+import { MAX_SHARES_NOTE,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, firstFew, shareUnavailable, type ChatLineKind,
+} from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -58,6 +74,7 @@ import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { takeAdminKey } from './admin-key';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -66,8 +83,19 @@ import { deviceHelp, postDeviceHelp } from './deviceHelp';
 // Art checks in tools/e2e read the avatar painter from the page.
 if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unknown }).__shyftArt = { makeAvatar, CATALOG };
 
+// The UI sweep (tools/e2e/ui-sweep.mjs) reads what the canvas draws under the page: the top-down room label (the small map is a page element).
+// Only with ?uicheck; without it nothing is published.
+if (location.search.includes('uicheck')) {
+  (window as unknown as { __shyftUi: { canvasBoxes: () => unknown } }).__shyftUi = {
+    canvasBoxes: () => canvasBoxes(mode, renderer2d.mapLabelBox),
+  };
+}
+
 const TURN_SPEED = 2.6; // radians per second
 const MOUSE_SENS = 0.0028;
+/** First person turns to face the way a Go to walk goes, but not for this long after the mouse was used. */
+const AUTO_TURN_PAUSE_MS = 1500;
+let lastMouseLookAt = -Infinity;
 let pitch = 0; // how far the view is tilted up (+) or down (-); only ever in this browser, level whenever first person opens
 let invertLook = readInvert();
 const NEARBY_RADIUS = 4;
@@ -78,6 +106,18 @@ const canvas = $<HTMLCanvasElement>('game');
 const ctx = canvas.getContext('2d')!;
 const chatInput = $<HTMLInputElement>('chatInput');
 const chatLog = $('chatLog');
+const chatBox = $('chat');
+const chatBtn = $<HTMLButtonElement>('chatBtn');
+/** The chat is open (the whole log and the input) or closed (the last two lines, clipped): it starts closed (ui-redesign Q6). */
+let chatOpen = false;
+/** How the open chat was opened: with the keyboard on the Chat button (Esc then gives the focus back to it) or any other way (Esc gives the keys to the game). */
+let chatOpener: 'button-key' | 'other' = 'other';
+/** Lines from other people that came in while the chat was closed. */
+let chatUnread = 0;
+const chatBadgeEl = Object.assign(document.createElement('span'), { className: 'badge', hidden: true });
+chatBadgeEl.setAttribute('aria-hidden', 'true'); // the count is in the button's name
+const minimapEl = $<HTMLCanvasElement>('minimap');
+const minimapCtx = minimapEl.getContext('2d')!;
 
 const renderer2d = new Renderer2D();
 const raycaster = new Raycaster();
@@ -93,10 +133,12 @@ const buildBtn = $<HTMLButtonElement>('buildBtn');
 const net = new Net();
 const media = new MeshTransport();
 const callPanel = new CallPanel($('callPanel'), (which) => toggleDevice(which), () => toggleShare(), (open) => setSelfLarge(open));
+const shareButton = new ShareButton($<HTMLButtonElement>('shareBtn'), () => toggleShare());
 const shareStage = new ShareStage($('shareStage'));
 const studio = new Studio({
   notice: (text) => notice(text, { key: 'studio', ttlMs: 3000 }),
   onItemChanged: (id) => builder.itemSaved(id),
+  isAdmin: () => session.isAdmin,
 });
 const builder = new Builder({
   openStudio: (seed) => void studio.open(seed),
@@ -116,7 +158,7 @@ const builder = new Builder({
     buildBtn.classList.remove('on');
   },
 });
-onItemsChanged(() => builder.refreshPanel());
+onItemsChanged(() => { builder.refreshPanel(); studio.refreshBar(); });
 onHelperStatus(() => studio.refresh());
 // Jam Rooms: the card, the music and the shared player. All of it stays idle until the server says we are inside one.
 const jamMixer = new Mixer();
@@ -131,11 +173,14 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   admin: () => session.isAdmin,
   avatarOf: (id) => (id === me.id ? me : others.get(id))?.avatar.frames.down[0], // the character the call panel draws
   callPanel: $('callPanel'),
-  topBar: $('topright'),
+  topLine: [$('placeChip'), document.querySelector<HTMLElement>('[data-hud-zone="pills"]')!], // the board starts under them (a zone of the page's own markup)
+  viewSwitch: $('viewToggle'), // the view switch and the small map are never under the board
+  minimap: $('minimap'),
+  side: document.querySelector<HTMLElement>('[data-hud-zone="side"]')!, // a zone of the page's own markup: the board ends left of the open side panel
   notice: (text) => notice(text, { key: 'pointing-import', ttlMs: 4000 }),
-  // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open (also the Build button).
-  // The call panel, the top-right buttons and the notices stay usable.
-  covered: () => ['people', 'chat', 'help', 'game', 'jamCard', 'pointingCue', 'buildBtn'].map((id) => $(id)),
+  // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
+  // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
+  covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue'].map((id) => $(id)),
   onOpenChange: (open) => {
     if (open) {
       keys.clear(); // held keys stop at once
@@ -148,6 +193,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   },
 });
 const pointingCue = new PointingCue($('pointingCue'), pointingBoard, pointingClient);
+hudPanels.onSideChange(() => pointingBoard.place()); // the board narrows while a side panel is open and widens when it closes (src/pointing/layout.ts)
 pointingClient.onChange = (kind) => {
   pointingBoard.onClientChange(kind);
   pointingCue.render();
@@ -184,6 +230,18 @@ for (const ev of ['pointerdown', 'keydown'] as const) {
     if (jamClient.inRoom() && jamClient.needsClick) void jamClient.unlock();
   }, true);
 }
+const reach = initReach({
+  myStatus: () => me.status,
+  roomName: (areaId) => areaById(areaId)?.name,
+  isOnline: (id) => others.has(id),
+  nameOf: (id) => others.get(id)?.name,
+  send: (m) => net.send(m),
+  notice: (text, o) => notice(text, o),
+  noticeShown,
+  focusWindow: () => window.focus(),
+});
+initReachUi({ notice: (text, o) => notice(text, o), noticeShown, reach });
+for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => reach.unlockAudio(), true);
 /** The music dips under voices (yours and everyone you can hear) and under a shared screen with sound. */
 window.setInterval(() => {
   if (!jamClient.inRoom() || !me) return;
@@ -208,8 +266,14 @@ const arena = new ArenaClient({
   onSound: (kind) => {
     if (arena.inMatch()) playArenaSound(kind);
   },
+  // A match is played in first person; this waits for the server to list us as a player, so a refused click changes nothing.
+  // Our own screen share ends through the server's shareState (reason 'arena'), which is handled where shares are.
+  onJoined: () => {
+    if (mode !== '3d') setMode('3d');
+  },
 });
 const arenaHud = new ArenaHud($('arenaHud'), arena, nameOfPlayer);
+initHudZones({ view: () => mode, mapSize: () => ({ w: MAP_W, h: MAP_H }) });
 const arenaBoard = new ArenaBoard($('arenaBoard'), arena, nameOfPlayer);
 const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m));
 const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
@@ -217,29 +281,56 @@ const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
     // Remember how we were standing, so leaving puts us back the same way.
     if (m.t === 'arena' && (m.op === 'start' || m.op === 'join')) {
       arena.returnPose = { a: me.a, mode };
-      if (mode !== '3d') setMode('3d'); // a match is played in first person
     }
     net.send(m);
   },
   nameOf: nameOfPlayer,
-  beforeJoin: () => {
-    if (shareStatus === 'sharing') {
-      endShare();
-      notice('Screen sharing stopped: you cannot share during a match.', { key: 'arena-share', ttlMs: 4000 });
-    }
-  },
   confirm: (text) => window.confirm(text),
 });
+const BAR_BUTTON_IDS: readonly BarButtonId[] = [
+  'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'buildBtn', 'adminBtn', 'keysBtn',
+];
+let barKey = '';
+/**
+ * Which buttons the bar shows (src/hudSlots.ts barButtons): the full bar, or in a match you play the slim one (mic, camera, Leave match, Keys, and Arena
+ * for the host). A watcher is not in the match and keeps the full bar. Writes the page only when the answer changed: `hidden` on the buttons and on a group
+ * with none showing, and body[data-match] for the style sheet.
+ */
+function applyBar(force = false) {
+  const inMatch = arena.inMatch();
+  const ctx = { inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild };
+  const key = JSON.stringify(ctx);
+  if (key === barKey && !force) return;
+  barKey = key;
+  const shown = new Set<string>(barButtons(ctx).flat());
+  for (const id of BAR_BUTTON_IDS) {
+    const el = $(id);
+    const hide = !shown.has(id);
+    if (el.hidden !== hide) el.hidden = hide;
+  }
+  for (const g of document.querySelectorAll<HTMLElement>('#bar .grp')) {
+    const hide = !Array.from(g.children).some((c) => c instanceof HTMLElement && !c.hidden);
+    if (g.hidden !== hide) g.hidden = hide;
+  }
+  document.body.toggleAttribute('data-match', inMatch);
+  // A side panel whose button the slim bar took away would be left without its opener: close it (build mode and Customize desk have their own exits).
+  const orphan = sideWithoutOpener(hudPanels.sideOwner(), (id) => $(id).hidden);
+  if (orphan) hudPanels.close(orphan);
+  updateHints();
+  scheduleHudLayout();
+}
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
   const locked = arena.inMatch();
+  if (locked && builder.active) builder.exit(); // before the bar changes; the Build button's own handler refuses during a match, so build mode leaves through the builder's exit
+  applyBar();
   const why = locked ? 'Not during a match' : '';
   buildBtn.disabled = locked;
-  buildBtn.title = why || 'Rearrange the office (B)';
+  // The name (and the reason, while locked) is the button's tip; a bar button never has a title.
+  buildBtn.setAttribute('aria-label', locked ? `Build: ${why}` : 'Build');
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
-  characterBtn.title = why || 'Change your character';
-  if (locked && builder.active) toggleBuild();
+  characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
   if (locked) document.exitPointerLock?.();
   arenaPanel.update();
   updateHints();
@@ -261,6 +352,11 @@ let dpr = window.devicePixelRatio || 1;
 /** Device pixels per art pixel: always a whole number (see scale.ts). */
 let zoom = defaultZoom(dpr);
 let online = false;
+/** Set once the first connection opens, so a first visit shows no connection notice. */
+let hadBeenOnline = false;
+/** True from the loss until the connection is back (failed retries report the loss again). */
+let connectionLost = false;
+const rejoinQuiet = new RejoinQuiet();
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
@@ -283,6 +379,7 @@ async function applyAvatar(p: Player, choice: AvatarChoice) {
   const avatar = await loadAvatar(choice, session.sprites, p.look);
   if (p.avatarChoice !== choice) return; // a slow load that a newer choice has overtaken
   p.avatar = avatar;
+  if (p === me) refreshStatusUi(); // the bar's Status button shows your picture
   refreshCallPanel(); // a conversation tile shows this picture too
 }
 
@@ -297,23 +394,47 @@ function typingInField(target: EventTarget | null) {
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 }
 
-/** Closes the Admin or Status panel when one is open (their own buttons toggle them; the first click on a hover-opened Status panel only pins it). */
+/** Which part of the overlay has focus: a bar button, the place chip, the view switch, the small map or the people list (src/hudKeys.ts). */
+function hudFocusKind(): HudFocus {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === document.body) return 'none';
+  if (el.closest('#bar')) return 'bar';
+  if (el.closest('#placeChip')) return 'chip';
+  if (el.closest('#viewToggle')) return 'switch';
+  if (el.closest('#minimap')) return 'minimap';
+  if (el.closest('#people')) return 'people';
+  return 'none';
+}
+/** A control this code focused on a key press (the Map button after the small map's Enter or Space): it counts as keyboard focus even where focus() leaves no :focus-visible. */
+let keyboardFocused: HTMLElement | null = null;
+window.addEventListener('pointerdown', () => {
+  keyboardFocused = null; // a click puts focus where the mouse is: that is no keyboard focus
+}, true);
+/** The focus got there by the keyboard (Tab...): the browser calls that :focus-visible; a click that left focus on a button does not. */
+function hudFocusFromKeyboard(): boolean {
+  const el = document.activeElement;
+  if (keyboardFocused && el !== keyboardFocused) keyboardFocused = null; // focus moved on
+  return el instanceof HTMLElement && (el === keyboardFocused || el.matches(':focus-visible'));
+}
+/** Takes the focus off an overlay control, so the keys are the game's again. */
+function dropHudFocus() {
+  if (hudFocusKind() !== 'none') (document.activeElement as HTMLElement).blur(); // an HTMLElement: hudFocusKind checked it
+}
+/** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
+function hudOverlayOpen(): boolean {
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
+}
+
+/** Closes the open side panel (Status, Admin, Pets, Arena, Keys; never build mode or Customize desk): it lies over the board, so it goes first. */
 function closeTopRightPanel(): boolean {
-  let closed = false;
-  for (const [panelId, btnId] of [['adminPanel', 'adminBtn'], ['statusPanel', 'statusBtn']] as const) {
-    for (let i = 0; i < 2 && !$(panelId).hidden; i++) {
-      $(btnId).click();
-      closed = true;
-    }
-  }
-  return closed;
+  return hudPanels.closeOwner();
 }
 
 window.addEventListener('keydown', (e) => {
   if (studio.isOpen) return; // the studio handles its own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
-    if (e.key === 'Escape') chatInput.blur();
+    if (e.key === 'Escape') closeChat();
     return;
   }
   if (typingInField(e.target)) {
@@ -328,7 +449,7 @@ window.addEventListener('keydown', (e) => {
     // While the board is open: Esc and P close it, M, C and V work as usual, and every other key is the board's (no walking, Tab moves focus inside it).
     const action = boardKey(e);
     if (action === 'close') {
-      // Esc closes the top-most thing first: a Status or Admin panel opened from the top right sits above the board.
+      // Esc closes the top-most thing first: a side panel (Status, Admin, Pets, Arena, Keys) sits above the board.
       if (!e.repeat && !(e.key === 'Escape' && closeTopRightPanel())) pointingBoard.escape();
       e.preventDefault();
       return;
@@ -339,12 +460,32 @@ window.addEventListener('keydown', (e) => {
     pointingBoard.open();
     return;
   }
+  // Who gets this key: a bar button, the chip or the view switch that has keyboard focus (Space and Enter press it), or the game (rule F1, src/hudKeys.ts).
+  const pointerLocked = document.pointerLockElement === canvas;
+  if (pointerLocked && e.code === 'Tab') e.preventDefault(); // the mouse is locked: nothing visible takes keys, so Tab moves nothing
+  const who = keyTarget({
+    key: e.code,
+    focus: hudFocusKind(),
+    focusFromKeyboard: hudFocusFromKeyboard(),
+    pointerLocked,
+    typing: false, // typing in a field returned above
+    builderActive: builder.active,
+    overlayOpen: hudOverlayOpen(),
+  });
+  if (who === 'control') return;
+  if (who === 'blur') {
+    dropHudFocus();
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape') {
     // Esc backs out of drawing first, then out of the larger view of your own share.
     if (shareStage.penOn) {
       shareStage.setPen(false);
       return;
     }
+    // An open centre dialog (desk card, shop) is on top of the large share, so it closes first.
+    if (!pets.menuFor && hudPanels.escapeCentre()) return;
     if (selfLarge) {
       setSelfLarge(false);
       return;
@@ -383,8 +524,12 @@ window.addEventListener('keydown', (e) => {
   if (builder.active && builder.handleKey(e)) return;
   if (e.key === 'Enter') {
     e.preventDefault();
-    keys.clear();
-    chatInput.focus();
+    setChatOpen(true);
+    return;
+  }
+  if (e.key === '?' && !e.repeat) {
+    e.preventDefault();
+    hudPanels.toggle('keys');
     return;
   }
   if ((e.code === 'KeyM' || e.code === 'KeyC') && !e.repeat) {
@@ -417,7 +562,26 @@ window.addEventListener('keydown', (e) => {
     closeDeskCard();
     return;
   }
-  if (e.code === 'Tab' || e.code === 'KeyV') {
+  // A Go to walk stops first: the people list it was started from is often still open, and stays so.
+  if (e.key === 'Escape' && walker.active) {
+    stopWalk('esc');
+    return;
+  }
+  // The people list closes with Esc, and the focus goes back to the place chip.
+  if (e.key === 'Escape' && isPeopleOpen()) {
+    setPeopleOpen(false);
+    $('placeChip').focus({ preventScroll: true });
+    return;
+  }
+  // The open panel at the top right, the Keys card too (never build mode or Customize desk); focus goes back to its button.
+  if (e.key === 'Escape' && hudPanels.escape()) return;
+  // An open chat closes with Esc (with the focus in its input the branch at the top of this handler does it).
+  if (e.key === 'Escape' && chatOpen) {
+    closeChat();
+    return;
+  }
+  // V switches the view. Tab no longer does: it moves focus along the bar (rule F1).
+  if (viewSwitchKey(e.code)) {
     e.preventDefault();
     setMode(mode === '2d' ? '3d' : '2d');
     return;
@@ -428,6 +592,7 @@ window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   // While the pen is on the keys do not walk you around the office.
   if (shareStage.penOn && /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(e.code)) return;
+  if (walker.active && isMoveKey(e.code)) stopWalk('key'); // Go to: any movement key hands the walking back
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => {
@@ -442,6 +607,20 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('blur', () => keys.clear());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) keys.clear();
+  else {
+    try {
+      reach.onFront();
+    } catch {
+      /* the in-page notices do not depend on it */
+    }
+  }
+});
+window.addEventListener('focus', () => {
+  try {
+    reach.onFront();
+  } catch {
+    /* the in-page notices do not depend on it */
+  }
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -571,6 +750,7 @@ function showPlayerCard(clientX: number | null, clientY: number | null) {
 document.addEventListener('mousemove', (e) => {
   if (mode === '3d' && document.pointerLockElement === canvas) {
     me.a += e.movementX * MOUSE_SENS;
+    if (turnsView(e.movementX, e.movementY)) lastMouseLookAt = performance.now();
     pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS);
     const card = $('playerCard');
     if (!card.hidden && Math.abs(Math.atan2(Math.sin(me.a - card3dAngle), Math.cos(me.a - card3dAngle))) > (5 * Math.PI) / 180) {
@@ -587,7 +767,11 @@ invertBox.addEventListener('change', () => {
   invertBox.blur(); // otherwise the keys keep going to the checkbox
 });
 $('invertLookLabel').addEventListener('click', (e) => e.stopPropagation()); // ticking it must not capture the mouse
-document.addEventListener('pointerlockchange', updateHints);
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) dropHudFocus(); // a locked mouse: nothing visible takes keys
+  document.body.toggleAttribute('data-locked', document.pointerLockElement === canvas); // and the bar shows no tip
+  updateHints();
+});
 
 chatInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
@@ -607,35 +791,43 @@ function toggleBuild() {
     notice('Not during a match', { key: 'arena-build', ttlMs: 2000 });
     return;
   }
+  if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
   keys.clear();
   pitch = 0;
+  stopWalk('build');
   if (!builder.active && mode === '3d') setMode('2d');
   builder.toggle();
   buildBtn.classList.toggle('on', builder.active);
-  buildBtn.blur();
 }
-buildBtn.onclick = toggleBuild;
+/** A click with the mouse leaves no focus on the button (the keys go back to the game); a press with the keyboard (Enter, Space) keeps it (rule F1). */
+function blurAfterMouse(e: MouseEvent) {
+  if (e.detail > 0 && e.currentTarget instanceof HTMLElement) e.currentTarget.blur();
+}
+buildBtn.onclick = (e) => {
+  toggleBuild();
+  blurAfterMouse(e);
+};
 
 document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
-  b.onclick = () => {
+  b.onclick = (e) => {
     setMode(b.dataset.mode as ViewMode);
-    b.blur();
+    blurAfterMouse(e);
   };
 });
 
 $<HTMLButtonElement>('petsBtn').onclick = (e) => {
   petsPanel.toggle();
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
 };
 
 $<HTMLButtonElement>('arenaBtn').onclick = (e) => {
   arenaPanel.toggle();
   arenaPanel.update();
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
 };
 
 $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
   if (arena.inMatch()) return;
   keys.clear();
   document.exitPointerLock();
@@ -649,22 +841,138 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   joinMsg.avatar = next.avatar;
 };
 
-micBtn.innerHTML = icon('mic');
-camBtn.innerHTML = icon('cam');
-buildBtn.innerHTML = `${icon('build')}<span>Build</span>`;
-micBtn.onclick = () => {
+// The place chip's pictures (its text is written by src/office-ui.ts setPlaceChip).
+$('placeChip').querySelector('.chipIcon')!.innerHTML = icon('place');
+$('placeChip').querySelector('.chipLock')!.innerHTML = `${icon('lock')}<span class="chipLockText">Private</span>`;
+// The pictures of the bar's buttons (the Status button gets your own picture from src/status.ts).
+const BAR_ICONS: Record<string, IconName> = {
+  micBtn: 'mic', camBtn: 'cam', shareBtn: 'screen', chatBtn: 'chat', leaveMatchBtn: 'leave', deskBtn: 'desk', characterBtn: 'face',
+  petsBtn: 'paw', arenaBtn: 'flag', buildBtn: 'build', adminBtn: 'admin', keysBtn: 'keys',
+};
+for (const [id, name] of Object.entries(BAR_ICONS)) $(id).innerHTML = icon(name);
+// The view switch: a picture and a word each; the small map under it opens the map view (click, Enter or Space).
+for (const b of document.querySelectorAll<HTMLButtonElement>('#viewToggle [data-mode]')) {
+  b.querySelector('.vsIcon')!.innerHTML = icon(b.dataset.mode === '3d' ? 'eye' : 'map');
+}
+minimapEl.addEventListener('click', () => setMode('2d'));
+minimapEl.addEventListener('keydown', (e) => {
+  if (e.code !== 'Enter' && e.code !== 'Space' && e.code !== 'NumpadEnter') return;
+  e.preventDefault();
+  e.stopPropagation(); // used up here, not the game's (chat, jump)
+  setMode('2d');
+  focusMapButton();
+});
+/** The small map has gone: keyboard focus goes to the Map button of the view switch, so a held key or the next Tab goes on from there. */
+function focusMapButton() {
+  const btn = document.querySelector<HTMLButtonElement>('#viewToggle [data-mode="2d"]');
+  if (!btn) return;
+  btn.focus();
+  keyboardFocused = btn; // counted as keyboard focus: Enter and Space stay the button's
+}
+micBtn.onclick = (e) => {
   toggleDevice('mic');
-  micBtn.blur();
+  blurAfterMouse(e);
 };
-camBtn.onclick = () => {
+camBtn.onclick = (e) => {
   toggleDevice('cam');
-  camBtn.blur();
+  blurAfterMouse(e);
 };
+// The Keys button (or ?) opens the keys card above the bar: the keys for the view you are in, shown by itself once per browser.
+const keysBtn = $<HTMLButtonElement>('keysBtn');
+const keysCard = $('keysCard');
+// It is a side panel (src/hudSlots.ts `keys`): one at a time under the view switch, scrolling inside the slot; build mode refuses it with the usual note.
+hudPanels.registerSide('keys', {
+  open: () => {
+    keysCard.hidden = false;
+  },
+  close: () => {
+    keysCard.hidden = true;
+  },
+});
+function setKeysCard(open: boolean) {
+  if (open) hudPanels.open('keys');
+  else hudPanels.close('keys');
+}
+// Leave match: the slim bar's one filled button, a picture and its words; it takes the same path as Leave in the Arena panel.
+$('leaveMatchBtn').append(Object.assign(document.createElement('span'), { className: 'lbl', textContent: 'Leave match' }));
+$('leaveMatchBtn').onclick = (e) => {
+  arenaPanel.leave();
+  blurAfterMouse(e);
+};
+keysBtn.onclick = (e) => {
+  hudPanels.toggle('keys');
+  blurAfterMouse(e);
+};
+$('keysClose').onclick = () => {
+  setKeysCard(false);
+  keysBtn.focus({ preventScroll: true }); // the card is gone, so the button that opens it is where focus belongs
+};
+/** The card opens by itself the first time this browser joins (Q9); the flag is written once it has been shown, so a reload does not show it again. */
+let keysAutoShown = false;
+function showKeysCardFirstTime() {
+  if (keysAutoShown) return;
+  keysAutoShown = true;
+  // In build mode (which holds the side slot) it is skipped without a note and without the flag: it shows on the next load outside build mode.
+  if (keysCardFirstShow(readLocal(KEYS_SEEN_KEY), builder.active) !== 'show') return;
+  setKeysCard(true);
+  writeLocal(KEYS_SEEN_KEY, KEYS_SEEN_VALUE); // storage blocked: nothing is kept, so it shows on each load until closed
+}
 chatScopeBtn.onclick = () => {
   chatTo = chatTo === 'nearby' ? 'office' : 'nearby';
   updateChatScope();
   chatScopeBtn.blur();
 };
+
+// The Chat button opens and closes the chat; a number on it counts lines from others that came in while it was closed.
+chatBtn.append(chatBadgeEl);
+chatBtn.onclick = (e) => {
+  const byKey = e.detail === 0; // a click with the mouse has a detail of 1 or more; Enter or Space on the focused button has 0
+  if (chatOpen) {
+    chatOpener = byKey ? 'button-key' : 'other';
+    closeChat();
+    blurAfterMouse(e);
+  } else {
+    setChatOpen(true, byKey ? 'button-key' : 'other');
+  }
+};
+
+/** Opens the chat (and puts the cursor in its input) or, when it is open, just puts the cursor there. Opening clears the unread count. */
+function setChatOpen(open: boolean, by: 'button-key' | 'other' = 'other') {
+  if (open !== chatOpen) {
+    chatOpen = open;
+    chatBox.dataset.open = String(open);
+    chatBtn.setAttribute('aria-expanded', String(open));
+    chatBtn.classList.toggle('on', open);
+    if (open) {
+      chatOpener = by;
+      setUnread(0);
+    }
+    chatLog.scrollTop = chatLog.scrollHeight; // the newest lines stay in view, closed (two lines) or open
+    scheduleHudLayout(); // the bottom-left column's height is the notices' and the music card's floor
+  }
+  if (open) {
+    keys.clear();
+    chatInput.focus();
+  }
+}
+
+/** Closes the chat: the keys go back to the game, or to the Chat button when it was opened with the keyboard there. */
+function closeChat() {
+  const back = chatOpener === 'button-key';
+  setChatOpen(false);
+  chatInput.blur();
+  if (back) chatBtn.focus({ preventScroll: true });
+}
+
+/** Writes the unread count on the Chat button (its badge and its name), only when it changed. */
+function setUnread(n: number) {
+  if (n === chatUnread) return;
+  chatUnread = n;
+  const text = chatBadgeText(n);
+  chatBadgeEl.textContent = text;
+  chatBadgeEl.hidden = !text;
+  chatBtn.setAttribute('aria-label', chatButtonLabel(n));
+}
 
 /** The scope switch only matters in open-floor conversations; private areas keep chat inside the room. */
 function updateChatScope() {
@@ -678,9 +986,27 @@ let devicesQueue: Promise<void> = Promise.resolve();
 
 /** The status we chose (not an automatic In a meeting): what a reconnect says again. */
 let myChosen: PlayerStatus = { kind: 'available' };
-/** The devices we had on when a status turned them off, so choosing a new status can bring them back. */
-let savedMic = false;
-let savedCam = false;
+const statusDevices = createStatusDevices({
+  wanted: () => ({ mic: wantMic, cam: wantCam }),
+  setWanted: (mic, cam) => {
+    wantMic = mic;
+    wantCam = cam;
+    devicesQueue = devicesQueue.then(applyDevices);
+  },
+  status: () => me.status,
+  reallyOn: () => media.local(),
+  announce: () => {
+    devicesQueue = devicesQueue.then(publishDevices); // after the status message, which the server needs first
+  },
+  closeAsk: () => dropNotice('status-devices'),
+  ask: (restore) =>
+    notice('Your status ended. Turn your mic and camera back on?', {
+      key: 'status-devices',
+      ttlMs: 15_000,
+      buttons: [{ label: 'Turn back on', onClick: restore }, { label: 'Dismiss', onClick: () => {} }],
+    }),
+  awayNotice: () => notice("Your mic and camera are off while you're away.", { key: 'status-devices', ttlMs: 4500 }),
+});
 
 /**
  * Takes a new status of ours into effect. A status that turns devices off (Do Not Disturb, the away ones) switches the mic and
@@ -693,34 +1019,7 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   me.status = status;
   if (!status.auto) myChosen = status;
   micBtn.disabled = camBtn.disabled = isOff;
-  if (isOff && !wasOff) {
-    savedMic = wantMic;
-    savedCam = wantCam;
-    if (wantMic || wantCam) {
-      wantMic = false;
-      wantCam = false;
-      devicesQueue = devicesQueue.then(applyDevices);
-    }
-    if (status.kind !== 'dnd') notice("Your mic and camera are off while you're away.", { key: 'status-devices', ttlMs: 4500 });
-  } else if (!isOff && wasOff && (savedMic || savedCam)) {
-    const [mic, cam] = [savedMic, savedCam];
-    savedMic = savedCam = false;
-    const restore = () => {
-      wantMic = mic;
-      wantCam = cam;
-      devicesQueue = devicesQueue.then(applyDevices);
-    };
-    if (opts.byMe) restore();
-    else {
-      notice('Your status ended. Turn your mic and camera back on?', {
-        key: 'status-devices',
-        ttlMs: 15_000,
-        buttons: [{ label: 'Turn back on', onClick: restore }, { label: 'Dismiss', onClick: () => {} }],
-      });
-    }
-  } else if (!isOff && wasOff) {
-    savedMic = savedCam = false;
-  }
+  statusDevices(wasOff, status, opts);
   refreshStatusUi();
   lastPeopleKey = ''; // redraw the list with the new dot
   renderPeople();
@@ -758,19 +1057,42 @@ function toggleDevice(which: 'mic' | 'cam') {
   devicesQueue = devicesQueue.then(applyDevices);
 }
 
+/** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
+const deviceBlock: Record<'mic' | 'cam', string | null> = { mic: null, cam: null };
+function setDeviceBlocked(which: 'mic' | 'cam', reason: string | null) {
+  if (deviceBlock[which] === reason) return;
+  deviceBlock[which] = reason;
+  const btn = which === 'mic' ? micBtn : camBtn;
+  btn.classList.toggle('blocked', !!reason); // greyed, still clickable: the person may allow the device and try again
+  btn.setAttribute('aria-label', deviceButtonLabel(which, reason));
+}
+
 /** Turns devices on or off, and tells everyone so their panels show the right icons. */
+let lastDeviceLine: DeviceLineShown | undefined;
+
 async function applyDevices() {
   const r = await media.setLocal({ mic: wantMic, cam: wantCam });
   const on = media.local();
   // A device that could not start goes back to off; one the user flipped meanwhile keeps its new wish.
-  if (wantMic && !on.mic && !r.ok) wantMic = false;
-  if (wantCam && !on.cam && !r.ok) wantCam = false;
+  if (wantMic && !on.mic && !r.ok) {
+    wantMic = false;
+    setDeviceBlocked('mic', deviceBlockedReason(r.error));
+  }
+  if (wantCam && !on.cam && !r.ok) {
+    wantCam = false;
+    setDeviceBlocked('cam', deviceBlockedReason(r.error));
+  }
+  if (on.mic) setDeviceBlocked('mic', null);
+  if (on.cam) setDeviceBlocked('cam', null);
   publishDevices();
   if (!r.ok) {
     const last = chatLog.lastElementChild;
     const lastText = last?.classList.contains('sys') ? (last.textContent ?? undefined) : undefined;
-    // Same message already on the last line: show a short notice instead of a second identical row.
-    if (!postDeviceHelp(r.error, lastText, systemLine)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
+    // The same help within the quiet time (mic, then camera), or already on the last line: a short notice instead of a second identical row.
+    const added = shouldShowDeviceLine(lastDeviceLine, r.error, Date.now()) && postDeviceHelp(r.error, lastText, systemLine);
+    if (added) lastDeviceLine = { text: deviceHelp(r.error), at: Date.now() };
+    // With the chat closed only its last two lines show, so the help is also a notice there; open, the new line is the help.
+    if (deviceHelpNeedsNotice(added, chatOpen)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
   }
 }
 
@@ -840,7 +1162,7 @@ function refreshCallPanel() {
   }
   if (!conversation) return;
   const streams = media.streams();
-  const talking = media.talking();
+  const talking = media.outlined();
   const tiles: TileInfo[] = [];
   for (const id of conversation.members) {
     const p = id === me.id ? me : others.get(id);
@@ -855,6 +1177,7 @@ function refreshCallPanel() {
       self,
       talking: self ? media.selfTalking() : talking.has(p.id),
       sharing: conversation.shares?.some((sh) => sh.sharer === p.id),
+      connecting: !self && !!media.tileState(p.id, p.mic, performance.now())?.showText,
     });
   }
   callPanel.render(plan.heading, tiles, convFull, 'conversation');
@@ -898,7 +1221,6 @@ function syncInk() {
 }
 let seenShares: string[] = [];
 let sizeTimer = 0;
-const MAX_SHARES_NOTE = 'Sharing is full here (3 people are sharing)';
 
 function toggleShare() {
   if (shareStatus === 'sharing') endShare();
@@ -957,14 +1279,21 @@ const SHARE_ENDED: Record<string, string> = {
 /** The Share screen button, the banner and the viewers' stage, as of now. */
 function refreshShare() {
   const shares = conversation?.shares ?? [];
-  let control: 'idle' | 'picking' | 'sharing' | { unavailable: string } = shareStatus;
+  let control: ShareControl = shareStatus;
   if (shareStatus === 'idle') {
-    if (!window.isSecureContext) control = { unavailable: 'Screen sharing needs a secure (https) address' };
-    else if (!navigator.mediaDevices?.getDisplayMedia) control = { unavailable: "Your browser can't share screens" };
-    else if (shares.length >= 3) control = { unavailable: MAX_SHARES_NOTE };
-    if (arena.inMatch()) control = { unavailable: 'Not during a match' };
+    const why = shareUnavailable({
+      secure: window.isSecureContext,
+      canCapture: !!navigator.mediaDevices?.getDisplayMedia,
+      inConversation: !!conversation,
+      atDeskOrRoom: !!deskView || !!roomView,
+      shares: shares.length,
+      inMatch: arena.inMatch(),
+    });
+    if (why) control = { unavailable: why };
   }
-  callPanel.setShareControl(control);
+  shareButton.set(control);
+  // With three shares running, the call panel also says it in plain sight (the button's tip needs a hover).
+  callPanel.setShareNote((typeof control === 'object' && control.unavailable === MAX_SHARES_NOTE && shareFullControl(shares.length)) || control);
   const sharing = shareStatus === 'sharing' && shares.some((sh) => sh.sharer === me.id);
   if (!sharing) selfLarge = false;
   callPanel.setSharingBanner(shareStatus === 'sharing' ? media.localScreen() : null, !conversation || conversation.members.length < 2, selfLarge);
@@ -995,24 +1324,55 @@ function setMode(next: ViewMode) {
   if (mode === '3d') pitch = 0;
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
-  pointingBoard.place(); // the top bar and the call panel sit lower in first person; the board stays open and the call goes on
+  minimapEl.hidden = mode !== '3d'; // the small map is under the view switch in first person only
+  pointingBoard.place(); // the board's room changes with the view (first person has the small map column); it stays open and the call goes on
   updateHints();
+  scheduleHudLayout(); // the side slot starts under the map in first person
   sendState(true);
 }
 
+/** What the keys card shows now (view and match); the card is rewritten only when this changes. */
+let keysKey = '';
+
 function updateHints() {
-  $('help').innerHTML = arena.inMatch()
-    ? '<b>WASD</b> move · <b>mouse</b> look · <b>click</b> fire · <b>B</b> shop (buy phase) · hold <b>K</b> scoreboard · <b>Tab</b> overview · <b>Enter</b> chat · Arena button to leave'
-    : mode === '2d'
-      ? '<b>WASD</b>/arrows move · <b>Shift</b> run · <b>Space</b> jump · <b>Tab</b> first person · <b>Enter</b> chat · <b>+/-</b> zoom · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · click a desk · <b>X</b> pet or plant'
-      : '<b>WASD</b> move · <b>mouse</b> look around · <b>←→</b> turn · <b>Shift</b> run · <b>Space</b> jump · <b>Tab</b> top-down · <b>Enter</b> chat · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · <b>F</b> desk menu · <b>X</b> pet or plant';
+  const inMatch = arena.inMatch();
+  const key = `${mode}|${inMatch}`;
+  if (key !== keysKey) {
+    keysKey = key;
+    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch).flatMap((r) => {
+      const dt = document.createElement('dt');
+      r.keys.forEach((k, i) => {
+        if (i) dt.append(document.createTextNode(' '));
+        dt.append(Object.assign(document.createElement('kbd'), { textContent: k }));
+      });
+      return [dt, Object.assign(document.createElement('dd'), { textContent: r.what })];
+    }));
+  }
   updateLockHint();
 }
 
-/** "Click to look around" shows in first person until the mouse is captured, but never over the desk card. */
-function updateLockHint() {
-  $('lockHint').hidden = !(mode === '3d' && document.pointerLockElement !== canvas && !deskCardOpen() && !pointingBoard.isOpen);
+// The hint line holds one hint at a time (src/hudText.ts hintPriority): the desk hint, the cue for your own desk, or "Click to look around".
+// Each caller says whether its hint wants to show; applyHints shows the winner and hides the others (each write only when it changed).
+let wantDeskId: string | null = null;
+let wantCue: { text: string | null; customize: (() => void) | null } = { text: null, customize: null };
+let wantLook = false;
+function applyHints() {
+  const winner = hintPriority({ deskHint: !!wantDeskId, deskCue: !!wantCue.text, lockHint: wantLook });
+  showDeskHint(winner === 'deskHint' ? wantDeskId : null);
+  if (winner === 'deskCue') showDeskCue(wantCue.text, wantCue.customize);
+  else showDeskCue(null);
+  const lock = $('lockHint');
+  const hide = winner !== 'lockHint';
+  if (lock.hidden !== hide) lock.hidden = hide;
 }
+
+/** "Click to look around" wants to show in first person until the mouse is captured, but never under a centre dialog. */
+function updateLockHint() {
+  wantLook = mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre() && !pointingBoard.isOpen;
+  applyHints();
+}
+hudPanels.notify = (text) => notice(text, { key: 'hud-hold', ttlMs: 3000 });
+hudPanels.onCentreChange = () => updateLockHint();
 
 // ---------------------------------------------------------------- network
 
@@ -1023,7 +1383,7 @@ function sendState(force = false) {
   const changed =
     Math.abs(me.x - lastSent.x) > 0.01 || Math.abs(me.y - lastSent.y) > 0.01 ||
     Math.abs(me.a - lastSent.a) > 0.02 || me.mode !== lastSent.mode || me.moving !== lastSent.moving;
-  if (!force && (now - lastSent.at < 66 || (!changed && now - lastSent.at < 2000))) return;
+  if (!force && (now - lastSent.at < SEND_GAP_MS || (!changed && now - lastSent.at < 2000))) return;
   me.mode = mode;
   net.send({ t: 'state', x: me.x, y: me.y, a: me.a, mode, moving: me.moving });
   lastSent = { x: me.x, y: me.y, a: me.a, mode, moving: me.moving, at: now };
@@ -1042,7 +1402,6 @@ function onMessage(msg: ServerMsg) {
       session.tzOffsetMin = msg.tzOffsetMin ?? 0;
       session.clockOffset = msg.now === undefined ? 0 : msg.now - Date.now();
       setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
-      buildBtn.hidden = !session.canBuild;
       updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
       session.ice = msg.ice ?? [];
       session.sprites = msg.sprites ?? [];
@@ -1056,23 +1415,42 @@ function onMessage(msg: ServerMsg) {
       }
       if (msg.office) setOffice(msg.office);
       onWelcome();
+      applyBar(true); // your rights are known now: Build and Admin show for those who have them
+      showKeysCardFirstTime();
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();
-      for (const p of msg.players) others.set(p.id, toPlayer(p));
+      for (const p of msg.players) {
+        others.set(p.id, toPlayer(p));
+        rejoinQuiet.forget(p.memberId); // already here, not coming back
+      }
       pets.reset(msg.companions);
       renderPeople();
       setHelperStatus(msg.helper, msg.helperCooling);
       void afterWelcome(msg.layoutRev, msg.items ?? []);
+      try {
+        offerCard();
+      } catch {
+        /* the card is optional */
+      }
       break;
     case 'join':
       others.set(msg.player.id, toPlayer(msg.player));
-      systemLine(`${msg.player.name} joined`);
+      if (!rejoinQuiet.isReturning(msg.player.memberId, Date.now())) systemLine(`${msg.player.name} joined`);
       renderPeople();
       break;
     case 'leave': {
       const p = others.get(msg.id);
       others.delete(msg.id);
-      if (p) systemLine(`${p.name} left`);
+      if (p) {
+        rejoinQuiet.forget(p.memberId); // after leaving, their next join is news
+        systemLine(`${p.name} left`);
+      }
+      // Same rule as the server: the knock lasts until the person's last tab goes.
+      senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
+      if (walker.targetId === msg.id) {
+        stopWalk('stop');
+        onWalkEnded('left', false);
+      }
       refreshCallPanel();
       renderPeople();
       break;
@@ -1088,7 +1466,7 @@ function onMessage(msg: ServerMsg) {
       p.tx = msg.x;
       p.ty = msg.y;
       p.ta = msg.a;
-      p.moving = msg.moving;
+      pushSample((p.samples ??= createMotion()), performance.now(), msg.x, msg.y, msg.a, msg.moving);
       if (p.mode !== msg.mode) {
         p.mode = msg.mode;
         renderPeople();
@@ -1097,6 +1475,10 @@ function onMessage(msg: ServerMsg) {
     }
     case 'chat':
       onChat(msg.id, msg.name, msg.text, msg.zone, msg.scope ?? 'office');
+      break;
+    case 'ice':
+      session.ice = msg.ice;
+      media.setIceServers(msg.ice);
       break;
     case 'links': {
       const wasTalking = !!conversation;
@@ -1142,6 +1524,11 @@ function onMessage(msg: ServerMsg) {
       }
       break;
     case 'notify':
+      try {
+        void reach.onNotify(msg).catch(() => {});
+      } catch {
+        /* a fault there must not cost the in-page notice */
+      }
       if (msg.kind === 'error' && msg.text && jamCard.refusal(msg.text)) break; // a refused song shows under the add field
       if (!handleSocialNotify(msg)) onNotify(msg);
       break;
@@ -1210,11 +1597,12 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'building':
       session.canBuild = msg.canBuild;
-      buildBtn.hidden = !msg.canBuild;
+      if (!msg.canBuild) builder.buildingOff(); // before the bar changes: it says why build mode ended
+      applyBar();
       setBuilding(msg.enabled);
-      if (!msg.canBuild) builder.buildingOff();
       break;
     case 'correct':
+      stopWalk('correct');
       me.x = msg.x;
       me.y = msg.y;
       blocked(msg.reason, msg.areaId, msg.deskId);
@@ -1222,6 +1610,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'teleport':
       // The server asked us to move (to our desk, or to an invitation); the move itself is ours to make.
+      stopWalk('teleport');
       me.x = msg.x;
       me.y = msg.y;
       if (msg.reason === 'arena') {
@@ -1299,15 +1688,17 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
   line.append(who, document.createTextNode(` ${text}`));
   if (zone) line.prepend(Object.assign(document.createElement('span'), { className: 'tag', textContent: '🔒' }));
   else if (scope === 'nearby') line.prepend(Object.assign(document.createElement('span'), { className: 'tag', textContent: '👥' }));
-  appendLine(line);
+  appendLine(line, id === me.id ? 'own' : 'person');
 }
 
 function systemLine(text: string) {
-  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }));
+  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
 }
 
-function appendLine(el: HTMLElement) {
+function appendLine(el: HTMLElement, kind: ChatLineKind) {
   chatLog.append(el);
+  const more = chatBadgeDelta(kind, chatOpen);
+  if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
 }
@@ -1321,7 +1712,7 @@ function renderPeople() {
   const near = new Set(
     list.filter((p) => p !== me && Math.hypot(p.x - me.x, p.y - me.y) < NEARBY_RADIUS).map((p) => p.id),
   );
-  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}`).join('|') + online;
+  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}${arena.teamOf(p.id) ? 'm' : ''}`).join('|') + online + (walker.targetId ?? '') + arena.inMatch() + builder.active;
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
 
@@ -1337,11 +1728,14 @@ function renderPeople() {
     const dot = Object.assign(document.createElement('i'), {});
     dot.style.background = p.look.shirt;
     const state = statusBadge(p.status);
-    const label = document.createTextNode(p === me ? `${p.name} (you)` : p.name);
-    row.append(dot, state, label);
-    if (p.mode === '3d') row.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
+    const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name, title: p.name });
+    // Who it is, as one piece: the buttons stay on its line, or go under it together when there is no room for both.
+    const info = Object.assign(document.createElement('span'), { className: 'info' });
+    info.append(dot, state, label);
+    if (p.mode === '3d') info.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
     const what = [p.status.text, timeLeftText(p.status, Date.now())].filter(Boolean).join(' · ');
-    if (what) row.append(Object.assign(document.createElement('span'), { className: 'what', textContent: what, title: what }));
+    if (what) info.append(Object.assign(document.createElement('span'), { className: 'what', textContent: what, title: what }));
+    row.append(info);
     if (p !== me && online) {
       const acts = document.createElement('span');
       acts.className = 'acts';
@@ -1349,6 +1743,7 @@ function renderPeople() {
         const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title });
         b.onclick = onClick;
         acts.append(b);
+        return b;
       };
       act('Wave', `Wave at ${p.name}`, () => {
         net.send({ t: 'wave', to: p.id });
@@ -1358,6 +1753,19 @@ function renderPeople() {
         net.send({ t: 'ring', to: p.id });
         notice(`Ringing ${p.name}…`, { key: `ringing:${p.id}`, ttlMs: 2500 });
       });
+      // Not in a match (nobody can walk then), and not while building.
+      if (!arena.inMatch() && !arena.teamOf(p.id) && !builder.active) {
+        const stopping = walker.targetId === p.id;
+        const text = stopping ? 'Stop' : 'Go to';
+        const title = stopping ? `Stop walking to ${p.name}` : `Go to ${p.name}`;
+        const b = act(text, title, () => {
+          if (stopping) {
+            stopWalk('stop');
+            notice(`Stopped walking to ${p.name}`, { key: 'walk', ttlMs: 2000 });
+          } else startWalk(p);
+        });
+        b.setAttribute('aria-label', title);
+      }
       row.append(acts);
     }
     el.append(row);
@@ -1369,7 +1777,9 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle', 'minimap', 'chat']) observer.observe($(id));
+  // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
+  for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
 }
 window.addEventListener('resize', () => measureGate.invalidate());
 
@@ -1379,50 +1789,51 @@ function layoutKey(): string {
   const zoom = mode === '2d' ? renderer2d.screenOf(1, 0).x - (cam?.x ?? 0) : 0;
   const jam = $('jamCard');
   return [
-    mode, window.innerWidth, window.innerHeight, $('zone').textContent, $('zone').hidden,
+    mode, window.innerWidth, window.innerHeight, chipPlace,
     $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
     ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
     cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
+    // What the zones pass last wrote to place the pills and the call panel (inline values, read without a layout): a move that changes no size.
+    ['--hud-call-left', '--hud-call-max-w', '--hud-call-max-h', '--hud-row2-top', '--hud-pills-left', '--hud-pills-w']
+      .map((k) => document.documentElement.style.getPropertyValue(k)).join(),
   ].join('|');
 }
+
+/** The place chip's name and private mark as last written: what the layout key follows (the chip's width changes with them). */
+let chipPlace = '';
 
 function renderZone() {
   const z = areaAt(me.x, me.y);
   const priv = z?.private ? z : null;
-  // Private rooms show an occupancy label (on the map in top-down, as a banner in first-person).
-  $('zone').textContent = z && !priv ? z.name : '';
-  $('zone').hidden = !z || !!priv;
+  // The place chip (top left) names where you are in both views, with a lock and "Private" for a private room. A private room also shows its
+  // occupancy label on the map in top-down.
+  const here = priv ? areaOccupants(priv) : undefined;
+  chipPlace = `${z?.name ?? ''}|${priv ? 'p' : ''}|${here ?? ''}`; // the chip's width follows the count too
+  setPlaceChip(
+    { place: z?.name, isPrivate: !!priv, others: others.size, talking: conversation?.members.length ?? 0, occupants: here },
+    firstFew(others.values(), 3, (p) => p.avatar.frames.down[0]),
+  );
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
   const measure = measureGate.shouldMeasure(layoutKey());
   if (measure) {
-    const panel = $('callPanel');
-    const pb = panel.hidden ? null : panel.getBoundingClientRect();
-    renderer2d.labelAvoid = pb && pb.width > 0 ? [{ x: pb.left, y: pb.top, w: pb.width, h: pb.height }] : [];
+    // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
+    const boxes = (els: readonly (HTMLElement | null)[]) => {
+      const out: { x: number; y: number; w: number; h: number }[] = [];
+      for (const el of els) {
+        const b = el && !el.hidden ? el.getBoundingClientRect() : null;
+        if (b && b.width > 0 && b.height > 0) out.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+      }
+      return out;
+    };
+    renderer2d.labelAvoid = boxes([document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel'), $('placeChip'), $('people')]);
+    // The side panels' slot and the open chat: the label steps sideways around these instead of moving up or down.
+    renderer2d.labelAside = boxes([document.querySelector<HTMLElement>('[data-hud-zone="side"]'), document.getElementById('chat')]);
   }
-  updateArea(priv, mode);
-  showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
+  updateArea(priv);
+  wantDeskId = mode === '3d' && !deskCardOpen() ? facedDesk() : null;
   updateLockHint();
   if (!measure) return;
-  placeZone();
   placeJamCard();
-}
-
-/** Keeps the area name clear of the actions pill: it stays in the middle when that is free and moves left of the pill when it is not. */
-function placeZone() {
-  const zone = $('zone');
-  if (zone.hidden) return;
-  const box = zone.getBoundingClientRect();
-  let maxRight = Infinity;
-  for (const id of ['modes', 'viewToggle']) {
-    const r = $(id).getBoundingClientRect();
-    if (r.width > 0 && r.top < box.bottom && r.bottom > box.top) maxRight = Math.min(maxRight, r.left - HUD_GAP);
-  }
-  const people = $('people').getBoundingClientRect();
-  const minLeft = people.width > 0 && people.top < box.bottom && people.bottom > box.top ? people.right + HUD_GAP : HUD_GAP;
-  const left = zoneLeft(zone.offsetWidth, window.innerWidth, minLeft, maxRight);
-  const centred = Math.abs(left - (window.innerWidth - zone.offsetWidth) / 2) < 0.5;
-  zone.style.left = centred ? '' : `${left}px`;
-  zone.style.transform = centred ? '' : 'none';
 }
 
 /** How many desks a box of the page (CSS pixels) hides on the top-down map. */
@@ -1454,7 +1865,7 @@ function placeJamCard() {
     desksUnder(HUD_GAP * 2, box.top, box.width, box.height),
     desksUnder(window.innerWidth - HUD_GAP * 2 - box.width, box.top, box.width, box.height),
     {
-      rightBlocked: ['statusPanel', 'adminPanel', 'deskLookPanel'].some((id) => !$(id).hidden),
+      rightBlocked: hudPanels.sideOwner() !== null,
       held: card.matches(':hover, :focus-within'),
     },
   );
@@ -1475,7 +1886,113 @@ onWorldChange((w) => {
   hoverDesk = null;
   refreshDeskCard();
   lastPeopleKey = '';
+  scheduleHudLayout(); // the office may have a new size: the minimap's room follows it
+  walker.replan();
 });
+onOfficeChange(() => walker.replan());
+
+// ------------------------------------------------------------- Go to (walk to a person)
+
+const walker = new WalkTo();
+
+/** The keys that hand the walking back to the person: movement, and in first person the turn keys too. */
+const isMoveKey = (code: string) => /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(code) || (mode === '3d' && (code === 'KeyQ' || code === 'KeyE'));
+
+function stopWalk(reason: WalkCancel) {
+  if (!walker.active) return;
+  walker.cancel(reason);
+  lastPeopleKey = '';
+  renderPeople();
+}
+
+/** Id and name of the person being walked to (kept for the notice when they are gone). */
+let walkId = '';
+let walkName = '';
+
+/**
+ * Starts walking to someone, or re-aims a walk already going. `goIn` names the room or desk the person said Go in for:
+ * the walk enters it only while they are still there (elsewhere private → the door again); the server
+ * still decides (Knock, locked). Anything that would end the walk at once is told right away instead.
+ */
+function startWalk(p: Player, goIn: WalkContext | null = null) {
+  if (arena.inMatch() || arena.teamOf(p.id) || builder.active) return;
+  walkId = p.id;
+  walkName = p.name;
+  const target = { x: p.tx, y: p.ty };
+  const rules = walkRules({ me, target, meMemberId: me.memberId, office: officeSnapshot(), goIn });
+  if (rules.isGoal(me.x, me.y)) {
+    stopWalk('stop');
+    onWalkEnded(rules.endReason, false);
+    return;
+  }
+  walker.start(p.id, performance.now(), { goIn, memberId: me.memberId });
+  lastPeopleKey = '';
+  renderPeople();
+  notice(`${goIn ? 'Going in to' : 'Walking to'} ${p.name} · any move key stops`, { key: 'walk', ttlMs: 3000 });
+  const away = awayText(p.name, p.status, Date.now());
+  if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+}
+
+/** What the walker says to do this frame (a direction and the most to move), or null when there is none. */
+function walkFrame(): { dir: { x: number; y: number }; maxDist: number } | null {
+  const id = walker.targetId;
+  if (!id) return null;
+  const p = others.get(id);
+  const r = walker.step({ me, target: p ? { x: p.tx, y: p.ty } : undefined, now: performance.now(), office: officeSnapshot() });
+  if (!r) return null;
+  if ('end' in r) {
+    onWalkEnded(r.end, r.moved);
+    return null;
+  }
+  return r;
+}
+
+/** A walk is over by itself (not cancelled): redraw the list and say how it ended. */
+function onWalkEnded(reason: WalkEndReason, moved: boolean) {
+  lastPeopleKey = '';
+  renderPeople();
+  const name = walkName;
+  const p = others.get(walkId);
+  switch (reason) {
+    case 'arrived': {
+      if (!moved) notice(`You're next to ${name}`, { key: 'walk', ttlMs: 2500 });
+      // Their status again, so a call that does not open is not taken for a failure.
+      const away = p ? awayText(p.name, p.status, Date.now()) : null;
+      if (away) notice(away, { key: 'walk-away', ttlMs: 6000 });
+      break;
+    }
+    case 'door': {
+      const rules = p ? walkRules({ me, target: { x: p.tx, y: p.ty }, meMemberId: me.memberId, office: officeSnapshot() }) : null;
+      const goInCtx = rules?.targetContext ?? null;
+      const ctx = goInCtx ?? '';
+      let where = 'in a private space';
+      if (ctx.startsWith('area:')) where = `in ${areaById(ctx.slice(5))?.name ?? 'a private room'}`;
+      else if (ctx.startsWith('desk:')) {
+        const owner = officeSnapshot()?.desks.find((d) => d.id === ctx.slice(5))?.owner;
+        where = owner && owner.memberId === p?.memberId ? 'at their desk' : 'at a private desk';
+      }
+      const id = walkId;
+      notice(`${name} is ${where} — Go in`, {
+        key: 'walk',
+        ttlMs: 8000,
+        buttons: [{ label: 'Go in', onClick: () => { const q = others.get(id); if (q && goInCtx) startWalk(q, goInCtx); } }],
+      });
+      break;
+    }
+    case 'noPath':
+      notice(`Can't find a way to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'left':
+      notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
+      break;
+    case 'stuck':
+      notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
+      break;
+    case 'timeout':
+      notice(`Stopped walking to ${name}`, { key: 'walk', ttlMs: 3000 });
+      break;
+  }
+}
 
 // ------------------------------------------------------------- game loop
 
@@ -1499,16 +2016,39 @@ function update(dt: number) {
     vx = c * fwd - s * strafe;
     vy = s * fwd + c * strafe;
   }
+  // Go to: with no movement key held, the walker gives the direction. A key always wins.
+  let walkMax = Infinity;
+  let walkingTo = false;
+  if (walker.active) {
+    if (held('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight') || (mode === '3d' && held('KeyQ', 'KeyE')) || arena.inMatch()) {
+      stopWalk('key');
+    } else {
+      const w = walkFrame();
+      if (w) {
+        vx = w.dir.x;
+        vy = w.dir.y;
+        walkMax = w.maxDist;
+        walkingTo = true;
+        if (mode === '2d') me.a = Math.atan2(vy, vx);
+        else if (performance.now() - lastMouseLookAt > AUTO_TURN_PAUSE_MS) me.a = turnToward(me.a, Math.atan2(vy, vx), TURN_SPEED * dt);
+      }
+    }
+  }
   const len = Math.hypot(vx, vy);
   // A match holds you still in the buy phase, while tagged out, and in the top-down overview (the server holds you too).
   const walking = len > 0 && !arena.frozen(mode);
   me.moving = walking;
   if (walking) {
-    const step = (WALK_SPEED * run * dt) / len;
+    const step = Math.min(WALK_SPEED * run * dt, walkMax) / len;
     const next = moveWithCollision(me.x, me.y, vx * step, vy * step);
+    // Go to: the step guard. A step onto a room or desk I may not enter is not taken; the walker plans again.
+    const guarded = walkingTo && !walker.allows(me, next, officeSnapshot());
     // Do not walk into a room we expect to be turned away from; the server still decides.
-    const refused = predictEntry(me.x, me.y, next.x, next.y);
-    if (refused) {
+    const refused = guarded ? null : predictEntry(me.x, me.y, next.x, next.y);
+    if (guarded) {
+      me.moving = false;
+    } else if (refused) {
+      if (walkingTo) stopWalk('refused');
       if (refused === 'locked') blocked(refused, undefined, deskAt(next.x, next.y)?.id);
       else blocked(refused, areaAt(next.x, next.y)?.id);
       me.moving = false;
@@ -1528,45 +2068,67 @@ function update(dt: number) {
   sendState();
 }
 
-/** Eases other people toward where the server last saw them. */
+/** Where `sampleAt` put the person being updated; reused, so a frame allocates nothing. */
+const shownOther: MotionOut = { x: 0, y: 0, a: 0, speed: 0 };
+let othersClock = 0;
+
+/**
+ * Other people are shown a moment in the past (`shownTime`), interpolated between the places the server reported, so
+ * they glide evenly. Their legs follow their speed. Someone with no place yet is drawn at the last one known (`tx`, `ty`, `ta`).
+ */
 function updateOthers(dt: number) {
-  const ease = Math.min(1, dt * 12);
+  othersClock = steadyClock(othersClock, dt * 1000, performance.now());
   for (const p of others.values()) {
-    if (Math.hypot(p.tx - p.x, p.ty - p.y) > 3) {
+    if (p.samples && sampleAt(p.samples, shownTime(p.samples, othersClock, dt * 1000), shownOther)) {
+      p.x = shownOther.x;
+      p.y = shownOther.y;
+      p.a = shownOther.a;
+    } else {
       p.x = p.tx;
       p.y = p.ty;
+      p.a = p.ta;
+      shownOther.speed = 0;
     }
-    p.x += (p.tx - p.x) * ease;
-    p.y += (p.ty - p.y) * ease;
-    p.a += Math.atan2(Math.sin(p.ta - p.a), Math.cos(p.ta - p.a)) * ease;
-    if (p.moving) p.animT += dt;
+    p.moving = shownOther.speed > MOVING_SPEED;
+    if (p.moving) p.animT += (dt * shownOther.speed) / WALK_SPEED;
   }
 }
 
-/** `w` is the canvas width in CSS pixels. */
-function drawMinimap(w: number) {
-  const s = 4;
+/** The small map under the view switch (first person only): its own canvas, sized from the world, drawn at the device's pixel density. */
+let minimapSize = '';
+
+function drawMinimap() {
+  const s = MINIMAP_SCALE, frame = MINIMAP_FRAME;
   const mw = MAP_W * s, mh = MAP_H * s;
-  const x = w - mw - 16, y = 16;
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = '#1a1c2c';
-  ctx.fillRect(x - 3, y - 3, mw + 6, mh + 6);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(renderer2d.map, x, y, mw, mh);
-  ctx.imageSmoothingEnabled = false;
-  ctx.globalAlpha = 1;
-  for (const p of others.values()) {
-    ctx.fillStyle = p.look.shirt;
-    ctx.fillRect(x + p.x * s - 2, y + p.y * s - 2, 4, 4);
+  const w = mw + 2 * frame, h = mh + 2 * frame; // CSS pixels
+  const size = `${w}x${h}@${dpr}`;
+  if (size !== minimapSize) {
+    // The world or the pixel density changed: size the element (its CSS box is what the layout stacks) and its pixels.
+    minimapSize = size;
+    minimapEl.style.width = `${w}px`;
+    minimapEl.style.height = `${h}px`;
+    minimapEl.width = Math.round(w * dpr);
+    minimapEl.height = Math.round(h * dpr);
   }
-  const cx = x + me.x * s, cy = y + me.y * s;
-  ctx.fillStyle = 'rgba(255, 240, 150, 0.35)';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.arc(cx, cy, 22, me.a - 0.58, me.a + 0.58);
-  ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(cx - 2, cy - 2, 4, 4);
+  const g = minimapCtx;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#141414'; // the panel colour (--panel): the frame around the map
+  g.fillRect(0, 0, w, h);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(renderer2d.map, frame, frame, mw, mh);
+  g.imageSmoothingEnabled = false;
+  for (const p of others.values()) {
+    g.fillStyle = p.look.shirt;
+    g.fillRect(frame + p.x * s - 2, frame + p.y * s - 2, 4, 4);
+  }
+  const cx = frame + me.x * s, cy = frame + me.y * s;
+  g.fillStyle = 'rgba(255, 240, 150, 0.35)';
+  g.beginPath();
+  g.moveTo(cx, cy);
+  g.arc(cx, cy, 22, me.a - 0.58, me.a + 0.58);
+  g.fill();
+  g.fillStyle = '#fff';
+  g.fillRect(cx - 2, cy - 2, 4, 4);
 }
 
 /** What Office Arena draws this frame: team rings, tracers and puffs, for the top-down view. */
@@ -1605,13 +2167,19 @@ function render(now: number) {
   const { highlight, view } = deskPresenceNow(me, now);
   // Members decorate their own desk, also while building is off; guests have no desk to decorate.
   // A stable handler (not a new closure per frame), so the cue and the heading button are written only when something changed.
-  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null); // once the desk view is open its heading says "Your desk"
+  const cueText = view ? null : deskCueText(highlight); // once the desk view is open its heading says "Your desk"
+  const cueCustomize = highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null;
+  if (cueText !== wantCue.text || cueCustomize !== wantCue.customize) {
+    wantCue = { text: cueText, customize: cueCustomize };
+    applyHints();
+  }
   callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? openDeskLook : null);
   const room = roomViewNow(me, now);
   if (view !== deskView || room !== roomView) {
     deskView = view;
     roomView = room;
     refreshCallPanel(); // the desk or room view opens or closes
+    refreshShare(); // alone at your desk or in a meeting room the Share button works; alone on the open floor it does not
   }
   pets.frame();
   if (view3d.hidden !== (mode === '2d')) view3d.hidden = mode === '2d';
@@ -1649,7 +2217,7 @@ function render(now: number) {
     const eyes = (watched && others.get(watched)) || me;
     const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch : 0);
     ctx.clearRect(0, 0, w, h); // the picture is in #view3d underneath; this canvas holds only the overlay
-    // Labels and the minimap are laid out in CSS pixels.
+    // Labels are laid out in CSS pixels.
     ctx.save();
     ctx.scale(dpr, dpr);
     const sx = w / dpr / raycaster.w, sy = h / dpr / raycaster.h;
@@ -1683,7 +2251,7 @@ function render(now: number) {
         ctx.fill();
       }
     }
-    drawMinimap(w / dpr);
+    drawMinimap();
     ctx.restore();
   }
 }
@@ -1710,8 +2278,12 @@ function watchPixelRatio() {
 
 /** Waits (briefly) for the interface font, so the first name tags are measured with it. */
 async function loadUiFont() {
-  const loaded = Promise.all([document.fonts.load('700 14px Nunito'), document.fonts.ready]).catch(() => {});
+  const loaded = Promise.all([document.fonts.load('500 14px Inter'), document.fonts.ready]).catch(() => {});
   await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 2000))]);
+  // Name widths measured before Inter was there are wrong: drop them now, and again whenever a font file finishes loading later
+  // (the Latin-extended file loads only when a name needs it).
+  clearNameTagWidths();
+  document.fonts.addEventListener('loadingdone', clearNameTagWidths);
 }
 
 async function start() {
@@ -1720,6 +2292,8 @@ async function start() {
   const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
   if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
   const perf = perfChoice.on ? createPerfHud() : null;
+  // Before the join card: the admin key is out of the address (and its history entry) from page load.
+  const admin = takeAdminKey();
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -1741,7 +2315,22 @@ async function start() {
   net.onMessage = onMessage;
   net.onStatus = (isOnline) => {
     online = isOnline;
-    if (!isOnline) {
+    if (isOnline) {
+      if (connectionLost) {
+        connectionLost = false;
+        rejoinQuiet.back(Date.now());
+        dropNotice('conn');
+        notice('Back online', { key: 'conn', ttlMs: 3000 });
+        systemLine('Back online');
+      }
+      hadBeenOnline = true;
+    } else {
+      if (hadBeenOnline && !connectionLost) {
+        connectionLost = true;
+        notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
+        systemLine('Connection lost');
+      }
+      rejoinQuiet.lost([...others.values()].map((p) => p.memberId), Date.now()); // ids change per connection; member ids do not
       others.clear();
       arena.onArena({ t: 'arena', match: null });
       jamClient.onMessage({ t: 'jam', room: null });
@@ -1758,7 +2347,7 @@ async function start() {
     }
     renderPeople();
   };
-  const admin = new URLSearchParams(location.search).get('admin') ?? undefined;
+  if (callDebugOn(location.search)) startCallDebug(media, (id) => others.get(id)?.name ?? id);
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {
@@ -1786,7 +2375,10 @@ async function start() {
     speakingWanted = speaking;
     flushSpeaking();
   };
-  initStatus({ send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status });
+  initStatus({
+    send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
+    name: () => me.name, avatar: () => me.avatar.frames.down[0],
+  });
   initOfficeUi({
     send: (m) => net.send(m),
     people: () => [me, ...others.values()].map((p) => ({ memberId: p.memberId, name: p.name })),
@@ -1796,6 +2388,12 @@ async function start() {
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
   net.connect(joinMsg);
   renderPeople();
+  // The browser knows before the socket does: network gone, network back, the page waking from sleep.
+  window.addEventListener('offline', () => net.drop());
+  window.addEventListener('online', () => net.checkNow());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') net.checkNow();
+  });
 
   let last = performance.now();
   let hudTimer = 0;

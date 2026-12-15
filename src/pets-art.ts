@@ -1,7 +1,7 @@
 // Pictures of pets and plants (feature 014), drawn in code as pixel art on TILE-sized canvases, cached, and turned into
 // textures for first person. All original: simple shapes in the office's own pixel style. Reactions and mood marks are
 // drawn in screen space over either view, so both get the same ones.
-import { TILE, makeCanvas, toTexture, type Dir, type Texture } from './art';
+import { TILE, makeCanvas, outline, toTexture, type Dir, type Texture } from './art';
 import type { CareAction, Mood, PetColor, PetKind, PetPoseName, PlantKind, PlantStage } from '../shared/pets';
 
 type Ctx = CanvasRenderingContext2D;
@@ -203,7 +203,7 @@ function petEntry(kind: PetKind, color: PetColor, dir: Dir, pose: PetPoseName, f
     else quadruped(actx, kind, color, d, pose, frame);
     const [canvas, ctx] = makeCanvas(TILE, TILE);
     ctx.drawImage(art, 0, 0, TILE, TILE);
-    petCache.set(key, (e = { canvas }));
+    petCache.set(key, (e = { canvas: outline(canvas) })); // the same dark edge people have; plants have none
   }
   return e;
 }
