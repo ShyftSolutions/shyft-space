@@ -29,12 +29,35 @@ const keep = async (c: Promise<TestClient>) => {
 const start = async (opts: Parameters<typeof startPortalOffice>[0] = {}) => (office = await startPortalOffice(opts));
 const quietLog = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
 
+const BARE_UPGRADE = `GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`;
+
+/** A whole text frame as a browser sends it (masked, with a mask of zeros). */
+function textFrame(text: string): Buffer {
+  const body = Buffer.from(text);
+  const head = Buffer.alloc(body.length < 126 ? 2 : body.length < 65536 ? 4 : 10);
+  head[0] = 0x81;
+  head[1] = 0x80 | (head.length === 2 ? body.length : head.length === 4 ? 126 : 127);
+  if (head.length === 4) head.writeUInt16BE(body.length, 2);
+  else if (head.length === 10) head.writeBigUInt64BE(BigInt(body.length), 2);
+  return Buffer.concat([head, Buffer.alloc(4), body]);
+}
+
+/** An upgrade with no token and these bytes in the same write, so they are there before the office can say goodbye. All it answered. */
+function upgradeWith(port: number, bytes: Buffer): Promise<Buffer> {
+  const socket = net.connect(port, '127.0.0.1');
+  const got: Buffer[] = [];
+  socket.on('data', (d) => got.push(d));
+  socket.on('error', () => {});
+  socket.write(Buffer.concat([Buffer.from(BARE_UPGRADE), bytes]));
+  return new Promise((resolve) => socket.on('close', () => resolve(Buffer.concat(got))));
+}
+
 /** An upgrade with no token over a bare connection that never answers the goodbye. `gone` resolves once it is cut. */
 function silentUpgrade(port: number): Promise<{ status: number; gone: Promise<void> }> {
   const socket = net.connect(port, '127.0.0.1');
   const gone = new Promise<void>((resolve) => socket.on('close', () => resolve()));
   socket.on('error', () => {});
-  socket.write(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`);
+  socket.write(BARE_UPGRADE);
   return new Promise((resolve) => socket.once('data', (d) => resolve({ status: Number(String(d).split(' ')[1]), gone })));
 }
 
@@ -296,26 +319,30 @@ describe('limits behind a portal', () => {
 });
 
 describe('a refused socket', () => {
-  it('does nothing: a join, a huge frame and a broken one get no answer, no player and no flood in the log', async () => {
+  it('does nothing: a join, a huge frame, a broken one and a flood get no answer, no player and no line in the log', async () => {
     const warn = quietLog();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await start();
     const sam = await keep(joinDirect(office!, office!.portal.mint('sam')));
-    const before = warn.mock.calls.length;
-    const raw = (u: Awaited<ReturnType<typeof upgrade>>) => (u.ws as unknown as { _socket: { write(b: Buffer): void } })._socket;
-    for (const kind of ['join', 'huge', 'broken'] as const) {
-      const u = await upgrade(office!);
-      expect(u.status).toBe(101);
-      if (kind === 'join') u.ws.send(JSON.stringify({ t: 'join', name: 'Ghost', memberId: ALEX, look: {} }));
-      else if (kind === 'huge') u.ws.send('x'.repeat(70 * 1024));
-      else raw(u).write(Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]));
-      await u.closed;
-      expect(u.frames, kind).toEqual([]);
+    const before = { warn: warn.mock.calls.length, log: log.mock.calls.length };
+    const frames = {
+      join: textFrame(JSON.stringify({ t: 'join', name: 'Ghost', memberId: ALEX, look: {} })),
+      huge: textFrame('x'.repeat(70 * 1024)),
+      broken: Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]),
+      flood: Buffer.concat(Array.from({ length: 200 }, () => textFrame('{"t":"chat","text":"x"}'))),
+    };
+    for (const [kind, bytes] of Object.entries(frames)) {
+      const got = await upgradeWith(office!.server.port, bytes);
+      expect(got.toString('latin1').startsWith('HTTP/1.1 101'), kind).toBe(true);
+      // One frame and no more: the goodbye, 4401 (0x1131) and "sign in".
+      expect(got.subarray(got.indexOf('\r\n\r\n') + 4).toString('latin1'), kind).toBe('\x88\x09\x11\x31sign in');
     }
     expect(await sam.quiet('join', 150)).toHaveLength(0);
-    expect(warn.mock.calls.slice(before).map((c) => c.join(' '))).toEqual(['portal sign-in refused: missing']);
+    expect(warn.mock.calls.slice(before.warn).map((c) => c.join(' '))).toEqual(['portal sign-in refused: missing']);
+    expect(log.mock.calls.slice(before.log)).toEqual([]);
     expect(error).not.toHaveBeenCalled();
-  });
+  }, 20_000);
 
   it('is cut after 2 seconds when the other side never says goodbye; 20 may wait at once and take no one\'s place', async () => {
     quietLog();
