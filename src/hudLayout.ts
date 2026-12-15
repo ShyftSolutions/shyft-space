@@ -280,7 +280,10 @@ export function hudReserves(input: HudReservesInput): HudReserves {
   // What the side panel keeps (and the gap under it) before the notices get anything.
   const kept = input.sideOpen ? SIDE_SLOT_MIN_H + gap : 0;
   const roomAbove = (bottom: number) => pos(input.viewH - bottom - slotTop - kept);
-  const noticeBottomBase = above + (input.bottomRightH > 0 ? pos(input.bottomRightH) + gap : 0);
+  // The right column (notices and side slot) ends above the same tallest-middle cell the bottom band reserves (bottomReserveOf): the hint line (counted
+  // shown or not, so nothing moves when a hint appears) with the bottom-centre cell above it, or the bottom-right column when that is taller.
+  const middleH = HINT_LINE_H + (input.bottomCentreH > 0 ? gap + pos(input.bottomCentreH) : 0);
+  const noticeBottomBase = above + Math.max(input.bottomRightH > 0 ? pos(input.bottomRightH) : 0, middleH) + gap;
   const noticeBottomCard = noticeBottomBase + gap + cardH;
   const noticeBottom = cardRight && roomAbove(noticeBottomCard) >= NOTICE_MIN_H ? noticeBottomCard : noticeBottomBase;
   const bottomReserve = bottomReserveOf(input);

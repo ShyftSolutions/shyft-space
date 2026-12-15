@@ -262,9 +262,9 @@ describe('hudReserves: the matrix', () => {
     const closed = scenario(1280, 720, '2d', null, 0, CHAT_H.closed).out;
     expect(closed.blReserve).toBe(ABOVE_BAR + CHAT_H.closed + 8);
   });
-  it('with nothing in the bottom-right column the notices stand one gap over the bar', () => {
+  it('with nothing in the bottom-right column the notices stand one gap over the hint line (the line is counted shown or not; it was the bar before FC1.2)', () => {
     const { input } = scenario(1280, 720, '2d', null, 0);
-    expect(hudReserves({ ...input, bottomRightH: 0 }).noticeBottom).toBe(ABOVE_BAR);
+    expect(hudReserves({ ...input, bottomRightH: 0 }).noticeBottom).toBe(ABOVE_BAR + HINT_LINE_H + 8);
   });
   it('counts the bottom-centre cell (the health box and, under it, the hint line) in the bottom reserve when it is the tallest, and always keeps the hint line', () => {
     const { input } = scenario(1280, 720, '2d', null, 0, 20);
@@ -786,5 +786,65 @@ describe('cameraKey (when the map camera is part of the layout key)', () => {
     expect(a).not.toBe('');
     expect(cameraKey('2d', false, { x: 12, y: 20.4 }, 32)).not.toBe(a);
     expect(cameraKey('2d', false, cam, 48)).not.toBe(a);
+  });
+});
+
+// FC1.2 (ui-redesign fix cycle 1, R4): the right column (notices and the side slot) ends above the hint line, the same cell the bottom band reserves.
+describe('hudReserves: the right column clears the hint line (FC1.2)', () => {
+  // The page has no bottom-right column any more (the Keys card is a side panel): bottomRightH is 0, the chat is at the left.
+  const inputOf = (viewW: number, viewH: number, view: '2d' | '3d', over: Partial<HudReservesInput> = {}): HudReservesInput => ({
+    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: 224, switchW: SWITCH_W, barH: BAR_H,
+    chatH: 0, card: null, bottomRightH: 0, bottomCentreH: 0, noticesH: 0, sideOpen: false, ...over,
+  });
+  // The hint line's top edge, counted from the page top: it stands over the bar, in the bottom-centre cell, 40 px high.
+  const hintTop = (viewH: number) => viewH - ABOVE_BAR - HINT_LINE_H;
+
+  for (const [w, h] of [[1024, 768], [900, 700]] as const) for (const view of VIEWS) for (const sideOpen of [false, true]) for (const n of [0, 1]) {
+    it(`${w}x${h} ${view}, side panel ${sideOpen ? 'open' : 'closed'}, ${n} notices: the notices and the side slot end above the hint line's top`, () => {
+      const out = hudReserves(inputOf(w, h, view, { noticesH: stack(n), sideOpen }));
+      expect(h - out.noticeBottom).toBeLessThanOrEqual(hintTop(h) - 8 + 1e-6); // the notices box ends a gap over the hint line
+      expect(h - out.brReserve).toBeLessThanOrEqual(hintTop(h) - 8 + 1e-6); // so does the side slot (its bottom edge)
+      expect(out.slotTop + out.slotH).toBeCloseTo(h - out.brReserve, 6);
+    });
+  }
+
+  it('is the same cell the bottom band reserves: with no chat and nothing at the right, the notices floor is the bottom reserve (any health box height)', () => {
+    for (const bottomCentreH of [0, 60, 200, 400]) {
+      const out = hudReserves(inputOf(1280, 720, '2d', { bottomCentreH }));
+      expect(out.noticeBottom, `centre ${bottomCentreH}`).toBe(out.bottomReserve);
+      expect(out.noticeBottom).toBe(ABOVE_BAR + HINT_LINE_H + (bottomCentreH > 0 ? 8 + bottomCentreH : 0) + 8);
+    }
+  });
+  it('the arena health box lifts the right column with it (the column never ends under the box)', () => {
+    const plain = hudReserves(inputOf(1280, 720, '2d'));
+    const box = hudReserves(inputOf(1280, 720, '2d', { bottomCentreH: 100 }));
+    expect(box.noticeBottom - plain.noticeBottom).toBe(100 + 8);
+    expect(box.slotH).toBe(plain.slotH - 108);
+  });
+  it('nothing moves when a hint appears: the inputs carry no hint, and the floor is the same 48 px over the bar with or without one', () => {
+    const out = hudReserves(inputOf(1280, 720, '2d'));
+    expect(out.noticeBottom).toBe(ABOVE_BAR + HINT_LINE_H + 8);
+    expect(out.noticeBottom).toBe(128);
+  });
+  it('a tall bottom-right column (none on the page now) still wins when it is taller than the hint line', () => {
+    const out = hudReserves(inputOf(1280, 720, '2d', { bottomRightH: 125 }));
+    expect(out.noticeBottom).toBe(ABOVE_BAR + 125 + 8);
+  });
+
+  // F3: the tightest supported size. 1280x600 first person, a side panel open and one notice (80 px).
+  it('F3: 1280x600 first person, side panel open, one notice: pinned numbers; the notices win, the slot is 182 px, under SIDE_SLOT_MIN_H (200)', () => {
+    const out = hudReserves(inputOf(1280, 600, '3d', { noticesH: 80, sideOpen: true }));
+    expect(out.slotTop).toBe(16 + 44 + 8 + MAP_BOX.h + 8); // 202: under the switch and the small map
+    expect(out.noticeBottom).toBe(ABOVE_BAR + HINT_LINE_H + 8); // 128
+    expect(out.noticesMaxH).toBe(NOTICE_MIN_H); // 600 - 128 - 202 - (200 + 8) = 62 is under NOTICE_MIN_H: forced to 96
+    expect(out.noticesH).toBe(80);
+    expect(out.brReserve).toBe(128 + 80 + 8); // 216
+    expect(out.slotH).toBe(600 - 216 - 202); // 182
+    expect(out.slotH).toBeLessThan(SIDE_SLOT_MIN_H); // the notice wins; the panel scrolls in what is left
+    // neither box reaches above slotTop, and the two do not overlap: the slot ends a gap over the notices box, which ends over the hint line
+    const noticesTop = 600 - out.noticeBottom - out.noticesH;
+    expect(noticesTop).toBeGreaterThanOrEqual(out.slotTop);
+    expect(out.slotTop + out.slotH).toBeLessThanOrEqual(noticesTop - 8 + 1e-6);
+    expect(600 - out.noticeBottom).toBeLessThanOrEqual(hintTop(600) - 8 + 1e-6);
   });
 });
