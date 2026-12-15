@@ -79,6 +79,8 @@ other than localhost the browser will not allow the camera, though chat and walk
   embedded or played is skipped with a note. Only people inside the room receive anything from it. Anyone who can build marks
   a room as a Jam Room with the **Jam Room** checkbox in the Rooms tab (only a new office starts with the Kitchen marked; an office with a saved layout in `data/layout.json` needs a builder to tick it and publish), and unmarking it stops the music for those inside.
   Marked rooms show a tint and a note mark in both views.
+- **Pointing rooms.** A room marked as a Pointing Room (Meeting Room B in a new office) has a board where the people inside
+  size tickets together, one turn at a time: see [Running a sizing session](#running-a-sizing-session).
 - **Your character.** On the join screen choose *Built-in* or *Custom* (a character, or parts, from the sheets in
   `sprites/`). Built-in has hairstyles, faces, skin tones, tops, bottoms, shoes and accessories, each with colours
   where they make sense, a live front, side and back preview, and **Surprise me** for a matching random look. The
@@ -153,6 +155,59 @@ Any member can rearrange the office. Press **B** (or the **Build** button) to op
 The published office is saved in `data/layout.json` (the current version and the nine before it), each member's draft
 in `data/drafts/`, custom objects in `data/objects/`, and items made in the studio in `data/items/` (drafts in `data/studio/`). `tools/e2e/cdp.mjs` is a small Chrome driver that was used to
 check all of this in a real browser.
+
+## Running a sizing session
+
+A Pointing Room is a meeting room where the people inside size tickets together on a board of columns (1, 2, 3, 5, 8 and
+on), one person's turn at a time. The board is a layer over either view, so a call goes on while you point, and you can
+press **V** to change view at any time.
+
+1. **Mark a room.** Anyone who can build ticks **Pointing Room** in the Rooms tab and publishes (a room is a Jam Room or a
+   Pointing Room, not both). Only a new office starts with Meeting Room B marked; an office with a saved layout in
+   `data/layout.json` needs a builder to tick it. Marked rooms show a diamond and a tint in both views. Unticking a room ends
+   its session and keeps the report for 12 hours.
+2. **Walk in.** A bar at the bottom left shows the room's state; press **P** or **Pointing board** to open the board.
+   Only the people standing inside the room are sent the board. After 3 seconds in the room you are listed and take part;
+   guests take part but cannot start or host a session.
+3. **New session.** Whoever presses it is the host. The host can **Load sample tickets** (30 of them), add tickets one by
+   one, or **Import CSV**: pick a Jira or Linear export, or drop the file anywhere on the page. A preview lists the rows
+   with checkboxes (rows with no title are left out), then sends them; a session holds up to 500 tickets and a file up to
+   20 MB. Descriptions come along and open from the ticket.
+4. **Discard or Start.** Before the start the host (or an office admin) can **Discard** a session that was set up wrongly:
+   nothing is kept. The host turns people on or off and presses **Start**; the top ticket is placed in the first column
+   and the first person on the list gets the turn.
+5. **Turns.** On your turn you drag the top ticket into a column, a gap between columns (a new column) or back to the
+   queue, then press **End turn**. Everyone sees it move once the server has placed it. Tickets open for details, a tag
+   and comments. The host can skip a turn or a person, switch stack mode (only the top ticket can be picked up), and hand
+   over hosting; a host who has been out of the room for 2 minutes hands it to the person whose turn it is.
+   **Turn time.** A small time sits next to each name: how long that person has held the turn so far. It counts up on the
+   person whose turn it is, stops at once if they leave the room, and is the same for everyone.
+6. **End.** The host (or an office admin) presses **End session** and confirms. The board stays open and turns into the
+   results: the totals (tickets sized, points, time, people), each column with its tickets and points, the tickets left in
+   the queue, and a small **Turn time** list at the bottom (each person's time and tickets placed). It is plain text, with no
+   colours or medals. If you had typed a comment in a ticket's details, it stays on screen with "Not sent: the
+   session ended" and a **Close**.
+   - **Fix the points.** The host can change the scale (Fibonacci, powers of 2, T-shirt, linear) and type a different
+     number of points for any column. The totals change when the server has saved it, for everyone.
+   - **Export CSV and Copy.** **Export CSV** downloads the sized tickets (`ID,Title,Column,Points,Tag`, one row each) with
+     the points as they are now. **Copy** puts the same list on the clipboard as plain lines (`KEY  Title  points`).
+   - **New session.** The host presses **New session**. When tickets were left in the queue, **New session with N tickets
+     left** starts the next one with those tickets, their tags and the Jira address (no column, points or comments).
+   - **Recent sessions.** A **Recent sessions** button in the board's header lists the room's ended sessions, newest first
+     ("14:05 · 12 tickets · 47 points"). **Open** shows that session's results in place of the board and **Close** brings the
+     board back. It works after you walk out and back in, and after a new session has started. A report is kept for 12 hours.
+   - **Who sees the results and turn times.** The people who were on the list when the session ended, and office
+     admins, for those 12 hours. Someone on that list who walks back in after the end sees the results again; anyone
+     else sees "No session yet".
+     Only the host can change the points.
+
+While the board is open the call panel shrinks to one row of small video tiles above it, so the people you talk to stay in
+view (alone in the room, there is no row). Closing the board brings the usual panel back; the call is not interrupted.
+
+Keys while the board is open: you do not walk and typing never moves you; **Tab** moves between the board's buttons;
+**V** switches the view, **M** and **C** still switch your mic and camera; **Esc**, **P** or the **✕** close the board and
+give walking back. Whatever the board sits on (the office chat, the help line, the Build button) stays behind it while it is open. A screen share shows as
+a bar in the call panel ("Ana is sharing · Show"); **Show** closes the board and brings the share back.
 
 ## Customizing the look
 

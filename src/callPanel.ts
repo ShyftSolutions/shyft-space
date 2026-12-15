@@ -1,6 +1,7 @@
 import type { PlayerStatus } from '../shared/protocol';
 import { statusId } from '../shared/status';
 import { markDevice } from './a11y';
+import { stripShown } from './callStrip';
 import { icon } from './icons';
 import { statusBadge } from './status-badge';
 /** One person in the conversation panel. */
@@ -49,6 +50,10 @@ export class CallPanel {
   private bannerNote = document.createElement('span');
   private openBtn = document.createElement('button');
   private ownOpen = false;
+  /** The pointing board is open: the panel is one row of small tiles. */
+  private compact = false;
+  /** The label of the last render (null = nothing to show). */
+  private label: string | null = null;
 
   /**
    * `onToggle` is what the mic and camera buttons on your own tile do (the same as the toolbar buttons).
@@ -106,6 +111,25 @@ export class CallPanel {
     text.append(title, this.bannerNote, actions);
     this.banner.append(this.bannerVideo, text);
     this.setShareControl('idle');
+    // A folded share's chip is placed by the share stage inside this panel: look at it when it appears or changes.
+    if (typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => this.applyVisibility()).observe(this.root, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+    }
+  }
+
+  /** While the pointing board is open the panel shrinks to one row of small tiles (and hides when you are alone). */
+  setCompact(on: boolean) {
+    if (this.compact === on) return;
+    this.compact = on;
+    this.root.classList.toggle('compact', on);
+    this.applyVisibility();
+  }
+
+  /** The one place that decides whether the panel shows. It only hides: tiles and videos stay where they are. */
+  private applyVisibility() {
+    const foldShown = !!this.root.querySelector('.stageFold:not([hidden])');
+    const hide = this.label === null || !stripShown({ compact: this.compact, tiles: this.tiles.size, sharing: !this.banner.hidden, foldShown });
+    if (this.root.hidden !== hide) this.root.hidden = hide;
   }
 
   /** Shows the Customize desk button in the heading (your own desk's view only), or hides it with null. */
@@ -129,12 +153,14 @@ export class CallPanel {
     const label =
       state === 'sharing' ? 'Stop sharing' : state === 'picking' ? 'Sharing…' : typeof state === 'object' ? 'Unavailable' : 'Share screen';
     b.append(Object.assign(document.createElement('span'), { className: 'sharebtnIcon', innerHTML: icon(state === 'sharing' ? 'screenOff' : 'screen') }), label);
+    b.setAttribute('aria-label', label); // the compact strip shows the icon alone
     b.title = typeof state === 'object' ? state.unavailable : state === 'sharing' ? 'Stop sharing your screen' : 'Share your screen with the people here';
   }
 
   /** Shows (or, with null, hides) the "You are sharing" banner with a small preview of your own screen. */
   setSharingBanner(stream: MediaStream | null, alone: boolean, open = false) {
     this.banner.hidden = !stream;
+    this.applyVisibility();
     this.ownOpen = open;
     this.openBtn.textContent = open ? 'Close' : 'Open';
     this.openBtn.title = open ? 'Close the larger view of your shared screen' : 'Open your shared screen here, to draw on it';
@@ -147,10 +173,11 @@ export class CallPanel {
    * text) and 'conversation' otherwise.
    */
   render(label: string | null, tiles: TileInfo[], full: boolean, kind: 'desk' | 'conversation' = 'conversation') {
-    this.root.hidden = label === null;
+    this.label = label;
     if (label === null) {
       this.tiles.forEach((t) => t.el.remove());
       this.tiles.clear();
+      this.applyVisibility();
       return;
     }
     this.headText.textContent = kind === 'desk' ? label : full ? `${label} · conversation is full` : `${label} · ${tiles.length}`;
@@ -174,6 +201,7 @@ export class CallPanel {
       }
       this.update(tile, info);
     }
+    this.applyVisibility();
   }
 
   private makeTile(info: TileInfo): Tile {

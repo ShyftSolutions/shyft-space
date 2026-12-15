@@ -408,8 +408,11 @@ export type PointingServerMsg =
   /** A ticket's description, extra fields and comments, for the asker only. */
   | { t: 'pointingDetail'; task: string; description: string; extra: TaskExtra; comments: Comment[] }
   | { t: 'pointingComment'; task: string; comment: Comment }
-  /** An ended session's report; it carries its session id, so an open report is replaced only by its own. */
-  | { t: 'pointingReport'; report: PointingReport }
+  /**
+   * An ended session's report; it carries its session id, so an open report is replaced only by its own. `mayEdit` is
+   * set, per reader, only for its host or original host within 12 h (scale, column points, a new session with the rest).
+   */
+  | { t: 'pointingReport'; report: PointingReport; mayEdit?: true }
   | { t: 'pointingRefused'; code: RefusalCode; text: string }
   /** A plain-words line for everyone inside (host passed or back, the room stopped being a Pointing Room). */
   | { t: 'pointingNote'; text: string };

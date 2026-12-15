@@ -6,8 +6,10 @@ const SID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 describe('checkOp accepts each op and drops extra fields', () => {
   it.each([
     [{ op: 'new', x: 1 }, { op: 'new' }],
+    [{ op: 'new', carry: SID, x: 1 }, { op: 'new', carry: SID }],
     [{ op: 'start', x: 1 }, { op: 'start' }],
     [{ op: 'end' }, { op: 'end' }],
+    [{ op: 'discard', session: 'x', all: true }, { op: 'discard' }],
     [{ op: 'host', to: 'p2', member: 'm' }, { op: 'host', to: 'p2' }],
     [{ op: 'skipPerson', p: 'p3', skipped: true }, { op: 'skipPerson', p: 'p3', skipped: true }],
     [{ op: 'endTurn' }, { op: 'endTurn' }],
@@ -100,6 +102,11 @@ describe('checkOp refuses', () => {
     ['report of a path', { op: 'report', id: '../x' }],
     ['report of a 37-char id', { op: 'report', id: `${SID}0` }],
     ['report of an uppercase uuid', { op: 'report', id: SID.toUpperCase() }],
+    ['new carrying a path', { op: 'new', carry: '../x' }],
+    ['new carrying a 37-char id', { op: 'new', carry: `${SID}0` }],
+    ['new carrying an uppercase uuid', { op: 'new', carry: SID.toUpperCase() }],
+    ['new carrying null', { op: 'new', carry: null }],
+    ['new carrying a number', { op: 'new', carry: 7 }],
   ])('%s', (_why, raw) => {
     expect(checkOp(raw)).toBeNull();
   });

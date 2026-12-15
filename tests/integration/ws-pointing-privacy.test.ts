@@ -42,8 +42,11 @@ describe('Pointing Room privacy', () => {
     expect(imported).toMatchObject({ status: 200, body: { added: 2, skipped: 0, truncated: 0 } });
     op(A, { op: 'start' });
     await until(() => view(B)?.head.turn === 'p2', 'Ben’s turn');
+    expect(view(A)?.head.turnSince).toBe(b.clock.now);
+    await advance(b, 7_000); // Ben's turn runs 7 s before he places the last ticket
     const t2 = queueOf(view(B))[0].id;
     op(B, { op: 'move', task: t2, to: { gap: 1 } });
+    await until(() => view(A)?.participants.find((p) => p.pid === 'p2')?.turnMs === 7_000, 'Ben’s turn time inside');
     op(B, { op: 'newTag', name: 'Spike', color: 'blue', task: t2 });
     op(B, { op: 'comment', task: t2, text: 'only for the room' });
     op(B, { op: 'detail', task: t2 });
@@ -71,6 +74,14 @@ describe('Pointing Room privacy', () => {
     expect(A.all('pointing').filter((m) => m.room === null)).toHaveLength(1);
     expect(W.log().filter((m) => m.t.startsWith('pointing') && m.t !== 'pointingRefused')).toEqual([]);
     expect(P.log().filter((m) => m.t.startsWith('pointing') && m.t !== 'pointingRefused')).toEqual([]);
+    // Turn time travels only inside the room: people inside saw it, no frame an outsider got carries it.
+    expect(pointingText(A)).toContain('"turnMs":7000');
+    expect(pointingText(A)).toContain('"turnSince":');
+    for (const c of [W, P]) {
+      const all = c.log().map((m) => JSON.stringify(m)).join('\n');
+      expect(all).not.toContain('turnMs');
+      expect(all).not.toContain('turnSince');
+    }
     // No pointing frame anyone received carries a member id: not another's, not their own (the list of who just
     // joined, kept on the server, holds member ids and is never sent).
     for (const c of [A, B, W, P]) for (const id of Object.values(ids)) expect(pointingText(c)).not.toContain(id);

@@ -5,6 +5,7 @@ import {
   type Column,
   type Pid,
   type PointingSession,
+  type RefusalCode,
   type ScaleId,
   type Tag,
   type Task,
@@ -26,6 +27,8 @@ export interface ViewHead {
   createdAt: number;
   startedAt?: number;
   endedAt?: number;
+  /** Server time the turn holder's running clock started (absent while nobody's clock runs). */
+  turnSince?: number;
   stackMode: boolean;
   scale: ScaleId;
   jiraBase: string;
@@ -40,6 +43,8 @@ export interface ViewParticipant {
   away: boolean;
   /** The player id of one of their tabs inside the room (for the avatar head); filled in by the server. */
   player?: string;
+  /** Turn time counted so far, in ms, without the running segment (absent when 0). */
+  turnMs?: number;
 }
 
 /** A task on the board: no description and no estimate, project or assignee (those come with `detail`). */
@@ -92,6 +97,7 @@ export function viewOf(s: PointingSession, players?: ReadonlyMap<Pid, string>): 
         skipped: p.skipped,
         away: p.awaySince !== undefined,
         player: players?.get(p.pid),
+        turnMs: p.turnMs || undefined,
       }),
     );
   return {
@@ -105,6 +111,7 @@ export function viewOf(s: PointingSession, players?: ReadonlyMap<Pid, string>): 
       createdAt: s.createdAt,
       startedAt: s.startedAt,
       endedAt: s.endedAt,
+      turnSince: s.turnSince,
       stackMode: s.stackMode,
       scale: s.scale,
       jiraBase: s.jiraBase,
@@ -151,4 +158,40 @@ export function applyPatch(view: PointingView, patch: PointingPatch): PointingVi
     tags: patch.tags ?? view.tags,
     tasks: [...tasks.values()].sort(byId),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The session rules read from a view, so a browser shows the right buttons without a copy of a rule of its own.
+// Each agrees with its session twin in shared/pointing.ts (`rotation`, `queue`, `stackTop`, `openFloor`, `isHost`,
+// `moveRefusal`); tests/unit/pointing-view-rules.test.ts proves it on random sessions. The server still decides.
+
+/** Who takes turns, in turn order: participants in join order, minus skipped and away people. */
+export const viewRotation = (v: PointingView): Pid[] => v.participants.filter((p) => !p.skipped && !p.away).map((p) => p.pid);
+
+/** The queue: tasks waiting for a column, the top first. */
+export const viewQueue = (v: PointingView): ViewTask[] =>
+  v.tasks.filter((t) => t.column === null).sort((a, b) => a.order - b.order || byId(a, b));
+
+export const viewStackTop = (v: PointingView): ViewTask | null => viewQueue(v)[0] ?? null;
+
+/** Started, not ended, nothing left in the queue: anyone active may adjust placements. */
+export const viewOpenFloor = (v: PointingView): boolean =>
+  v.head.startedAt !== undefined && v.head.endedAt === undefined && !v.tasks.some((t) => t.column === null);
+
+/** Whether `me` holds the host powers now (the original host or a stand-in). */
+export const viewIsHost = (v: PointingView, me: Pid | null): boolean =>
+  me !== null && me === v.head.host && v.participants.some((p) => p.pid === me);
+
+/** Why `me` may not move `taskId` now, or null when they may: the same codes in the same order as `moveRefusal`. */
+export function viewMoveRefusal(v: PointingView, me: Pid | null, taskId: string): RefusalCode | null {
+  const p = me === null ? undefined : v.participants.find((x) => x.pid === me);
+  if (!p) return 'not-listed';
+  if (v.head.endedAt !== undefined) return 'ended';
+  if (v.head.startedAt === undefined) return 'not-started';
+  const t = v.tasks.find((x) => x.id === taskId);
+  if (!t) return 'no-such-task';
+  if (p.skipped || p.away) return 'not-your-turn';
+  if (v.head.turn !== p.pid && !viewOpenFloor(v)) return 'not-your-turn';
+  if (v.head.stackMode && t.column === null && viewStackTop(v)?.id !== t.id) return 'not-top';
+  return null;
 }

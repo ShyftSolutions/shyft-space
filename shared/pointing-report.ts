@@ -9,6 +9,7 @@ import {
   type TagColor,
   columnLabel,
   deleteAt,
+  displayNames,
   jiraLink,
   participantByMember,
   queue,
@@ -48,8 +49,19 @@ export interface ReportLeftover {
   jira: string | null;
 }
 
+/** One person on the session's list, for the turn-time ranking (pids and display names only). */
+export interface ReportPerson {
+  pid: Pid;
+  /** The board name (unique within the session). */
+  name: string;
+  /** Total turn time, in ms (0 for sessions saved before turn time was counted). */
+  turnMs: number;
+  /** Tickets in a column that this person placed last. */
+  placed: number;
+}
+
 export interface ReportStats {
-  /** Created to ended. */
+  /** Start to End (created to End when it never started); 0 before End. */
   durationMs: number;
   totalPoints: number;
   tasksPointed: number;
@@ -71,6 +83,8 @@ export interface PointingReport {
   tasks: ReportTask[];
   /** Tickets left in the queue at End. */
   queue: ReportLeftover[];
+  /** Everyone on the list, in list order. */
+  people: ReportPerson[];
 }
 
 /** One line of a room's past sessions: an ended session the reader may open, within its 12 h. */
@@ -104,6 +118,7 @@ export function reportOf(s: PointingSession): PointingReport {
     tasks: s.tasks.filter((t) => t.column === c.id).length,
   }));
   const tags = new Map(s.tags.map((g) => [g.id, g]));
+  const names = displayNames(s.participants);
   const tasks: ReportTask[] = [];
   for (const c of columns) {
     const here = s.tasks.filter((t) => t.column === c.id).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -132,7 +147,7 @@ export function reportOf(s: PointingSession): PointingReport {
     deleteAt: deleteAt(s),
     scale: s.scale,
     stats: {
-      durationMs: s.endedAt === undefined ? 0 : s.endedAt - s.createdAt,
+      durationMs: s.endedAt === undefined ? 0 : s.endedAt - (s.startedAt ?? s.createdAt),
       totalPoints: 0,
       tasksPointed: 0,
       participants: s.participants.length,
@@ -140,6 +155,12 @@ export function reportOf(s: PointingSession): PointingReport {
     columns,
     tasks,
     queue: queue(s).map((t) => ({ id: t.id, key: t.key, title: t.title, jira: jiraLink(s.jiraBase, t.key) })),
+    people: s.participants.map((p) => ({
+      pid: p.pid,
+      name: names.get(p.pid) ?? p.name,
+      turnMs: p.turnMs ?? 0,
+      placed: tasks.filter((t) => t.by === p.pid).length,
+    })),
   };
   report.stats = { ...report.stats, ...reportTotals(report, {}) };
   return report;
@@ -163,6 +184,16 @@ export function reportCsv(report: PointingReport, hidden: Hidden): string {
     ['ID', 'Title', 'Column', 'Points', 'Tag'],
     ...visible(report, hidden).map((t) => [t.key, t.title, t.label, String(t.points), t.tag?.name ?? '']),
   ]);
+}
+
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The Copy text: `KEY  Title  points` for every visible ticket, then a totals line (no turn time, like the CSV). */
+export function reportText(report: PointingReport, hidden: Hidden = {}): string {
+  const lines = visible(report, hidden).map((t) => `${t.key}  ${t.title}  ${t.points}`);
+  const { totalPoints, tasksPointed } = reportTotals(report, hidden);
+  lines.push(`Total  ${plural(tasksPointed, 'ticket')}  ${plural(totalPoints, 'point')}`);
+  return lines.join('\n');
 }
 
 /** `<room-slug>-<YYYY-MM-DD>-report.csv` (the date of End, UTC). */

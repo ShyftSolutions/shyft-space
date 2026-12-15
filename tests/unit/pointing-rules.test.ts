@@ -166,7 +166,7 @@ describe('mayMove', () => {
 describe('host powers', () => {
   it('lists the host-only ops', () => {
     expect([...HOST_ONLY].sort()).toEqual(
-      ['deleteTag', 'deleteTask', 'end', 'host', 'jira', 'samples', 'skipPerson', 'skipTask', 'stack', 'start'].sort(),
+      ['deleteTag', 'deleteTask', 'discard', 'end', 'host', 'jira', 'samples', 'skipPerson', 'skipTask', 'stack', 'start'].sort(),
     );
   });
 

@@ -35,7 +35,7 @@ const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   color: true, target: true, action: true, podId: true, memberIds: true, enabled: true,
   // Pointing Room ops
   key: true, p: true, title: true, description: true, scale: true, tag: true, column: true, skipped: true, session: true,
-  points: true, task: true,
+  points: true, task: true, carry: true,
 };
 
 /** Opens a bare socket (no join) and sends raw frames. */
