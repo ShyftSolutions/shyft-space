@@ -96,6 +96,12 @@ describe('the #callPanel observer in src/hudZones.ts', () => {
   it('is hooked to a ResizeObserver of its own on #callPanel', () => {
     expect(zones).toMatch(/new ResizeObserver\(callPanelNow\)/);
   });
+  it('the header says plainly that this observer writes inside its callback, and why that is safe', () => {
+    const header = zones.slice(0, zones.indexOf('\nimport '));
+    expect(header).not.toMatch(/nothing is written inside a callback/);
+    expect(header).toMatch(/callPanelNow[\s\S]{0,400}writes inside its own callback/);
+    expect(header).toMatch(/not loop|cannot loop|no loop/);
+  });
   it('the pass keeps the bounds it computed for that observer', () => {
     expect(zones).toMatch(/callBounds = \{ left: band\.callBoundLeft, right: band\.callBoundRight, viewW \}/);
   });

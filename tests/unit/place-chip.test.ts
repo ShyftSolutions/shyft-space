@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OPEN_FLOOR_NAME, placeChipText } from '../../src/hudText';
+import { OPEN_FLOOR_NAME, firstFew, placeChipText } from '../../src/hudText';
 
 describe('placeChipText', () => {
   const at = (over: Partial<Parameters<typeof placeChipText>[0]> = {}) => placeChipText({ place: 'Meeting Room B', isPrivate: false, others: 3, talking: 0, ...over });
@@ -169,5 +169,30 @@ describe('the place chip in src/main.ts and src/hudZones.ts', () => {
     // both writes sit in the key branch, not in the `!sameFaces` branch
     const keyBranch = ui.slice(ui.indexOf('if (key !== chipKey) {'), ui.indexOf('if (!sameFaces) {'));
     expect(keyBranch).toMatch(/chipFaces[\s\S]*chipCount/);
+  });
+});
+
+describe('firstFew (the faces on the chip, without a list of everyone)', () => {
+  it('takes the first n of any iterable, mapped, in order', () => {
+    expect(firstFew(new Map([['a', 1], ['b', 2], ['c', 3], ['d', 4]]).values(), 3, (n) => n * 10)).toEqual([10, 20, 30]);
+    expect(firstFew(new Set(['x']), 3, (v) => v)).toEqual(['x']);
+    expect(firstFew([], 3, (v) => v)).toEqual([]);
+  });
+  it('stops pulling after n: a long iterable is not walked to the end', () => {
+    let pulled = 0;
+    function* many() {
+      for (let i = 0; i < 1000; i++) {
+        pulled++;
+        yield i;
+      }
+    }
+    expect(firstFew(many(), 3, (v) => v)).toEqual([0, 1, 2]);
+    expect(pulled).toBe(3);
+  });
+  it('renderZone uses it instead of spreading every player into an array each frame', () => {
+    const main = fs.readFileSync(path.resolve(__dirname, '../..', 'src/main.ts'), 'utf8');
+    const body = main.slice(main.indexOf('function renderZone'), main.indexOf('renderer2d.areaLabel'));
+    expect(body).toMatch(/firstFew\(others\.values\(\), 3,/);
+    expect(body).not.toMatch(/\[\.\.\.others/);
   });
 });

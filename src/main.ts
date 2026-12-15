@@ -49,7 +49,7 @@ import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMe
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import {
-  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, shareUnavailable, type ChatLineKind,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, firstFew, shareUnavailable, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -1708,7 +1708,7 @@ function renderZone() {
   chipPlace = `${z?.name ?? ''}|${priv ? 'p' : ''}|${here ?? ''}`; // the chip's width follows the count too
   setPlaceChip(
     { place: z?.name, isPrivate: !!priv, others: others.size, talking: conversation?.members.length ?? 0, occupants: here },
-    [...others.values()].slice(0, 3).map((p) => p.avatar.frames.down[0]),
+    firstFew(others.values(), 3, (p) => p.avatar.frames.down[0]),
   );
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
   const measure = measureGate.shouldMeasure(layoutKey());

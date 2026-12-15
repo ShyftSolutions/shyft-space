@@ -216,3 +216,14 @@ export function shareUnavailable(i: ShareUnavailableInput): string | null {
   if (i.shares >= 3) return MAX_SHARES_NOTE;
   return null;
 }
+
+/** The first `n` items of any iterable, each mapped, without making a list of all of them (the faces on the place chip, drawn every frame). */
+export function firstFew<T, U>(items: Iterable<T>, n: number, map: (item: T) => U): U[] {
+  const out: U[] = [];
+  if (n <= 0) return out;
+  for (const item of items) {
+    out.push(map(item));
+    if (out.length >= n) break;
+  }
+  return out;
+}

@@ -6,8 +6,10 @@
 // (src/hudPanels.ts) says so, and the music card changes side only by a class (moving it would reload its player). The bar's height is the
 // fixed BAR_H (one row of square buttons), so nothing about the bar is measured.
 //
-// No resize loop (review E8, N2). Everything here runs in ONE animation frame that is requested, never run, by an observer callback
-// or an event, so nothing is written inside a callback. In that frame the pass reads everything first, computes, then writes, and
+// No resize loop (review E8, N2). The full pass runs in ONE animation frame that is requested, never run, by an observer callback
+// or an event, so it writes nothing inside a callback. The one exception is callPanelNow (below): it writes inside its own callback,
+// and that cannot loop, because it writes only --hud-call-left, from the bounds the last pass found (which never come from the panel's
+// own width), and writes only when the value differs; the pass it asks for finds the same value and the chain stops. The pass reads everything first, computes, then writes, and
 // each value is written only when it differs from the last one written. The numbers read are widths and heights that the written
 // values do not change (a person list's width, a pill's own size, a card's height), so the pass that a write provokes finds the same
 // numbers, writes nothing and the chain stops. Watched, and why:
