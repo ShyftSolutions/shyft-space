@@ -83,7 +83,7 @@ description: "Tasks for Signing in through a company portal (019)"
 
 - [x] T019 [US5] [page] `src/base.ts` and every address through `at()`: `src/net.ts`, `src/join.ts`, `src/world-client.ts`, `src/studio/helper-ui.ts`, `src/art.ts`, `src/custom-objects.ts`; picture addresses from the server go through it where `img.src` is set (`tests/unit/base.test.ts`, `tests/unit/addresses-scan.test.ts`, which fails on any new bare address).
 - [x] T020 [US5] [page] `src/storage.ts`, `src/admin-key.ts`, `src/jam/mixer.ts`: every stored name carries the prefix; the scan fails on a new direct `localStorage` or `sessionStorage` use.
-- [ ] T021 [US5] [page] Browser run through the pretend portal with the prefix kept and taken off: both people join, walk and call; one sprite sheet and one uploaded object load and `/pretend/outside` stays empty; `npm run dev` still serves the page. **A run was in progress when this was written.**
+- [x] T021 [US5] [page] Browser run through the pretend portal with the prefix kept and taken off: both people join, walk and call; one sprite sheet and one uploaded object load and `/pretend/outside` stays empty.
 
 ---
 
@@ -96,7 +96,7 @@ description: "Tasks for Signing in through a company portal (019)"
 - [x] T022 [P] [US6] [page] `src/portal-session.ts` and `tests/unit/portal-session.test.ts`: reading the `/api/me` answer, what to do after a close, one reconnect a minute at most, the end kept as a local time looked at every 30 s and on waking, the notice's words.
 - [x] T023 [US6] [page] `src/portal-client.ts`, `src/net.ts` (one optional hook; unset is today's behaviour), `src/main.ts`, `src/join.ts`, `tests/unit/portal-client.test.ts`, `tests/unit/net-close-hook.test.ts`, `tests/unit/net.test.ts` (unedited): the page asks first, signed in only for `how:'portal'`, no request to `/api/me` when the tag is empty.
 - [x] T024 [US6] [page] `src/signed-out.ts`, `src/style.css`, `tests/unit/signed-out.test.ts`: the card (`role="alertdialog"`, focus on the button, keys kept from the office behind it, the pointer released), devices off first.
-- [ ] T025 [US6] [page] Browser run: the card and the notice in both views; after the card every camera, microphone and share track is ended and nothing connects for 30 seconds; 4403 gives its card; 1011 and 1012 reconnect by themselves; whether the name field flashes before "Signed in as" on the join card.
+- [x] T025 [US6] [page] Browser run: the card and the notice in both views; after the card the camera and microphone tracks are ended and nothing connects for 30 seconds; 4403 gives its card; 1011 and 1012 reconnect by themselves. Two things it showed are fixed: "Reconnecting…" stayed behind the card, and the join card had a name field until the portal had answered (Enter then loaded the page again).
 
 ---
 
@@ -113,8 +113,9 @@ description: "Tasks for Signing in through a company portal (019)"
 - [x] T029 [docs] `README.md`: Signing in (the rules for both ways), Behind a company portal (setting it up, what needs the token, who you are, when the sign-in ends, admin, limits, the shared web address, the item helper, trying it, the load check) and the Settings rows.
 - [x] T030 `npm run typecheck`, `npm test` (294 files, 4307 tests) and `npm run build` clean on the head before the last two fixes. The checker's verdicts were compared with the company's own on 51 token forms in a scratch folder: 48 agree, the 3 others are this feature's three stricter rules; PS256 and EdDSA tokens are refused.
 - [x] T031 A review of the whole diff against this plan: two small fixes (a test that could not fail; an address shown as a name) with their own tests.
-- [ ] T032 `npm run typecheck`, `npm test` and `npm run build` once more on the final head (the two fixes have only run the tests of the files they touch, 54 tests).
+- [x] T032 `npm run typecheck`, `npm test` (294 files, 4309 tests) and `npm run build` once more on the last code commit.
 - [ ] T033 The users try it on a try port with the pretend portal (the card, the notice, the join card, both views) and say yes.
+- [ ] T035 `npm run dev` on this branch still serves the page (the build's relative addresses must not change it), and a screen share ends with the card.
 - [ ] T034 Against a real portal: the exact form of `user_id`; the unit of `session_exp`; whether the prefix is kept or taken off; the `Origin` on upgrades; a key used within 30 seconds of publishing; what an expired session answers to `fetch`; 3 MB uploads; 25 to 50 walkers; 30 minutes in a background tab; real groups and roles; the camera permission under the portal's address.
 
 ---
@@ -122,5 +123,5 @@ description: "Tasks for Signing in through a company portal (019)"
 ## Dependencies & Execution Order
 
 - Phase 1 and the pure rules of Phase 2 have no dependency on each other. T010 needs T004 and T005; T011 and T012 need T010; the page (Phases 5 and 6) needs T006 and T011 for the tag and `/api/me`.
-- The browser runs (T021, T025) need the build and the pretend portal; T033 comes after them; T034 after the draft is accepted.
-- The pull request stays a draft until T009, T021, T025, T032 and T033 are done.
+- T033 needs the build and the pretend portal; T034 after the draft is accepted.
+- The pull request stays a draft until T009, T033 and T035 are done.

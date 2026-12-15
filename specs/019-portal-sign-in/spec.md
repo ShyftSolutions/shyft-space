@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-15
 
-**Status**: Implemented and checked with a pretend portal; draft pull request on top of the sign-in pull request (016). Not yet tried by the users, no browser run recorded yet, nothing checked against a real portal. See `tasks.md` for what is open.
+**Status**: Implemented and checked with a pretend portal; draft pull request on top of the sign-in pull request (016). Not yet tried by the users, nothing checked against a real portal. See `tasks.md` for what is open.
 
 **Input**: some companies run all their apps behind one portal that signs everyone in and passes each request on to the right app, with a signed token that lives 60 seconds. The office has to run that way: the portal signs people in, the office checks the token on every request and takes who the person is from it. Off by default, like the other way to sign in.
 
