@@ -19,6 +19,7 @@ import { DIM_ALPHA, blocksConversations, dims, statusIcon, statusLabel } from '.
 import { TALK_RANGE } from '../shared/proximity';
 import type { PlayerStatus } from '../shared/protocol';
 import { placeMapLabel, type Box } from './hudLayout';
+import { RING_RADIUS, easeToward, hearingState } from './hearing';
 
 export const UI_FONT = '"Inter", system-ui, sans-serif';
 
@@ -410,6 +411,10 @@ export class Renderer2D {
   /** Pets and plants to draw this frame, sorted in with the people (feature 014). */
   companions: Companion[] = [];
   private view = { ox: 0, oy: 0, s: TILE, dpr: 1 };
+  /** The hearing circle's fade: how visible the ring is (0..1), how strong (0..1), how dimmed the world outside your room is (0..1). */
+  private hear = { ring: 0, strong: 0, room: 0, areaId: '', at: 0 };
+  /** Who the server has me linked to in an open-floor conversation (set from the links message). */
+  hearingLinks: ReadonlySet<string> = new Set();
 
   /** Where a point in the office is on screen, in CSS pixels (the inverse of tileUnder). */
   screenOf(x: number, y: number): { x: number; y: number } {
@@ -430,6 +435,41 @@ export class Renderer2D {
       ctx.lineTo(ox + e.x2 * s, oy + e.y2 * s);
     }
     ctx.stroke();
+  }
+
+  /**
+   * Works out who can hear me and eases the circle's fades toward it, once per frame. Nothing while building or while
+   * standing in a desk space (a desk is its own call).
+   */
+  private stepHearing(me: Player, players: readonly Player[], now: number) {
+    const h = this.hear;
+    const dt = h.at ? Math.min(100, Math.max(0, now - h.at)) : 0;
+    h.at = now;
+    if (this.noSpotlight || this.focus || this.deskPresence) {
+      h.ring = h.strong = h.room = 0;
+      return;
+    }
+    const st = hearingState(me, players, this.hearingLinks);
+    h.ring = easeToward(h.ring, st.kind === 'ring' ? 1 : 0, dt);
+    h.strong = easeToward(h.strong, st.kind === 'ring' && st.strength === 'strong' ? 1 : 0, dt);
+    h.room = easeToward(h.room, st.kind === 'room' ? 1 : 0, dt);
+    if (st.kind === 'room') h.areaId = st.areaId;
+  }
+
+  /** The dashed circle around me: faint while someone is near, stronger while someone is in talking range. */
+  private drawHearingRing(ctx: CanvasRenderingContext2D, fx: number, fy: number, s: number, dpr: number) {
+    const { ring, strong } = this.hear;
+    const line = Math.max(1, Math.round(dpr));
+    ctx.save();
+    ctx.fillStyle = `rgba(255, 255, 255, ${(0.05 + 0.09 * strong) * ring})`;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.5 + 0.45 * strong) * ring})`;
+    ctx.lineWidth = line;
+    ctx.beginPath();
+    ctx.arc(fx, fy, RING_RADIUS * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.setLineDash([5 * line, 4 * line]);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Custom objects: the top view of the sheet's current frame, turned the way the object faces. */
@@ -581,6 +621,9 @@ export class Renderer2D {
       ctx.fillText(`\u25C6 ${area.name}`, ox + x0 * s + 6 * k, oy + y0 * s + 4 * k);
     }
 
+    this.stepHearing(me, players, now);
+    if (this.hear.ring > 0) this.drawHearingRing(ctx, ox + me.x * s, oy + me.y * s, s, dpr);
+
     const sorted = [...players].sort((a, b) => a.y - b.y);
     const clock = Date.now();
     // Pets and plants are painted in the same far-to-near order as people, so whoever is in front covers the other.
@@ -628,13 +671,16 @@ export class Renderer2D {
 
     // Spotlight the private room you're in, like a meeting with the door closed.
     const zone = this.noSpotlight ? null : areaAt(me.x, me.y);
-    if (zone?.private) {
-      ctx.fillStyle = 'rgba(10, 10, 30, 0.5)';
+    // The rest of the map dims while someone is in the room with you, and fades back when they leave.
+    const dimArea = this.hear.room > 0 ? (zone?.id === this.hear.areaId ? zone : this.built.areas.find((a) => a.id === this.hear.areaId)) : undefined;
+    if (dimArea) {
+      ctx.fillStyle = `rgba(14, 16, 30, ${0.5 * this.hear.room})`;
       ctx.beginPath();
       ctx.rect(0, 0, w, h);
-      for (const [x0, y0, x1, y1] of zone.rects) ctx.rect(ox + (x1 + 1) * s, oy + y0 * s, -(x1 - x0 + 1) * s, (y1 - y0 + 1) * s);
+      for (const [x0, y0, x1, y1] of dimArea.rects) ctx.rect(ox + (x1 + 1) * s, oy + y0 * s, -(x1 - x0 + 1) * s, (y1 - y0 + 1) * s);
       ctx.fill('evenodd');
-
+    }
+    if (zone?.private) {
       if (zone.highlight) {
         // A lit, marching outline so everyone inside can see where the room's walls of sound are.
         ctx.save();

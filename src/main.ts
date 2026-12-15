@@ -1398,6 +1398,7 @@ function onMessage(msg: ServerMsg) {
     case 'links': {
       const wasTalking = !!conversation;
       links = msg.links;
+      renderer2d.hearingLinks = new Set(links.filter((l) => l.kind === 'conversation' && l.context === 'open').map((l) => l.peer));
       conversation = msg.conversation;
       if (conversation && !wasTalking) void warnIfDevicesBlocked();
       convFull = !!msg.full;
