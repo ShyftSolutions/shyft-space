@@ -16,6 +16,7 @@ import { session } from '../session';
 import { api, published } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
+import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
@@ -425,6 +426,8 @@ export class Builder {
 
   private async publish() {
     if (this.busy) return;
+    // A draft that means the same as the office, with the office still at that version, would only make a copy of it.
+    if (nothingToPublish(published, this.baseRev, this.layout, this.merge !== null)) return this.tell(NOTHING_TO_PUBLISH);
     if (this.merge && this.clashes.length) {
       if (this.clashes.some((c) => !this.resolve[c.key])) return;
       const { base, theirs, rev } = this.merge;
@@ -603,6 +606,8 @@ export class Builder {
     on<MouseEvent>(this.host.canvas, 'mousedown', (e) => this.down(e));
     on<MouseEvent>(window, 'mousemove', (e) => this.move(e));
     on<MouseEvent>(window, 'mouseup', () => this.up());
+    // The window lost the pointer (switched away, or the button came up where no mouseup reached us): the stroke is over.
+    on<Event>(window, 'blur', () => this.up());
     on<Event>(this.host.canvas, 'contextmenu', (e) => e.preventDefault());
   }
 
@@ -650,12 +655,12 @@ export class Builder {
       else this.tell(r.error);
     } else if (this.tool === 'region') {
       if (!this.region) return this.tell('Pick or create a room or pod first.');
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
     } else if (this.tool === 'floor' || this.tool === 'wall' || this.tool === 'erase') {
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
@@ -695,6 +700,7 @@ export class Builder {
 
   private move(e: MouseEvent) {
     if (!this._active) return;
+    if (this.stroke && e.buttons === 0) this.up();
     const t = this.tileOf(e);
     this.hover = t;
     this.point = this.pointOf(e);
@@ -734,6 +740,7 @@ export class Builder {
   private up() {
     if (this.stroke) {
       this.stroke = false;
+      this.history.endStroke(this.layout);
       this.strokeGone = 0;
       this.lastTile = null;
       this.scheduleSave();
@@ -786,7 +793,7 @@ export class Builder {
       this.message = `${this.strokeGone} ${this.strokeGone === 1 ? 'item' : 'items'} went with ${this.strokeGone === 1 ? 'its' : 'their'} desk or wall`;
     }
     if (JSON.stringify(next.rooms) !== JSON.stringify(this.layout.rooms) || JSON.stringify(next.pods) !== JSON.stringify(this.layout.pods)) this.setLayout(next, false);
-    else if (next.floor !== this.layout.floor || next.walls !== this.layout.walls || next.floorPaint !== this.layout.floorPaint || next.wallPaint !== this.layout.wallPaint || next.objects.length !== this.layout.objects.length) {
+    else if (tilesChanged(this.layout, next)) {
       this.setLayout(next, false);
     }
   }
