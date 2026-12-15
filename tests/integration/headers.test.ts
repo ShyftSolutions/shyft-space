@@ -47,7 +47,7 @@ describe('safety headers on every answer', () => {
       await r.arrayBuffer();
       expect(r.status).toBe(a.status);
       expect(r.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(r.headers.get('referrer-policy')).toBe('same-origin');
+      expect(r.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
       expect(r.headers.get('permissions-policy')).toBe('camera=(self), microphone=(self), display-capture=(self)');
       expect(r.headers.get('content-security-policy')).toBe(POLICY);
       expect(r.headers.get('strict-transport-security')).toBeNull();
