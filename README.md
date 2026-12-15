@@ -341,7 +341,7 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   start line lists the settings in use, never a secret.
 - **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
   front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
-- **Safety headers.** Every answer tells the browser not to guess file types, to send no referrer, to let only the office use
+- **Safety headers.** Every answer tells the browser not to guess file types, to send no referrer to other sites, to let only the office use
   the camera, microphone and screen, and to show the office in a frame only on its own pages and those in `FRAME_ANCESTORS`.
   HSTS (browsers then use https only) is sent only when `PUBLIC_URL` starts with `https://`.
 - **Connection limits.** `MAX_SOCKETS` (500) and `MAX_SOCKETS_PER_ADDRESS` (100) cap open connections; a refusal is logged at

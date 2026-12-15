@@ -19,7 +19,8 @@ const HSTS = 'max-age=15552000';
 export function safetyHeaders(opts: SafetyHeaderOptions): Record<string, string> {
   const headers: Record<string, string> = {
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
+    // same-origin, not no-referrer: with no-referrer a form posted to the office itself carries `Origin: null`.
+    'Referrer-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
     'Content-Security-Policy': `frame-ancestors ${["'self'", ...opts.frameAncestors].join(' ')}; base-uri 'self'; object-src 'none'`,
   };
