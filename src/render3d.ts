@@ -18,7 +18,7 @@ import { withPalette } from './art';
 import { paletteFor } from './palette';
 import { hopHeight } from '../shared/jump';
 import { dims } from '../shared/status';
-import { drawBillboard } from './billboard';
+import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, type FloorView } from './billboard';
 import { horizonRow } from './look';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
@@ -27,6 +27,8 @@ const FACE_INDEX = { n: 0, e: 1, s: 2, w: 3 } as const;
 const PLANE = 0.66; // camera plane half-width -> ~67 degree field of view
 const RENDER_H = 360;
 const AVATAR_SIZE = 0.62;
+/** Empty art rows under an avatar frame's feet: sunk below the floor line so the shoes stand on it. */
+const PERSON_SINK_ROWS = 2;
 /** Furniture further than this (in tiles) is not drawn; small decoration only as far as MINOR_RANGE. */
 const FURNITURE_RANGE = 20;
 const MINOR_RANGE = 12;
@@ -304,6 +306,13 @@ export class Raycaster {
 
     const labels: Label[] = [];
     const invDet = 1 / (planeX * dirY - dirX * planeY);
+    // Soft ovals on the floor under people and pets (not plants), before any picture so none is darkened by one.
+    const floorView: FloorView = { px, py, dirX, dirY, planeX, planeY, K, horizon, eye };
+    for (const s of sprites) {
+      if (s.companion && !('pet' in s.companion.target)) continue;
+      const k = ovalShrink(hopHeight(s.player?.jumpAt, now));
+      drawFloorOval(pix, depth, w, h, floorView, s.x, s.y, (s.art.w / 2) * k, (s.art.w / 4) * k);
+    }
     for (const s of sprites) {
       const dx = s.x - px, dy = s.y - py;
       const tX = invDet * (dirY * dx - dirX * dy);
@@ -315,7 +324,9 @@ export class Raycaster {
       const bottom = horizon + unit * (eye - hopHeight(s.player?.jumpAt, now)); // feet on the floor, or in the air mid-jump
       const top = bottom - sh;
       const left = screenX - sw / 2;
-      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, fog(tY), !!s.player && dims(s.player.status), lit);
+      // Feet on the floor: the empty rows under a frame's feet go below the floor line (people 2; pets measured; plants none).
+      const sink = s.player ? PERSON_SINK_ROWS : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, fog(tY), !!s.player && dims(s.player.status), lit, sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { DIM_ALPHA } from '../../shared/status';
 import type { Texture } from '../../src/art';
-import { drawBillboard } from '../../src/billboard';
+import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, type FloorView } from '../../src/billboard';
 import { fog, shade, shadeRGB, type Light } from '../../src/raster';
 
 const W = 96, H = 72;
@@ -96,5 +96,89 @@ describe('billboard golden (today\'s sprite pass)', () => {
     expect(scene(extracted, null)).toEqual(scene(referenceSpriteLoop, null));
     expect(scene(extracted, TINTED)).toEqual(scene(referenceSpriteLoop, TINTED));
     expect(scene(extracted, null)).toEqual({ pix: 'b6880f8e', depth: '44de0445' });
+  });
+});
+
+describe('floor ovals', () => {
+  const OW = 120, OH = 90, PLANE = 0.66, K = OW / (2 * PLANE);
+  const GREY = 0xff808080;
+  /** Looking along +x from (0, 0), eye 0.5 above the floor; `pitch` moves the horizon row. */
+  const view = (horizon = OH / 2): FloorView => ({ px: 0, py: 0, dirX: 1, dirY: 0, planeX: -0 * PLANE, planeY: PLANE, K, horizon, eye: 0.5 });
+  const buffers = () => ({ pix: new Uint32Array(OW * OH).fill(GREY), depth: new Float32Array(OW * OH).fill(Infinity) });
+  /** The screen pixel of floor point (fx, fy) for `view()`. */
+  const project = (v: FloorView, fx: number, fy: number) => {
+    const tY = fx - v.px; // along +x
+    const tX = (fy - v.py) / PLANE;
+    return { x: Math.floor((OW / 2) * (1 + tX / tY)), y: Math.floor(v.horizon + (K * v.eye) / tY - 0.5) };
+  };
+  const red = (c: number) => c & 255;
+
+  it('darkens the floor at the centre to 0.70x and leaves pixels outside the oval alone', () => {
+    const v = view();
+    const { pix, depth } = buffers();
+    drawFloorOval(pix, depth, OW, OH, v, 1.5, 0, 0.6, 0.3);
+    let darkest = 255;
+    for (const c of pix) darkest = Math.min(darkest, red(c));
+    expect(darkest).toBeGreaterThanOrEqual(Math.floor(0x80 * 0.7)); // 0.70x at the very centre, never darker
+    expect(darkest).toBeLessThanOrEqual(Math.ceil(0x80 * 0.72));
+    const out = project(v, 1.5, 1.2); // well to the side
+    expect(pix[out.y * OW + out.x]).toBe(GREY);
+    const behind = project(v, 2.5, 0); // a tile further than the oval
+    expect(pix[behind.y * OW + behind.x]).toBe(GREY);
+  });
+
+  it('never darkens a pixel that has depth (a chair leg or a wall inside the oval)', () => {
+    const v = view();
+    const { pix, depth } = buffers();
+    const c = project(v, 3, 0);
+    depth[c.y * OW + c.x] = 2.9; // a chair leg standing on the oval
+    depth[(c.y - 1) * OW + c.x] = 5; // a wall behind (still a pixel with depth)
+    drawFloorOval(pix, depth, OW, OH, v, 3, 0, 0.4, 0.2);
+    expect(pix[c.y * OW + c.x]).toBe(GREY);
+    expect(pix[(c.y - 1) * OW + c.x]).toBe(GREY);
+    expect(red(pix[c.y * OW + c.x + 1])).toBeLessThan(0x80);
+  });
+
+  it('never darkens a ceiling pixel, also with the view pitched down', () => {
+    for (const horizon of [OH / 2, 10, -5]) {
+      const v = view(horizon);
+      const { pix, depth } = buffers();
+      drawFloorOval(pix, depth, OW, OH, v, 0.6, 0, 1.5, 1.5); // a big oval right at the feet
+      for (let y = 0; y < OH; y++) {
+        if (y + 0.5 - horizon > 0) continue;
+        for (let x = 0; x < OW; x++) expect(pix[y * OW + x]).toBe(GREY);
+      }
+    }
+  });
+
+  it('draws nothing for an oval behind the camera', () => {
+    const v = view();
+    const { pix, depth } = buffers();
+    drawFloorOval(pix, depth, OW, OH, v, -3, 0, 0.4, 0.2);
+    expect(pix.every((c) => c === GREY)).toBe(true);
+  });
+
+  it('shrinks while in the air like the 2D shadow', () => {
+    expect(ovalShrink(0)).toBe(1);
+    expect(ovalShrink(0.35)).toBeCloseTo(0.5);
+  });
+});
+
+describe('feet on the floor', () => {
+  it('counts the empty rows at the bottom of a picture', () => {
+    expect(emptyBottomRows(picture(1))).toBe(2);
+    expect(emptyBottomRows({ w: 2, h: 2, data: new Uint32Array(4) })).toBe(0);
+  });
+
+  it('sinkRows puts the lowest opaque art row on the floor line', () => {
+    const tex = picture(4);
+    const pix = new Uint32Array(W * H);
+    const depth = new Float32Array(W * H).fill(Infinity);
+    const sh = 32; // 2 screen rows per art row
+    const bottom = 50; // the floor line
+    drawBillboard(pix, depth, W, H, 10, bottom, 32, sh, 2, tex, 1, false, (c) => c, emptyBottomRows(tex));
+    let lowest = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (pix[y * W + x]) lowest = y;
+    expect(lowest).toBe(bottom - 1);
   });
 });
