@@ -384,7 +384,9 @@ export class Renderer2D {
   companions: Companion[] = [];
   private view = { ox: 0, oy: 0, s: TILE, dpr: 1 };
   /** The hearing circle's fade: how visible the ring is (0..1), how strong (0..1), how dimmed the world outside your room is (0..1). */
-  private hear = { ring: 0, strong: 0, room: 0, areaId: '', at: 0 };
+  private hear = { ring: 0, strong: 0, room: 0, areaId: '', at: 0, radius: RING_RADIUS };
+  /** Who the server has me linked to in an open-floor conversation (set from the links message). */
+  hearingLinks: ReadonlySet<string> = new Set();
 
   /** Where a point in the office is on screen, in CSS pixels (the inverse of tileUnder). */
   screenOf(x: number, y: number): { x: number; y: number } {
@@ -419,10 +421,11 @@ export class Renderer2D {
       h.ring = h.strong = h.room = 0;
       return;
     }
-    const st = hearingState(me, players);
+    const st = hearingState(me, players, this.hearingLinks);
     h.ring = easeToward(h.ring, st.kind === 'ring' ? 1 : 0, dt);
     h.strong = easeToward(h.strong, st.kind === 'ring' && st.strength === 'strong' ? 1 : 0, dt);
     h.room = easeToward(h.room, st.kind === 'room' ? 1 : 0, dt);
+    if (st.kind === 'ring') h.radius = st.radius;
     if (st.kind === 'room') h.areaId = st.areaId;
   }
 
@@ -435,7 +438,7 @@ export class Renderer2D {
     ctx.strokeStyle = `rgba(255, 255, 255, ${(0.5 + 0.45 * strong) * ring})`;
     ctx.lineWidth = line;
     ctx.beginPath();
-    ctx.arc(fx, fy, RING_RADIUS * s, 0, Math.PI * 2);
+    ctx.arc(fx, fy, this.hear.radius * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.setLineDash([5 * line, 4 * line]);
     ctx.stroke();

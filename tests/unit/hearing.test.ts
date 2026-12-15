@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TALK_RANGE } from '../../shared/proximity';
-import { HEARING_FADE_MS, NEAR_RANGE, RING_RADIUS, easeToward, hearingState, type HearingPerson } from '../../src/hearing';
+import { HEARING_FADE_MS, MAX_RING_RADIUS, NEAR_RANGE, RING_RADIUS, easeToward, hearingState, type HearingPerson } from '../../src/hearing';
 
 const avail = { kind: 'available' as const };
 const person = (id: string, x: number, y: number, status: HearingPerson['status'] = avail): HearingPerson => ({ id, x, y, status });
@@ -18,13 +18,47 @@ describe('hearingState on the open floor', () => {
     expect(hearingState(floor, [person('b', 25.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint', radius: RING_RADIUS });
   });
 
-  it('shows a strong ring while someone is inside talking range', () => {
-    expect(hearingState(floor, [person('b', 22.5, 5.5)])).toEqual({ kind: 'ring', strength: 'strong', radius: RING_RADIUS });
-    expect(hearingState(floor, [person('b', 20.5 + TALK_RANGE, 5.5)])).toMatchObject({ strength: 'strong' });
+  it('shows a strong ring only while the server has you linked to someone', () => {
+    const b = person('b', 22.5, 5.5);
+    expect(hearingState(floor, [b], new Set(['b']))).toEqual({ kind: 'ring', strength: 'strong', radius: RING_RADIUS });
+    expect(hearingState(floor, [b])).toMatchObject({ strength: 'faint' });
   });
 
-  it('is strong when any one person is in range, even with others only near', () => {
-    expect(hearingState(floor, [person('b', 25.5, 5.5), person('c', 21.5, 5.5)])).toMatchObject({ strength: 'strong' });
+  it('is strong when any one person is linked, even with others only near', () => {
+    expect(hearingState(floor, [person('b', 25.5, 5.5), person('c', 21.5, 5.5)], new Set(['c']))).toMatchObject({ strength: 'strong' });
+  });
+
+  it('keeps the ring strong and grows it to hold a linked pair kept by hysteresis', () => {
+    const st = hearingState(person('me', 20.5, 5.5), [person('b', 20.5 + 3.8, 5.5)], new Set(['b']));
+    expect(st).toMatchObject({ kind: 'ring', strength: 'strong' });
+    if (st.kind === 'ring') {
+      expect(st.radius).toBeGreaterThanOrEqual(4.3);
+      expect(st.radius).toBeLessThanOrEqual(MAX_RING_RADIUS);
+    }
+    const far = hearingState(person('me', 20.5, 5.5), [person('b', 20.5 + 9, 5.5)], new Set(['b']));
+    expect(far).toMatchObject({ kind: 'ring', radius: MAX_RING_RADIUS });
+  });
+
+  it('is neither strong nor faint through a wall, where the server makes no link', () => {
+    // Same distance 2, but a wall row lies between these two on the default map.
+    expect(hearingState(person('me', 3.5, 17.5), [person('b', 3.5, 19.5)])).toEqual({ kind: 'none' });
+  });
+
+  it('shows a faint ring for an unlinked person within 3 tiles in line of sight', () => {
+    expect(hearingState(floor, [person('b', 22.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint', radius: RING_RADIUS });
+  });
+
+  it('ignores a linked id that is not among the people given', () => {
+    expect(hearingState(floor, [], new Set(['ghost']))).toEqual({ kind: 'none' });
+  });
+
+  it('does not throw and shows nothing when you have no status yet (the join-screen backdrop)', () => {
+    const stub: HearingPerson = { id: 'local', x: 20.5, y: 5.5 };
+    expect(hearingState(stub, [person('b', 21.5, 5.5)])).toEqual({ kind: 'none' });
+  });
+
+  it('skips people who have no status', () => {
+    expect(hearingState(floor, [{ id: 'b', x: 21.5, y: 5.5 }])).toEqual({ kind: 'none' });
   });
 
   it('shows nothing past twice the talking range', () => {
@@ -63,6 +97,11 @@ describe('hearingState in a meeting room', () => {
     expect(hearingState(inRoom, [person('b', 9.5, 6.5)])).toEqual({ kind: 'room', areaId: 'meet-a' });
   });
 
+  it('gives the same room state every frame', () => {
+    const b = person('b', 9.5, 6.5);
+    expect(hearingState(inRoom, [b])).toBe(hearingState(inRoom, [b]));
+  });
+
   it('shows nothing when you are alone in it', () => {
     expect(hearingState(inRoom, [])).toEqual({ kind: 'none' });
   });
@@ -85,11 +124,11 @@ describe('hearingState at a desk', () => {
   const office = { cubiclePods: new Set(['pod-1']) };
 
   it('shows neither the ring nor the room when you sit in a cubicle desk', () => {
-    expect(hearingState(person('me', 6.5, 12.5), [person('b', 7.5, 12.5)], office)).toEqual({ kind: 'none' });
+    expect(hearingState(person('me', 6.5, 12.5), [person('b', 7.5, 12.5)], new Set(['b']), office)).toEqual({ kind: 'none' });
   });
 
   it('does not count someone at a cubicle desk when you are on the open floor', () => {
-    expect(hearingState(person('me', 6.5, 15.5), [person('b', 6.5, 12.5)], office)).toEqual({ kind: 'none' });
+    expect(hearingState(person('me', 6.5, 15.5), [person('b', 6.5, 12.5)], new Set(), office)).toEqual({ kind: 'none' });
   });
 });
 
