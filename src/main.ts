@@ -1636,7 +1636,7 @@ function watchPixelRatio() {
 
 /** Waits (briefly) for the interface font, so the first name tags are measured with it. */
 async function loadUiFont() {
-  const loaded = Promise.all([document.fonts.load('700 14px Nunito'), document.fonts.ready]).catch(() => {});
+  const loaded = Promise.all([document.fonts.load('500 14px Inter'), document.fonts.ready]).catch(() => {});
   await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 2000))]);
 }
 

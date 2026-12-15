@@ -20,7 +20,7 @@ import { TALK_RANGE } from '../shared/proximity';
 import type { PlayerStatus } from '../shared/protocol';
 import { placeMapLabel, type Box } from './hudLayout';
 
-export const UI_FONT = '"Nunito", system-ui, sans-serif';
+export const UI_FONT = '"Inter", system-ui, sans-serif';
 
 export function dirFromAngle(a: number): Dir {
   const c = Math.cos(a), s = Math.sin(a);

@@ -933,7 +933,7 @@ export class Builder {
         for (const [x0, y0, x1, y1] of rects) ctx.strokeRect(ox + x0 * s + line, oy + y0 * s + line, (x1 - x0 + 1) * s - 2 * line, (y1 - y0 + 1) * s - 2 * line);
       }
       if (rects[0] && label) {
-        ctx.font = `800 ${Math.round(12 * v.dpr)}px "Nunito", system-ui, sans-serif`;
+        ctx.font = `800 ${Math.round(12 * v.dpr)}px "Inter", system-ui, sans-serif`;
         ctx.textBaseline = 'top';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.fillText(label, ox + rects[0][0] * s + 4 * v.dpr, oy + rects[0][1] * s + 3 * v.dpr);
