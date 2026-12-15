@@ -1,5 +1,6 @@
 // The studio's side of the item helper: what the server said about it, the request, and the plain messages when it
 // does not work out. The service is the server's business; the browser only ever calls this server.
+import { at } from '../base';
 import { session } from '../session';
 import { readLocal, writeLocal } from '../storage';
 import type { Design } from './model';
@@ -53,7 +54,7 @@ export async function requestDraft(text: string, image: File | null, signal: Abo
       ...(text.trim() ? { text: text.trim() } : {}),
       ...(image ? { image: { type: image.type, data: toBase64(await image.arrayBuffer()) } } : {}),
     });
-    res = await fetch('/api/studio/helper', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-shyft-session': session.token }, body });
+    res = await fetch(at('/api/studio/helper'), { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-shyft-session': session.token }, body });
   } catch (err) {
     if ((err as Error).name === 'AbortError') return { message: 'Cancelled.', cancelled: true };
     return { message: 'The helper didn’t answer. Nothing was changed. Try again.' };

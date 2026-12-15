@@ -1,6 +1,8 @@
 // The music's volume: one gain node for the generated station, and one number for the embedded player. Volume and mute are
 // remembered on this device only. Ducking dips the music under voices and shared-screen sound.
 
+import { storageName } from '../base';
+
 const KEY = 'shyft.jam.mix';
 const DUCK_TO = 0.35;
 const DOWN_MS = 150;
@@ -41,7 +43,7 @@ export class Mixer {
 
   constructor() {
     try {
-      const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { volume?: unknown; muted?: unknown } | null;
+      const saved = JSON.parse(localStorage.getItem(storageName(KEY)) ?? 'null') as { volume?: unknown; muted?: unknown } | null;
       if (saved && typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1) this.volume = saved.volume;
       if (saved && typeof saved.muted === 'boolean') this.muted = saved.muted;
     } catch {
@@ -112,7 +114,7 @@ export class Mixer {
 
   private save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ volume: this.volume, muted: this.muted }));
+      localStorage.setItem(storageName(KEY), JSON.stringify({ volume: this.volume, muted: this.muted }));
     } catch {
       // not remembered this time
     }

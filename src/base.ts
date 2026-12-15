@@ -1,0 +1,49 @@
+// Where the office lives. Behind a company portal the page is served under `/apps/<slug>` and the server says so once, in one
+// `<meta name="office" data-base="" data-sign-in="">` tag. Every address the page asks for goes through `at()`, and every
+// name it keeps in this browser goes through `storageName()`, so two apps on one web address never read each other's notes.
+// With no tag (or no document, as in unit tests) both are the plain thing the page always used.
+
+/** What the tag says. `base` is '' or `/apps/<slug>` (no trailing slash); `portal` is true when the office runs behind a portal. */
+export interface OfficeTag {
+  base: string;
+  portal: boolean;
+}
+
+/** A prefix is a few plain path segments; anything else in the tag is ignored rather than trusted. */
+const SAFE_BASE = /^(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
+
+/** Reads the tag from a document; no document or no tag gives the plain office. */
+export function readOfficeTag(doc: Pick<Document, 'querySelector'> | undefined): OfficeTag {
+  const tag = doc?.querySelector('meta[name="office"]');
+  const raw = tag?.getAttribute('data-base') ?? '';
+  return { base: SAFE_BASE.test(raw) ? raw : '', portal: tag?.getAttribute('data-sign-in') === 'portal' };
+}
+
+/** `/apps/<slug>` or ''. Read once when the page starts. */
+export let base = '';
+/** Whether the office runs behind a company portal (the tag says so). */
+export let portal = false;
+
+/** Sets what the tag said. The page does this once at load; tests use it to stand in for a served page. */
+export function applyOfficeTag(tag: OfficeTag): void {
+  base = tag.base;
+  portal = tag.portal;
+}
+
+applyOfficeTag(readOfficeTag(typeof document === 'undefined' ? undefined : document));
+
+/**
+ * An address on this office, with the prefix in front. Only a path that starts with one `/` gets it, and never twice;
+ * `blob:`, `data:`, `http(s):` and `//host` addresses are left alone.
+ */
+export function at(path: string): string {
+  if (base === '' || !path.startsWith('/') || path.startsWith('//')) return path;
+  const rest = path.slice(base.length);
+  if (path.startsWith(base) && (rest === '' || rest[0] === '/' || rest[0] === '?' || rest[0] === '#')) return path;
+  return base + path;
+}
+
+/** The name a value is kept under in this browser's storage: today's name at the root, prefixed behind a portal. */
+export function storageName(key: string): string {
+  return base === '' ? key : `${base}:${key}`;
+}

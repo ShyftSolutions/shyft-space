@@ -5,6 +5,7 @@ import {
 } from '../shared/wardrobe';
 import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
+import { at } from './base';
 import { session } from './session';
 import { readLocal, writeLocal } from './storage';
 
@@ -56,7 +57,7 @@ const saveProfile = (p: Profile) => writeLocal(STORAGE_KEY, JSON.stringify(p));
 
 async function fetchSprites(): Promise<SpriteIndex> {
   try {
-    const res = await fetch('/sprites/index.json');
+    const res = await fetch(at('/sprites/index.json'));
     return res.ok ? await res.json() : [];
   } catch {
     return []; // no server yet (or solo mode): only the built-in characters
@@ -66,7 +67,7 @@ async function fetchSprites(): Promise<SpriteIndex> {
 /** The character the server saved for this member, so it follows them to any device (none for a new member or offline). */
 async function fetchSavedCharacter(): Promise<AvatarChoice | null> {
   try {
-    const res = await fetch('/api/character', { headers: { 'X-Shyft-Member': getMemberId() } });
+    const res = await fetch(at('/api/character'), { headers: { 'X-Shyft-Member': getMemberId() } });
     return res.ok ? ((await res.json()) as { avatar?: AvatarChoice }).avatar ?? null : null;
   } catch {
     return null;

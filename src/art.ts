@@ -1,6 +1,7 @@
 // All art is generated in code: no image assets to load or license.
 import type { AvatarChoice, Layer, Look, SpriteIndex } from '../shared/protocol';
 import { COLS, LAYER_ORDER, ROW_DIRS } from '../shared/sprites';
+import { at } from './base';
 import { PALETTE, light, mix, shade, type Palette } from './palette';
 import { TILE } from './scale';
 import { rect, round } from './wardrobe/draw';
@@ -174,7 +175,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
         imageCache.delete(url);
         reject(new Error(`could not load ${url}`));
       };
-      img.src = url;
+      img.src = at(url);
     });
     imageCache.set(url, p);
   }

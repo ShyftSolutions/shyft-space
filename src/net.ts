@@ -1,4 +1,5 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { at } from './base';
 
 /** WebSocket client that reconnects with backoff and re-joins automatically. */
 export class Net {
@@ -66,7 +67,7 @@ export class Net {
   }
 
   private open() {
-    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${at('/ws')}`;
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
