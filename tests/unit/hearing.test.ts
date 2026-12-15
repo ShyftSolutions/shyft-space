@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TALK_RANGE } from '../../shared/proximity';
-import { HEARING_FADE_MS, MAX_RING_RADIUS, NEAR_RANGE, RING_RADIUS, easeToward, hearingState, type HearingPerson } from '../../src/hearing';
+import { HEARING_FADE_MS, NEAR_RANGE, RING_RADIUS, easeToward, hearingState, type HearingPerson } from '../../src/hearing';
 
 const avail = { kind: 'available' as const };
 const person = (id: string, x: number, y: number, status: HearingPerson['status'] = avail): HearingPerson => ({ id, x, y, status });
@@ -15,12 +15,12 @@ describe('hearingState on the open floor', () => {
   });
 
   it('shows a faint ring while someone is near but not yet in talking range', () => {
-    expect(hearingState(floor, [person('b', 25.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint', radius: RING_RADIUS });
+    expect(hearingState(floor, [person('b', 25.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint' });
   });
 
   it('shows a strong ring only while the server has you linked to someone', () => {
     const b = person('b', 22.5, 5.5);
-    expect(hearingState(floor, [b], new Set(['b']))).toEqual({ kind: 'ring', strength: 'strong', radius: RING_RADIUS });
+    expect(hearingState(floor, [b], new Set(['b']))).toEqual({ kind: 'ring', strength: 'strong' });
     expect(hearingState(floor, [b])).toMatchObject({ strength: 'faint' });
   });
 
@@ -28,15 +28,11 @@ describe('hearingState on the open floor', () => {
     expect(hearingState(floor, [person('b', 25.5, 5.5), person('c', 21.5, 5.5)], new Set(['c']))).toMatchObject({ strength: 'strong' });
   });
 
-  it('keeps the ring strong and grows it to hold a linked pair kept by hysteresis', () => {
-    const st = hearingState(person('me', 20.5, 5.5), [person('b', 20.5 + 3.8, 5.5)], new Set(['b']));
-    expect(st).toMatchObject({ kind: 'ring', strength: 'strong' });
-    if (st.kind === 'ring') {
-      expect(st.radius).toBeGreaterThanOrEqual(4.3);
-      expect(st.radius).toBeLessThanOrEqual(MAX_RING_RADIUS);
-    }
+  it('keeps the ring strong and the same size for a linked pair kept by hysteresis, however far apart', () => {
+    const near = hearingState(person('me', 20.5, 5.5), [person('b', 20.5 + 3.8, 5.5)], new Set(['b']));
+    expect(near).toEqual({ kind: 'ring', strength: 'strong' });
     const far = hearingState(person('me', 20.5, 5.5), [person('b', 20.5 + 9, 5.5)], new Set(['b']));
-    expect(far).toMatchObject({ kind: 'ring', radius: MAX_RING_RADIUS });
+    expect(far).toEqual({ kind: 'ring', strength: 'strong' });
   });
 
   it('is neither strong nor faint through a wall, where the server makes no link', () => {
@@ -45,7 +41,7 @@ describe('hearingState on the open floor', () => {
   });
 
   it('shows a faint ring for an unlinked person within 3 tiles in line of sight', () => {
-    expect(hearingState(floor, [person('b', 22.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint', radius: RING_RADIUS });
+    expect(hearingState(floor, [person('b', 22.5, 5.5)])).toEqual({ kind: 'ring', strength: 'faint' });
   });
 
   it('ignores a linked id that is not among the people given', () => {
