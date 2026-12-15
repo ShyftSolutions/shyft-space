@@ -283,7 +283,7 @@ The office's look is data in the layout, on top of what the builder places, and 
 Start the server with a secret and open the app with it in the URL:
 
 ```sh
-ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/?admin=letmein
+ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/#admin=letmein
 ```
 
 Admins get an **Admin** button: switch desk pods between ambient and cubicle, choose who may walk into restricted
@@ -308,17 +308,20 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `DATA_DIR` | Where saved state lives (default `data/` in the repository). A relative value resolves against the folder the server is started from, not the repository. The folder is created if missing; if the server cannot write to it, it stops at start with one line naming the folder |
 | `SPRITES_DIR` | The folder of character sheets (default `sprites/` in the repository). When set, it must already exist |
 | `PUBLIC_URL` | Optional: the address people open the office at, such as `https://office.example`. It must start with `http://` or `https://` and carry no user name, password, query or `#` part. Shown in the start line, and its origin is accepted like an entry in `ALLOWED_ORIGINS` |
-| `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It only decides whose address the per-address limit on character lookups counts, behind a proxy every visitor would otherwise look like one. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
+| `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It decides whose address the two per-address limits count: character lookups and open connections (`MAX_SOCKETS_PER_ADDRESS`). Behind a proxy with it off, every visitor looks like the proxy's one address, so the whole office would stop at 100 open connections. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
-| `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
+| `ADMIN_TOKEN` | Enables the admin role for `#admin=<token>`: the part after `#` is not sent to the server or written in a proxy log, and the page takes it out of the address and remembers it for this tab (`?admin=<token>` still works) |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
+| `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
+| `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
+| `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
 | `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
 | `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
-| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
+| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`, and an open page is sent a new one every half of that time; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
 | `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
@@ -358,6 +361,11 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   start line lists the settings in use, never a secret.
 - **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
   front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
+- **Safety headers.** Every answer tells the browser not to guess file types, to tell other sites only the office's own address, never the page or anything after it, to let only the office use
+  the camera, microphone and screen, and to show the office in a frame only on its own pages and those in `FRAME_ANCESTORS`.
+  HSTS (browsers then use https only) is sent only when `PUBLIC_URL` starts with `https://`.
+- **Connection limits.** `MAX_SOCKETS` (500) and `MAX_SOCKETS_PER_ADDRESS` (100) cap open connections; a refusal is logged at
+  most once a minute per reason, naming the setting to raise.
 - **Calls.** Calls go directly between browsers over public STUN. People on networks that block direct connections
   (strict company or hotel firewalls) need a TURN relay, a server that passes their audio and video along; without one
   their calls may not connect. The office does not run the relay: run one such as coturn next to it. The safer way is a
@@ -378,9 +386,14 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   ```
 
   Every page that connects then gets its own login (a name made of its expiry and a random tag, never a person's name or
-  id) that stops working `TURN_TTL_S` after the page connected (24 hours by default). A page left open longer needs a
-  reload before it can start a new call through the relay; a restart of the office reconnects every page and renews them
-  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
+  id) that stops working `TURN_TTL_S` after it was made (24 hours by default). Every half of that time the office sends
+  each open page a new one, so a page left open can still start calls through the relay without a reload. A running call
+  is not restarted for this; if it has to reconnect later, it uses the new login. coturn's code checks the expiry when a
+  relay session starts, so a running call should outlive the login it began with (read in the code of 4.6.1, not tried
+  on a running relay). Another relay may check again during a call: a call running through it then drops when the login
+  it is using runs out, and should reconnect by itself with the new one (some seconds, up to about half a minute).
+  Whenever a page reconnects (the office restarted, the computer slept, the network changed) it also gets a new login.
+  Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.

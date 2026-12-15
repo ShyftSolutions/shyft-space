@@ -65,6 +65,7 @@ import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { takeAdminKey } from './admin-key';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -1394,6 +1395,10 @@ function onMessage(msg: ServerMsg) {
     case 'chat':
       onChat(msg.id, msg.name, msg.text, msg.zone, msg.scope ?? 'office');
       break;
+    case 'ice':
+      session.ice = msg.ice;
+      media.setIceServers(msg.ice);
+      break;
     case 'links': {
       const wasTalking = !!conversation;
       links = msg.links;
@@ -2042,6 +2047,8 @@ async function start() {
   const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
   if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
   const perf = perfChoice.on ? createPerfHud() : null;
+  // Before the join card: the admin key is out of the address (and its history entry) from page load.
+  const admin = takeAdminKey();
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -2080,7 +2087,6 @@ async function start() {
     }
     renderPeople();
   };
-  const admin = new URLSearchParams(location.search).get('admin') ?? undefined;
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {

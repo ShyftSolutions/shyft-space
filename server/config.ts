@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
+import { parseFrameAncestors } from './safety-headers';
 import type { TurnConfig } from './turn';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
@@ -32,9 +33,15 @@ export interface Config {
   adminToken?: string;
   /** ALLOWED_ORIGINS plus the origin of PUBLIC_URL. */
   allowedOrigins: string[];
+  /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame (none by default). */
+  frameAncestors: string[];
+  /** MAX_SOCKETS: all open WebSocket connections; one more is refused with 503. Default 500. */
+  maxSockets: number;
+  /** MAX_SOCKETS_PER_ADDRESS: open connections from one client address (TRUST_PROXY counts); one more is refused with 429. Default 100. */
+  maxSocketsPerAddress: number;
   /** STUN and, with TURN_URL and no TURN_SECRET, those addresses with their fixed login. */
   ice: IceServer[];
-  /** With TURN_SECRET: the relay that gets a fresh time-limited login in every welcome (server/turn.ts). */
+  /** With TURN_SECRET: the relay each page gets its own time-limited logins for (server/turn.ts). */
   turn?: TurnConfig;
   /** OFFICE_FAKE_DATE in ms: the server's clock starts there and runs on. */
   fakeDate?: number;
@@ -49,6 +56,7 @@ const TURN_TTL_DEFAULT_S = 86400;
 const TURN_TTL_MIN_S = 600;
 const TURN_TTL_MAX_S = 172800;
 const TURN_SECRET_MIN = 32;
+const SOCKETS_MAX = 10000;
 
 /** Turns the environment into settings, or every problem with it. `root` is the repository folder. */
 export function readConfig(env: Record<string, string | undefined>, root: string): ConfigResult {
@@ -120,6 +128,21 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   if (publicOrigin && !allowedOrigins.includes(publicOrigin)) allowedOrigins.push(publicOrigin);
 
+  // MAX_SOCKETS and MAX_SOCKETS_PER_ADDRESS: whole numbers from 1 to 10000.
+  const count = (key: string, fallback: number): number => {
+    const text = set(key)?.trim();
+    if (text === undefined) return fallback;
+    const value = /^\d{1,5}$/.test(text) ? Number(text) : NaN;
+    if (value >= 1 && value <= SOCKETS_MAX) return value;
+    errors.push(`${key} must be a whole number from 1 to ${SOCKETS_MAX}, not ${JSON.stringify(set(key))}`);
+    return fallback;
+  };
+  const maxSockets = count('MAX_SOCKETS', 500);
+  const maxSocketsPerAddress = count('MAX_SOCKETS_PER_ADDRESS', 100);
+
+  const frame = parseFrameAncestors(env.FRAME_ANCESTORS);
+  if (!frame.ok) errors.push(frame.error);
+
   // TURN_URL: one address, or several separated by commas, each stun:, stuns:, turn: or turns:. Never repeated in an
   // error (it could hold a password).
   let turnUrls: string[] | undefined;
@@ -189,6 +212,9 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       revision,
       adminToken: env.ADMIN_TOKEN,
       allowedOrigins,
+      frameAncestors: frame.ok ? frame.origins : [],
+      maxSockets,
+      maxSocketsPerAddress,
       ice,
       turn,
       fakeDate,
