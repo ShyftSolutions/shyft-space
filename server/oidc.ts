@@ -21,6 +21,7 @@ import {
   FLOW_MS,
   meAnswer,
   newSession,
+  overStay,
   noteOf,
   openFlow,
   openSession,
@@ -133,7 +134,9 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
   function identifyHttp(req: http.IncomingMessage): Identity | null {
     const s = sessionFrom(req);
     if (!s) return null;
-    return now() < s.exp || socketsBySid.has(s.sid) ? toIdentity(s) : null;
+    const t = now();
+    if (overStay(s, t)) return null;
+    return t < s.exp || socketsBySid.has(s.sid) ? toIdentity(s) : null;
   }
 
   async function start(res: http.ServerResponse) {

@@ -34,8 +34,13 @@ export const SESSION_MS = 12 * 60 * 60 * 1000;
 export const COOKIE_MAX_AGE_S = 24 * 60 * 60;
 /** A sign-in started at the provider must come back within 10 minutes. */
 export const FLOW_MS = 10 * 60 * 1000;
-/** The close code a socket gets when its sign-in ends (signed out). */
+/** The close code a socket gets when its sign-in ends (signed out, or the longest stay is over). */
 export const SIGNED_OUT_CLOSE = 4401;
+/** The longest a page stays in on one sign-in: after a day it is asked to sign in again, never during a call. */
+export const MAX_STAY_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a sign-in began more than the longest stay ago. */
+export const overStay = (identity: { iat: number }, now: number) => now - identity.iat > MAX_STAY_MS;
 
 const MAX_COOKIE_VALUE = 3 * 1024;
 const MAX_NAME = 64;

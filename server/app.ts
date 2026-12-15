@@ -46,7 +46,7 @@ import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
 import { relayIce, type TurnConfig } from './turn';
-import { isOpenPath, meAnswer, type Identity, type SignInConfig } from './sign-in';
+import { isOpenPath, meAnswer, overStay, SIGNED_OUT_CLOSE, type Identity, type SignInConfig } from './sign-in';
 import type { SignInRuntime } from './oidc';
 
 export interface ServerOptions {
@@ -126,7 +126,7 @@ export interface ServerOptions {
   /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
   logNames?: boolean;
   /** SIGN_IN=oidc: who people are comes from a signed cookie (README, Signing in). Unset = off, today's behaviour. */
-  signIn?: SignInConfig & { now?: () => number };
+  signIn?: SignInConfig & { now?: () => number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
   /** Loads the sign-in module; tests replace it. Only called when `signIn` is set. */
   signInLoader?: () => Promise<typeof import('./oidc')>;
 }
@@ -1567,6 +1567,23 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
   }
 
+  // With sign-in on: a page signed in more than a day ago is asked to sign in again, at the first sweep when its person
+  // is not in a call (a call is never cut). One sweep a minute over the open sockets; no timer with sign-in off.
+  const signInNow = opts.signIn?.now ?? Date.now;
+  const staySweep = opts.signIn
+    ? setInterval(guarded('sign-in stay', () => {
+        const t = signInNow();
+        for (const ws of wss.clients) {
+          const identity = socketIds.get(ws);
+          if (!identity || !overStay(identity, t)) continue;
+          const c = conns.get(ws);
+          if (c && links.conversationMembers(c.p.id).length > 0) continue;
+          ws.close(SIGNED_OUT_CLOSE, 'sign in again');
+        }
+      }), opts.signIn.sweepMs ?? 60_000)
+    : undefined;
+  staySweep?.unref();
+
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
   const pinger = setInterval(guarded('ping', () => {
     for (const ws of wss.clients) {
@@ -1592,6 +1609,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     links.stop();
     store?.flush(false); // the last attempt
     clearInterval(pinger);
+    clearInterval(staySweep);
     clearInterval(pruner);
     clearInterval(arenaTimer);
     clearInterval(jamTimer);
@@ -1624,6 +1642,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     const fail = (err: unknown) => {
       links.stop();
       clearInterval(pinger);
+      clearInterval(staySweep);
       clearInterval(pruner);
       clearInterval(arenaTimer);
       clearInterval(jamTimer);

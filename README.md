@@ -299,10 +299,11 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
   nothing is stored on the server), but changing `SESSION_SECRET` signs everyone out.
 - **Signing out** leaves the office only; it does not sign you out of the company account. The admin key (see Admin)
   still works on top of sign-in.
-- **Staying in and removing someone.** An open page stays in with no upper limit: a tab left open stays in for days, and
-  someone whose account is disabled stays until their page reconnects. To remove someone now, disable their account at
-  the provider, then restart the office: every page must sign in again (a release does the same). Signed-out sign-ins are
-  remembered in memory only, so after a restart a copied cookie works again until its 12 hours end.
+- **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (it is
+  asked once the call ends). Until then someone whose account is disabled stays until their page reconnects. To remove
+  someone now, disable their account at the provider, then restart the office: every page must sign in again (a release
+  does the same). Signed-out sign-ins are remembered in memory only, so after a restart a copied cookie works again until
+  its 12 hours end.
 - **Limits.** The sign-in routes allow 120 requests a minute per address.
 - **Starting fresh.** Ids change when sign-in is switched on, so desks claimed before belong to the old browser ids. Use a
   fresh data volume when you switch it on.

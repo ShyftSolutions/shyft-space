@@ -36,6 +36,7 @@ export async function startSignedInOffice(
     issuer?: Partial<FakeIssuerOptions>;
     clientSecret?: string;
     now?: () => number;
+    sweepMs?: number;
     server?: Partial<ServerOptions>;
   } = {},
 ): Promise<SignedInOffice> {
@@ -53,6 +54,7 @@ export async function startSignedInOffice(
       sessionSecret: SESSION_SECRET,
       publicUrl,
       now: opts.now,
+      sweepMs: opts.sweepMs,
     },
   });
   return {
