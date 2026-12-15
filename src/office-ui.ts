@@ -235,6 +235,21 @@ export function notice(text: string, opts: NoticeOpts = {}) {
   window.setTimeout(() => el.remove(), opts.ttlMs ?? 4000);
 }
 
+/** A person left the office: their ring, wave or knock notice (its buttons would do nothing now) goes, and one line says they left. */
+export function senderLeft(playerId: string, memberId: string | undefined, name: string) {
+  const box = $('notices');
+  const keys = [`ring:${playerId}`, `wave:${playerId}`];
+  if (memberId) keys.push(`knock:${memberId}`);
+  let removed = false;
+  for (const key of keys) {
+    box.querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach((el) => {
+      el.remove();
+      removed = true;
+    });
+  }
+  if (removed) notice(`${name} left`, { key: `left:${playerId}`, ttlMs: 4000 });
+}
+
 // ------------------------------------------------------------------ desks
 
 /** A desk's label and highlight, as the top-down renderer draws it. */
