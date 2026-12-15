@@ -1098,6 +1098,10 @@ function onMessage(msg: ServerMsg) {
     case 'chat':
       onChat(msg.id, msg.name, msg.text, msg.zone, msg.scope ?? 'office');
       break;
+    case 'ice':
+      session.ice = msg.ice;
+      media.setIceServers(msg.ice);
+      break;
     case 'links': {
       const wasTalking = !!conversation;
       links = msg.links;
