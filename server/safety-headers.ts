@@ -1,9 +1,9 @@
 /**
- * The headers every HTTP answer carries: the browser does not guess a file's type, sends no address of the office to
- * other sites, lets only the office itself use the camera, microphone and screen, and shows the office in a frame only
- * on the office's own pages and the origins in FRAME_ANCESTORS. HSTS only when PUBLIC_URL is https: on a plain-http
- * office it would make browsers refuse it. No rule for scripts, styles, fonts or connections (the page still loads a
- * web font from outside).
+ * The headers every HTTP answer carries: the browser does not guess a file's type, tells other sites only the office's
+ * origin, never a path or a query, lets only the office itself use the camera, microphone and screen, and shows the
+ * office in a frame only on the office's own pages and the origins in FRAME_ANCESTORS. HSTS only when PUBLIC_URL is
+ * https: on a plain-http office it would make browsers refuse it. No rule for scripts, styles, fonts or connections
+ * (the page still loads a web font from outside).
  */
 
 export interface SafetyHeaderOptions {
@@ -19,8 +19,9 @@ const HSTS = 'max-age=15552000';
 export function safetyHeaders(opts: SafetyHeaderOptions): Record<string, string> {
   const headers: Record<string, string> = {
     'X-Content-Type-Options': 'nosniff',
-    // same-origin, not no-referrer: with no-referrer a form posted to the office itself carries `Origin: null`.
-    'Referrer-Policy': 'same-origin',
+    // Other sites get the office's bare origin only, never the path, query or fragment (so never the admin key); with
+    // no referrer at all the jam's video player refuses to play. A form posted to the office itself keeps its Origin.
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
     'Content-Security-Policy': `frame-ancestors ${["'self'", ...opts.frameAncestors].join(' ')}; base-uri 'self'; object-src 'none'`,
   };
