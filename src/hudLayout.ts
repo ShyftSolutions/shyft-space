@@ -19,7 +19,7 @@ export function centreWithin(width: number, pageWidth: number, minLeft: number, 
 /**
  * The left edge, in whole CSS pixels, of a piece that is `width` wide and sits between `minLeft` and `maxRight`: centred on the page when that fits,
  * as near the middle as the bounds allow otherwise (centreWithin), never wider than the bounds and never left of the first whole pixel inside them.
- * Used for the centre dialogs and the lock hint (the call panel and the pills use centreWithin directly).
+ * Used for the centre dialogs (the call panel and the pills use centreWithin directly).
  */
 export function pieceLeft(width: number, pageWidth: number, minLeft: number, maxRight: number): number {
   const w = Math.min(Math.max(0, width), Math.max(0, maxRight - minLeft));
@@ -146,15 +146,12 @@ export function canvasBoxes(view: '2d' | '3d', mapLabel: Box | null): CanvasBox[
   return view === '2d' && mapLabel ? [{ id: 'mapLabel', ...mapLabel }] : [];
 }
 
-/** The one-line form of the lock hint (the text and the "Invert mouse up/down" checkbox on one row). The style sheet sizes the bottom form to this. */
-export const LOCK_HINT_LINE_H = 40;
 /**
- * The hint line: the one line over the bar's middle that holds the look hint, the desk hint and the desk cue, one at a time. It is the lock hint's
- * one-line form, and its room is always kept in the bottom reserve (shown or not), so nothing moves when a hint comes and goes.
+ * The hint line: the one line over the bar's middle (the bottom-centre cell) that holds the desk hint, the look hint and the desk cue, one at a
+ * time. Each is this high (src/style.css `#hintLine > *`, checked in tests/unit/hud-css.test.ts), and the line is always counted in the bottom
+ * reserve (shown or not), so nothing moves when a hint comes and goes.
  */
-export const HINT_LINE_H = LOCK_HINT_LINE_H;
-/** The centred form (two lines: the text, then the checkbox). */
-export const LOCK_HINT_CENTRE_H = 72;
+export const HINT_LINE_H = 40;
 /** A centre dialog (desk card, shop, board) is given at least this much height; under it the dialog sits over the call panel instead. */
 export const CENTRE_MIN = 300;
 /** The notices column's widest: `min(320px, 100vw - 32px)` in src/style.css. */
@@ -167,17 +164,14 @@ export const noticesWidth = (viewW: number) => Math.max(0, Math.min(NOTICES_MAX_
  */
 const PEOPLE_COUNT_ONLY_WHERE_IT_REACHES_TOP = true;
 
-/** The tallest of the three bottom cells: chat, the bottom-centre column (without the lock hint) and the bottom-right column. */
-export function bottomBandH(i: { chatH: number; bottomCentreH: number; bottomRightH: number }): number {
-  return Math.max(0, i.chatH, i.bottomCentreH, i.bottomRightH);
-}
-
 /**
- * --hud-bottom-reserve: from the page bottom up, the bar (and its inset and a gap), then the tallest of the bottom cells and the hint line, then a
- * gap. The hint line is always counted, shown or not. The music card and the notices are not in it.
+ * --hud-bottom-reserve: from the page bottom up, the bar (and its inset and a gap), then the tallest of the three bottom cells, then a gap. The
+ * middle cell is the arena health box (`bottomCentreH`, measured without the hint line) with the hint line under it: the line is always counted,
+ * shown or not. The music card and the notices are not in it.
  */
 export function bottomReserveOf(i: { chatH: number; bottomCentreH: number; bottomRightH: number; barH: number }): number {
-  return aboveBar(i.barH) + Math.max(HINT_LINE_H, bottomBandH(i)) + HUD_GAP;
+  const middle = HINT_LINE_H + (i.bottomCentreH > 0 ? HUD_GAP + i.bottomCentreH : 0);
+  return aboveBar(i.barH) + Math.max(0, i.chatH, i.bottomRightH, middle) + HUD_GAP;
 }
 
 export interface TopRightInput {
@@ -245,7 +239,7 @@ export interface HudReservesInput {
   chatH: number;
   /** The music card: which side it sits on and its height, or null when it is not shown. */
   card: { side: 'left' | 'right'; h: number } | null;
-  /** The bottom-right column and the bottom-centre column (arena health, the hint line's own content), measured WITHOUT the lock hint. */
+  /** The bottom-right column and the bottom-centre column (the arena health box), measured WITHOUT the hint line (the reserve adds that line itself). */
   bottomRightH: number;
   bottomCentreH: number;
   /** The notices stack as measured (it may already be clipped at the last max height). */
@@ -357,11 +351,9 @@ export interface TopBandInput extends HudSides {
   /** The pills zone: the widest pill on one line (its natural width) and the zone's height (single-line pills). */
   pillsW: number;
   pillsH: number;
-  /** The desk cue's measured height while it shows (it is one of the pills, so it is in `pillsH`, and is taken out again); 0 or absent while it is hidden. Row 2 counts only DESK_CUE_LINE_H, never this. */
-  cueH?: number;
   /** The call panel's own width (it follows callMaxW). */
   callW: number;
-  /** The bottom cells (see HudReservesInput); the bottom-centre column is measured without the lock hint. */
+  /** The bottom cells (see HudReservesInput); the bottom-centre column is measured without the hint line. */
   chatH: number;
   bottomRightH: number;
   bottomCentreH: number;
@@ -386,24 +378,13 @@ export interface TopBand {
   bottomReserve: number;
 }
 
-/**
- * The height of the desk cue pill: fixed in src/style.css (`#deskCue { height: 34px; box-sizing: border-box }`, tests/unit/hud-css.test.ts checks
- * they agree). 34 is what it measured with its Customize desk button (20 px) inside a 6 px padding and a 1 px border. In top-down row 2 always
- * leaves room for this line under the other pills, whether the cue shows or not, so the call panel never moves when the cue comes and goes
- * (ui-quality 2b review N2). First person does not count it.
- */
-export const DESK_CUE_LINE_H = 34;
-
 /** Row 2 of the top band and everything that hangs from it: the pills, the call panel's room, the shared bottom reserve. Pure; no measurement here. */
 export function topBand(i: TopBandInput): TopBand {
   const pos = (n: number) => Math.max(0, n);
   const column = topRightColumn({ viewW: i.viewW, viewH: i.viewH, mode: i.view, barH: i.barH, switchW: i.switchW, mapW: i.mapW, mapH: i.mapH });
   const pillsBottom = HUD_INSET + pos(i.pillsH);
-  // Top-down: the cue's line is always counted (the pills without the cue, a gap and the cue line), so row 2 is the same with and without it.
-  const cueH = pos(i.cueH ?? 0);
-  const pillsWithoutCue = pos(i.pillsH - (cueH > 0 ? cueH + HUD_GAP : 0));
-  const row2PillsBottom = i.view === '2d' ? HUD_INSET + pillsWithoutCue + HUD_GAP + DESK_CUE_LINE_H : pillsBottom;
-  const row2Top = Math.max(column.slotTop, i.view === '2d' || i.pillsH > 0 ? row2PillsBottom + HUD_GAP : 0);
+  // The desk cue is on the hint line now, not among the pills, so row 2 follows the pills as they are.
+  const row2Top = Math.max(column.slotTop, i.pillsH > 0 ? pillsBottom + HUD_GAP : 0);
 
   // The pills sit at the top inset, between the people list and the right column: always clear of the view switch (same row), and, in first
   // person, of the small map under it only when they are tall enough to reach it.
@@ -433,8 +414,6 @@ export interface CentreZoneInput extends HudSides {
   /** From topBand. */
   row2Top: number;
   bottomReserve: number;
-  /** The bar's height: the one-line hint sits right over the bar. */
-  barH: number;
   /** The call panel's height; 0 when it is not shown. */
   callH: number;
 }
@@ -449,13 +428,9 @@ export interface CentreZone {
   height: number;
   /** The dialog sits over the call panel (body[data-centre-over]). */
   over: boolean;
-  /** Where the lock hint is drawn: centred in the free area under the call, or as the hint line right over the bar when that area is too short. Follows the call's height only. */
-  hintIn: 'centre' | 'bottom';
-  /** The hint's top edge in either form. */
-  hintTop: number;
 }
 
-/** The centre zone of the dialogs (desk card, shop, board) and the lock hint. Notices are not an input: the zone clears their column always. */
+/** The centre zone of the dialogs (desk card, shop, board). Notices are not an input: the zone clears their column always. */
 export function centreZone(i: CentreZoneInput): CentreZone {
   const pos = (n: number) => Math.max(0, n);
   const floor = pos(i.viewH - i.bottomReserve);
@@ -469,12 +444,7 @@ export function centreZone(i: CentreZoneInput): CentreZone {
   const noticesLeft = i.viewW - HUD_INSET - noticesWidth(i.viewW);
   const right = Math.max(b.left, Math.min(b.right, noticesLeft - HUD_GAP));
 
-  const free = floor - underCall;
-  const hintIn = free >= LOCK_HINT_CENTRE_H + 2 * HUD_INSET ? 'centre' : 'bottom';
-  const hintTop = hintIn === 'centre'
-    ? underCall + (free - LOCK_HINT_CENTRE_H) / 2
-    : pos(i.viewH - aboveBar(i.barH) - HINT_LINE_H);
-  return { top, left: b.left, right, width: right - b.left, height: pos(floor - top), over, hintIn, hintTop };
+  return { top, left: b.left, right, width: right - b.left, height: pos(floor - top), over };
 }
 
 /**

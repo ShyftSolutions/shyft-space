@@ -16,19 +16,17 @@
 //   #viewToggle      the view switch's width (its words)
 //   #chat            its height is the bottom-left reserve
 //   #jamCard         its height is a reserve; its class (the side) and `hidden` are watched as attributes
-//   bottom-centre    the desk hint and the health box set the bottom reserve
+//   bottom-centre    the health box sets the bottom reserve; the hint line under it is taken out again (the reserve always counts one line)
 //   bottom-right     the Build button and the help set the notices' floor
 //   #notices         its content height pushes the side panels up
 //   pills zone       its height (the pills are single-line, so it does not follow the width written to it) sets where row 2 starts;
 //                    what the pills say is watched by a mutation observer that only asks for a pass when their text or visibility changed
 //   #callPanel       its size follows --hud-call-max-w / --hud-call-max-h, which never come from its own size; its own size only
 //                    moves --hud-call-left and --hud-centre-top
-//   #lockHint        shown or hidden: its one line is reserved either way (never its measured box, so the form it is drawn in
-//                    does not feed back); its width is read only to place it (pieceLeft), after the pass has written its form
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
 // Not watched, because its size follows what this file writes: the side slot. (The view switch is watched for its width; the small map's size comes from the world's size, which schedules a pass.) The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { BAR_H, HUD_GAP, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
+import { BAR_H, HUD_GAP, centreZone, hudReserves, jamMaxH, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -101,13 +99,13 @@ function pass() {
   for (const e of pillsZone ? Array.from(pillsZone.children) : []) {
     if (e instanceof HTMLElement && !e.hidden) pillsNatural = Math.max(pillsNatural, pillNatural(e));
   }
-  const cue = byId('deskCue');
-  const cueShows = !!cue && !cue.hidden;
   const map = deps.mapSize();
+  const hintH = size(byId('hintLine')).height;
   const measured = {
     chatH: size(byId('chat')).height,
     bottomRightH: size(zone('bottom-right')).height,
-    bottomCentreH: size(zone('bottom-centre')).height,
+    // The cell without the hint line (the reserve counts that line itself, shown or not; its box is 0 high while no hint shows).
+    bottomCentreH: Math.max(0, size(zone('bottom-centre')).height - (hintH > 0 ? hintH + HUD_GAP : 0)),
     noticesH: notices ? notices.scrollHeight : 0,
   };
   const peopleBox = { height: chipBox.height + (listBox.height > 0 ? HUD_GAP + listBox.height : 0) };
@@ -127,10 +125,10 @@ function pass() {
   };
   const band = topBand({
     ...sides, viewH, view: deps.view(), mapW: map.w, mapH: map.h, switchW, barH: BAR_H,
-    pillsW: pillsNatural, pillsH: size(pillsZone).height, cueH: cueShows ? size(cue).height : 0, callW: size(byId('callPanel')).width,
+    pillsW: pillsNatural, pillsH: size(pillsZone).height, callW: size(byId('callPanel')).width,
     chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH,
   });
-  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, barH: BAR_H, callH });
+  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, callH });
 
   // 3. Write, each value only when it changed.
   const props = changedEntries(written, {
@@ -147,34 +145,26 @@ function pass() {
     '--hud-centre-top': px(centre.top),
     '--hud-centre-left': px(centre.left),
     '--hud-centre-right': px(viewW - centre.right),
-    '--hud-hint-top': px(centre.hintTop),
     '--hud-notices-max-h': px(r.noticesMaxH),
     '--hud-jam-max-h': px(jamMaxH(viewH, measured.chatH, BAR_H)),
   });
   for (const [k, v] of props) root.style.setProperty(k, v);
-  // Two flags for the style sheet: the dialog sits over the call panel (only while it does), and where the lock hint is drawn.
+  // One flag for the style sheet: the dialog sits over the call panel (only while it does).
   const flags = document.body.dataset;
   if (centre.over) flags.centreOver = '';
   else delete flags.centreOver;
-  if (flags.hintIn !== centre.hintIn) flags.hintIn = centre.hintIn;
-  // 4. Place the pieces of the centre zone on the page's middle. This reads boxes, so it runs after the writes above (the zone's bounds
-  // set the dialogs' widths and the hint's width and form). What it writes (a dialog's shift, the hint's left edge) moves a piece without
-  // resizing it: a dialog's width follows the zone it sits in (min(300px, 100%)) and the hint's width its text and its max width, none
-  // of them its left edge, so neither is watched for size here and the next pass reads the same widths and writes nothing.
+  // 4. Place the dialogs of the centre zone on the page's middle. This reads boxes, so it runs after the writes above (the zone's bounds
+  // set the dialogs' widths). What it writes (a dialog's shift) moves a piece without resizing it: a dialog's width follows the zone it sits
+  // in (min(300px, 100%)), not its left edge, so it is not watched for size here and the next pass reads the same widths and writes nothing.
   const centreZoneEl = zone('centre');
   for (const e of centreZoneEl ? Array.from(centreZoneEl.children) : []) {
     if (!(e instanceof HTMLElement) || e.hidden) continue;
     const box = e.getBoundingClientRect();
-    if (e.id === 'lockHint') {
-      const left = pieceLeft(box.width, viewW, centre.left, centre.right);
-      if (root.style.getPropertyValue('--hud-hint-left') !== px(left)) root.style.setProperty('--hud-hint-left', px(left));
-    } else {
-      const was = dialogShift.get(e) ?? 0;
-      const dx = pieceShift(box.width, viewW, centre.left, centre.right, box.left - was);
-      if (dx !== was) {
-        dialogShift.set(e, dx);
-        e.style.setProperty('--hud-dx', `${dx}px`);
-      }
+    const was = dialogShift.get(e) ?? 0;
+    const dx = pieceShift(box.width, viewW, centre.left, centre.right, box.left - was);
+    if (dx !== was) {
+      dialogShift.set(e, dx);
+      e.style.setProperty('--hud-dx', `${dx}px`);
     }
   }
   // Newest notice stays in view when the box is capped and scrolls.
@@ -210,21 +200,9 @@ export function initHudZones(d: HudZonesDeps) {
   // shift this file writes (see step 4 of the pass), so watching it cannot loop. `hidden` changes ask for a pass in the same frame.
   const centreEl = zone('centre');
   for (const e of centreEl ? Array.from(centreEl.children) : []) {
-    if (!(e instanceof HTMLElement) || e.id === 'lockHint') continue;
+    if (!(e instanceof HTMLElement)) continue;
     ro.observe(e);
     new MutationObserver(() => scheduleHudLayout()).observe(e, { attributes: true, attributeFilter: ['hidden'] });
-  }
-  const hint = byId('lockHint');
-  // The one-line form ends its text in an ellipsis when the zone is narrow: the whole sentence is in its title.
-  const hintText = hint?.firstElementChild;
-  if (hintText instanceof HTMLElement && !hintText.title) hintText.title = hintText.textContent?.trim() ?? '';
-  if (hint) {
-    let shown = !hint.hidden;
-    new MutationObserver(() => {
-      if (shown === !hint.hidden) return;
-      shown = !hint.hidden;
-      scheduleHudLayout();
-    }).observe(hint, { attributes: true, attributeFilter: ['hidden'] });
   }
   const box = byId('notices');
   // A capped notices box keeps its size when a notice arrives (it scrolls), so its content is watched as well.

@@ -50,7 +50,7 @@ describe('the 2b pass settles in one step (topBand then centreZone, outputs fed 
       const first = topBand(base);
       const second = topBand({ ...base, callW: Math.min(466, first.callMaxW), pillsW: Math.min(260, first.pillsW || 260) });
       expect(second).toEqual(first);
-      const c = (r: typeof first) => centreZone({ ...sides, viewH: 768, row2Top: r.row2Top, bottomReserve: r.bottomReserve, barH: BAR_H, callH: Math.min(240, r.callMaxH) });
+      const c = (r: typeof first) => centreZone({ ...sides, viewH: 768, row2Top: r.row2Top, bottomReserve: r.bottomReserve, callH: Math.min(240, r.callMaxH) });
       expect(c(second)).toEqual(c(first));
       expect(first.row2Top).toBeGreaterThan(0);
     });
@@ -104,5 +104,17 @@ describe('the hint line in src/main.ts and src/office-ui.ts', () => {
   });
   it('writes the desk hint to the page only when its words change', () => {
     expect(ui).toMatch(/if \(text === hintShown\) return;/);
+  });
+  it('the hint line is in the bottom-centre cell: the zones script measures the cell without it and no longer places a look hint or writes a form', () => {
+    const zones = fs.readFileSync(path.join(root, 'src/hudZones.ts'), 'utf8');
+    expect(zones).toMatch(/byId\('hintLine'\)/); // its height is taken out of the bottom-centre cell
+    expect(zones).not.toMatch(/lockHint|hintIn|hud-hint|hintTop|cueH|cueShows/);
+  });
+  it('the three hints are one element each in #hintLine, in index.html', () => {
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    const line = html.slice(html.indexOf('id="hintLine"'), html.indexOf('data-hud-zone="bottom-right"'));
+    for (const id of ['deskHint', 'deskCue', 'lockHint', 'invertLook']) expect(line, id).toContain(`id="${id}"`);
+    expect(html.match(/id="lockHint"/g)).toHaveLength(1);
+    expect(html.match(/id="deskCue"/g)).toHaveLength(1);
   });
 });

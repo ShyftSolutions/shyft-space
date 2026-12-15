@@ -119,7 +119,7 @@ html, body {
   grid-template-columns: minmax(260px, 420px) 1fr auto;
   grid-template-areas: "jamL . jamR" "chat centre br";
 }
-/* The area pills: one line (the area name, the room banner or the arena score), then the arena banner and the desk cue, each on one line.
+/* The area pills: one line (the area name, the room banner or the arena score), then the arena banner, each on one line.
    Centred on the page when that is free, else as near the middle as the gap between the people list and the right column allows. */
 [data-hud-zone="pills"] {
   position: absolute; top: 16px; left: var(--hud-pills-left, 16px); width: var(--hud-pills-w, max-content);
@@ -130,7 +130,6 @@ html, body {
    way (#arenaBanner .abText) and the button stays whole. */
 [data-hud-zone="pills"] > :not(#arenaBanner) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #arenaBanner { order: 1; }
-#deskCue { order: 2; }
 /* One line in the slot: during a match the score takes it. */
 /* The call panel starts under the whole top bar (and the pills), between the people list and the open side panel. */
 [data-hud-zone="call"] {
@@ -149,7 +148,7 @@ html, body {
 /* The dialogs sit in the middle of the page when the zone's bounds allow it, else as near as they allow: src/hudZones.ts writes the shift
    from the centred-in-the-zone place (--hud-dx on the dialog itself). Moving a dialog this way never changes its size. */
 [data-hud-zone="centre"] > .panel { position: relative; left: var(--hud-dx, 0px); }
-[data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+[data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 [data-hud-zone="bottom-right"] { position: static; grid-area: br; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 
 button {
@@ -225,17 +224,19 @@ select {
 .dot.busy { background: #f1c453; }
 .dot.dnd { background: #e04f5f; }
 
-#deskCue {
-  /* A fixed height (DESK_CUE_LINE_H in src/hudLayout.ts): the call panel never moves when the cue shows. One line; the label gives way first. */
-  height: 34px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 10px; /* a gap, not a margin: the zones script sums the parts and the gap (pillNaturalWidth) */
-  font: 800 14px/1.2 var(--font);
-  padding: 6px 16px;
-  border-radius: var(--radius-pill);
-  color: #fff;
-  background: var(--accent);
-  white-space: nowrap;
-  pointer-events: none;
+/* The hint line: the one line over the bar's middle (the bottom-centre cell, under the arena health box). It holds the desk hint, the cue for your own
+   desk and the look hint, and exactly one of them shows at a time (src/main.ts applyHints). Each is HINT_LINE_H (src/hudLayout.ts) high, so the
+   bottom reserve, which always counts the line, never changes when a hint comes or goes; a text longer than the room ends in an ellipsis (the
+   look hint's checkbox and the cue's button stay whole). With no hint shown the line takes no room at all (no flex gap either). */
+#hintLine { order: 2; min-width: 0; max-width: 100%; display: flex; justify-content: center; }
+#hintLine:not(:has(> :not([hidden]))) { display: none; }
+#hintLine > * {
+  position: static; box-sizing: border-box; height: 40px; min-width: 0; max-width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 10px; /* a gap, not a margin */
+  padding: 0 18px; border-radius: var(--radius-pill);
+  font: 800 14px/1.2 var(--font); white-space: nowrap; pointer-events: none;
 }
+#deskCue { color: #fff; background: var(--accent); }
 
 #deskCue .cueText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #deskCue .cueBtn { flex: none; pointer-events: auto; font: 800 12px/1 var(--font); padding: 4px 10px; border-radius: var(--radius-pill); border: 0; background: var(--ink); color: #fff; cursor: pointer; }
@@ -262,13 +263,6 @@ select {
 #deskLookPanel .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 #deskLookPanel .dlPreview { align-self: center; border-radius: 6px; max-width: 100%; }
 
-#deskHint {
-  font: 800 14px/1.2 var(--font);
-  padding: 8px 16px;
-  border-radius: var(--radius-pill);
-  white-space: nowrap;
-  pointer-events: none;
-}
 
 /* After #join in the page (not in #hud) so a notice shows over the Character screen; it stands above the corner buttons and, when
    there are many, scrolls inside the room hudZones leaves (the side panel keeps its minimum). */
@@ -484,33 +478,14 @@ body.building #buildBtn { display: none; }
 #keysRows dd { margin: 0; color: var(--text); }
 #keysRows kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 6px; background: var(--raise2); color: var(--text); font: 600 12px/1.5 var(--font); text-align: center; box-shadow: inset 0 0 0 1px var(--line); }
 
-/* Placed by --hud-hint-top in both forms (src/hudLayout.ts computes it; src/hudZones.ts writes it; the node never moves), so it never
-   takes the dialog zone's "over the call" top. Centred form: two lines (the text, then the checkbox) in the free middle under the call,
-   between the centre zone's left and right edges, centred on the page when that fits (--hud-hint-left, from pieceLeft; the values that keep the dialogs clear of the people list, an open side panel, the music
-   card and the notices). One-line form (body[data-hint-in=bottom]): one line above the whole bottom band (chat, bottom-centre,
-   bottom-right), LOCK_HINT_LINE_H (40px) high, between the same edges; when it is narrower than its text the text ends in an ellipsis
-   (full text in its title) and the checkbox stays whole and clickable. The bottom reserve keeps that line whichever form is drawn. */
-#lockHint {
-  position: fixed; top: var(--hud-hint-top, auto);
-  left: var(--hud-hint-left, var(--hud-centre-left, 16px)); right: auto;
-  width: max-content; max-width: calc(100vw - var(--hud-centre-left, 16px) - var(--hud-centre-right, 16px)); margin: 0;
-  font: 800 14px/1.2 var(--font);
-  background: var(--panel);
-  border-radius: var(--radius-pill);
-  padding: 10px 18px;
-  pointer-events: none;
-  text-align: center;
-}
-body[data-hint-in="bottom"] #lockHint {
-  display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 18px; white-space: nowrap; box-sizing: border-box;
-}
-body[data-hint-in="bottom"] #lockHint > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-body[data-hint-in="bottom"] #lockHint .invertLook { margin-top: 0; flex: none; }
+/* The look hint ("Click to look around", first person until the mouse is captured) is a piece of the hint line (see #hintLine). Its text gives way
+   with an ellipsis (the full sentence is in its title); the Invert mouse checkbox stays whole and clickable. */
+#lockHint > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #lockHint .invertLook {
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 6px;
-  margin-top: 6px;
   font: 700 12px/1.2 var(--font);
   color: var(--muted);
   cursor: pointer;

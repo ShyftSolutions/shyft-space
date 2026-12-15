@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DESK_CUE_LINE_H, HUD_GAP, LOCK_HINT_LINE_H, VIEW_SWITCH_H } from '../../src/hudLayout';
+import { HINT_LINE_H, HUD_GAP, VIEW_SWITCH_H } from '../../src/hudLayout';
 import { Z_SCALE } from '../../src/hudSlots';
 import { STATUS_PRESETS } from '../../shared/status';
 
@@ -111,7 +111,7 @@ function mediaBlocks(text: string): string[] {
 }
 
 describe('the zones place the pieces; no special case does', () => {
-  const placed = ['#placeChip', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#keysCard', '#bar'];
+  const placed = ['#placeChip', '#arenaBanner', '#deskCue', '#hintLine', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#keysCard', '#bar'];
   const placing = /(^|[;\s{])(top|right|bottom|left|inset|max-height)\s*:/;
   const mentions = (selector: string) =>
     selector.split(',').some((part) => placed.some((id) => new RegExp(`${id}(?![\\w-])`).test(part)));
@@ -163,8 +163,9 @@ describe('the overlay markup (index.html)', () => {
 
   it('the music card, chat and the two small columns are in the bottom grid; the music card is a direct child of it', () => {
     const grid = html.slice(at('data-hud-zone="bottom"'), at('data-hud-zone="centre"'));
-    for (const id of ['jamCard', 'chat', 'deskHint', 'keysCard']) expect(grid, id).toContain(`id="${id}"`);
-    expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="deskHint"/);
+    for (const id of ['jamCard', 'chat', 'hintLine', 'deskHint', 'deskCue', 'lockHint', 'keysCard']) expect(grid, id).toContain(`id="${id}"`);
+    expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="hintLine"/);
+    expect(grid).toMatch(/id="hintLine"[\s\S]*id="deskHint"[\s\S]*id="deskCue"[\s\S]*id="lockHint"[\s\S]*id="invertLook"/);
     expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="keysCard"/);
   });
 
@@ -185,13 +186,14 @@ describe('the overlay markup (index.html)', () => {
       return html.slice(start, next < 0 ? html.length : next);
     };
     const pills = zoneOf('pills');
-    for (const id of ['arenaBanner', 'deskCue']) expect(pills, id).toContain(`id="${id}"`);
+    expect(pills).toContain('id="arenaBanner"');
+    expect(pills).not.toContain('deskCue'); // the desk cue is on the hint line
     expect(html).not.toMatch(/id="(zone|areaBanner)"/); // the place chip took their place
     expect(zoneOf('call')).toContain('id="callPanel"');
     expect(zoneOf('call')).toContain('id="shareStage"');
     const centre = html.slice(at('data-hud-zone="centre"'), at('id="join"'));
-    for (const id of ['deskCard', 'arenaShop', 'arenaBoard', 'lockHint']) expect(centre, id).toContain(`id="${id}"`);
-    expect(centre).toMatch(/id="lockHint"[\s\S]*id="invertLook"/);
+    for (const id of ['deskCard', 'arenaShop', 'arenaBoard']) expect(centre, id).toContain(`id="${id}"`);
+    expect(centre).not.toContain('lockHint'); // the look hint is on the hint line
   });
 
   it('the zones read the --hud-* values and the dialogs shrink to the centre zone', () => {
@@ -212,34 +214,33 @@ describe('the overlay markup (index.html)', () => {
     expect(body('#shareStage .stageFrame')).toMatch(/var\(--hud-call-max-h/);
   });
 
-  it('the lock hint\'s one-line form is exactly LOCK_HINT_LINE_H high and holds the checkbox on the same row', () => {
-    const one = rules(css).find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint')?.body ?? '';
-    expect(one).toMatch(new RegExp(`(^|[;\\s])height\\s*:\\s*${LOCK_HINT_LINE_H}px`));
-    expect(one).toMatch(/display\s*:\s*flex/);
-    expect(one).toMatch(/white-space\s*:\s*nowrap/);
-  });
-
-  it('the lock hint is placed by --hud-hint-top in both forms (the base rule), never by the dialog zone\'s top', () => {
-    const base = rules(css).find((x) => x.selector === '#lockHint')?.body ?? '';
-    expect(base).toMatch(/position\s*:\s*fixed/);
-    expect(base).toMatch(/top\s*:\s*var\(--hud-hint-top/);
-    expect(base).toMatch(/--hud-centre-left/);
-    expect(base).toMatch(/--hud-centre-right/);
-  });
-
-  it('the one-line form stays between the centre zone\'s edges (clear of an open side panel); its text ends in an ellipsis and the checkbox stays whole', () => {
+  it('the hint line is one line in the middle cell, under the health box, collapsed while no hint shows', () => {
     const r = rules(css);
-    const base = r.find((x) => x.selector === '#lockHint')?.body ?? '';
-    const one = r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint')?.body ?? '';
-    expect(base).toMatch(/max-width\s*:\s*calc\(100vw - var\(--hud-centre-left[^)]*\) - var\(--hud-centre-right/);
-    expect(one).not.toMatch(/left\s*:\s*50%/); // not centred on the page: the zone's edges decide
-    expect(one).not.toMatch(/max-width/); // the base rule's bound stays
-    expect(one).toMatch(/height\s*:\s*40px/);
-    const text = r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint > div')?.body ?? '';
-    expect(text).toMatch(/min-width\s*:\s*0/);
-    expect(text).toMatch(/overflow\s*:\s*hidden/);
-    expect(text).toMatch(/text-overflow\s*:\s*ellipsis/);
-    expect(r.find((x) => x.selector === 'body[data-hint-in="bottom"] #lockHint .invertLook')?.body).toMatch(/flex\s*:\s*none/);
+    const line = r.filter((x) => x.selector === '#hintLine').map((x) => x.body).join(';');
+    expect(line).toMatch(/order\s*:\s*2/);
+    expect(line).toMatch(/min-width\s*:\s*0/);
+    expect(line).toMatch(/max-width\s*:\s*100%/);
+    expect(r.some((x) => /#hintLine:not\(:has\(/.test(x.selector) && /display\s*:\s*none/.test(x.body))).toBe(true);
+    expect(r.find((x) => x.selector === '[data-hud-zone="bottom-centre"]')?.body).toMatch(/min-width\s*:\s*0/);
+  });
+
+  it('each of the three hints is exactly HINT_LINE_H high, in the flow (never fixed), and ends its text in an ellipsis', () => {
+    const r = rules(css);
+    const all = r.filter((x) => x.selector === '#hintLine > *').map((x) => x.body).join(';');
+    expect(all).toMatch(new RegExp(`(^|[;\\s])height\\s*:\\s*${HINT_LINE_H}px`));
+    expect(all).toMatch(/box-sizing\s*:\s*border-box/);
+    expect(all).toMatch(/position\s*:\s*static/);
+    expect(all).toMatch(/white-space\s*:\s*nowrap/);
+    expect(all).toMatch(/min-width\s*:\s*0/);
+    expect(all).toMatch(/max-width\s*:\s*100%/);
+    expect(r.find((x) => x.selector === '#lockHint > div')?.body).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(r.find((x) => x.selector === '#lockHint .invertLook')?.body).toMatch(/flex\s*:\s*none/);
+  });
+
+  it('the centre form of the look hint and its measured places are gone', () => {
+    expect(css).not.toMatch(/data-hint-in|--hud-hint-top|--hud-hint-left/);
+    const base = rules(css).find((x) => x.selector === '#lockHint')?.body ?? '';
+    expect(base).not.toMatch(/position\s*:\s*fixed/);
   });
 
   it('the music card picks its column by a class only', () => {
@@ -306,25 +307,22 @@ describe('the arena banner and the score line give way without losing a part (re
   });
 });
 
-describe('the centre dialogs and the lock hint are placed on the page middle by values the zones script writes (review F1)', () => {
+describe('the centre dialogs are placed on the page middle by values the zones script writes (review F1)', () => {
   const r = rules(css);
-  it('a dialog is shifted by its own --hud-dx and the hint takes its left edge from --hud-hint-left', () => {
+  it('a dialog is shifted by its own --hud-dx', () => {
     const dialogs = r.find((x) => x.selector === '[data-hud-zone="centre"] > .panel')?.body ?? '';
     expect(dialogs).toMatch(/left\s*:\s*var\(--hud-dx/);
-    const hint = r.find((x) => x.selector === '#lockHint')?.body ?? '';
-    expect(hint).toMatch(/left\s*:\s*var\(--hud-hint-left/);
-    expect(hint).not.toMatch(/margin\s*:[^;]*auto/);
   });
 });
 
 describe('the desk cue', () => {
-  it('has the fixed height the layout counts (DESK_CUE_LINE_H), border box', () => {
-    const bodies = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
-    expect(/(?:^|[;\s])height\s*:\s*(\d+)px/.exec(bodies)?.[1]).toBe(String(DESK_CUE_LINE_H));
-    expect(bodies).toMatch(/box-sizing\s*:\s*border-box/);
+  it('is one of the hint line\'s pieces: the same HINT_LINE_H height, no pill of its own at the top', () => {
+    const own = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
+    expect(own).not.toMatch(/(?:^|[;\s])height\s*:/); // the hint line's rule gives the height
+    expect(own).not.toMatch(/order\s*:/);
   });
-  it('spaces the label and the button with a gap, not a margin (the pills sum counts the gap)', () => {
-    const cue = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
+  it('spaces the label and the button with a gap (on the hint line\'s rule), not a margin', () => {
+    const cue = rules(css).filter((r) => r.selector === '#hintLine > *').map((r) => r.body).join(';');
     expect(cue).toMatch(/(?:^|[;\s])gap\s*:\s*10px/);
     const btn = rules(css).filter((r) => r.selector === '#deskCue .cueBtn').map((r) => r.body).join(';');
     expect(btn).not.toMatch(/margin/);

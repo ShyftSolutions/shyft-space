@@ -38,10 +38,9 @@
           <div id="builderPanel" class="panel" hidden></div>
         </div>
       </div>
-      <!-- The pills: one line (the arena score), then the arena banner and the desk cue. The area name is the place chip. -->
+      <!-- The pills: one line (the arena score), then the arena banner. The area name is the place chip. -->
       <div data-hud-zone="pills">
         <div id="arenaBanner" class="panel" hidden></div>
-        <div id="deskCue" class="panel" hidden></div>
       </div>
       <div data-hud-zone="call">
         <div id="callPanel" class="panel" hidden><div id="shareStage" hidden></div></div>
@@ -60,7 +59,15 @@
           </div>
         </div>
         <div data-hud-zone="bottom-centre">
-          <div id="deskHint" class="panel" hidden></div>
+          <!-- The hint line, just over the bar: ONE of these three shows at a time (src/main.ts applyHints picks it with hintPriority). -->
+          <div id="hintLine">
+            <div id="deskHint" class="panel" hidden></div>
+            <div id="deskCue" class="panel" hidden></div>
+            <div id="lockHint" class="panel" hidden>
+              <div title="Click to look around with the mouse">Click to look around with the mouse</div>
+              <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
+            </div>
+          </div>
         </div>
         <div data-hud-zone="bottom-right">
           <div id="keysCard" class="panel" role="region" aria-label="Keys" hidden>
@@ -69,15 +76,11 @@
           </div>
         </div>
       </div>
-      <!-- The dialogs (desk card, shop, board) and the lock hint share the free middle; only one shows at a time. -->
+      <!-- The dialogs (desk card, shop, board) share the free middle; only one shows at a time. -->
       <div data-hud-zone="centre">
         <div id="deskCard" class="panel" hidden></div>
         <div id="arenaShop" class="panel" hidden></div>
         <div id="arenaBoard" class="panel" hidden></div>
-        <div id="lockHint" hidden>
-          <div>Click to look around with the mouse</div>
-          <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
-        </div>
       </div>
       <!-- The bar: one row of picture buttons, bottom centre, the same in both views. Names are in aria-label (the tip shows on hover and keyboard focus),
            keys in aria-keyshortcuts, no title. src/hudSlots.ts barButtons() says which show; the pictures are set by src/main.ts. -->
