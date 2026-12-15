@@ -1118,7 +1118,7 @@ function refreshCallPanel() {
   }
   if (!conversation) return;
   const streams = media.streams();
-  const talking = media.talking();
+  const talking = media.outlined();
   const tiles: TileInfo[] = [];
   for (const id of conversation.members) {
     const p = id === me.id ? me : others.get(id);
