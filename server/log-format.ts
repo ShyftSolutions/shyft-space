@@ -22,7 +22,8 @@ function lifetime(seconds: number): string {
 /** How calls reach the relay: fresh time-limited logins, one fixed login, or no relay. */
 function relay(config: Config): string {
   if (config.turn) return `yes (time-limited, ${lifetime(config.turn.ttlS)})`;
-  return config.ice.length > 1 ? 'yes (fixed login)' : 'no';
+  const relays = config.ice.some((entry) => [entry.urls].flat().some((u) => /^\s*turns?:/i.test(u)));
+  return relays ? 'yes (fixed login)' : 'no';
 }
 
 /** The line the server prints once it listens: where, which build, and how it is set up, with yes/no for secrets. */

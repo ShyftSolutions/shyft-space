@@ -32,7 +32,7 @@ export interface Config {
   adminToken?: string;
   /** ALLOWED_ORIGINS plus the origin of PUBLIC_URL. */
   allowedOrigins: string[];
-  /** STUN and, with TURN_URL and no TURN_SECRET, the TURN relay with its fixed login. */
+  /** STUN and, with TURN_URL and no TURN_SECRET, those addresses with their fixed login. */
   ice: IceServer[];
   /** With TURN_SECRET: the relay that gets a fresh time-limited login in every welcome (server/turn.ts). */
   turn?: TurnConfig;
@@ -48,6 +48,7 @@ const REVISION = /^[A-Za-z0-9._-]{1,64}$/;
 const TURN_TTL_DEFAULT_S = 86400;
 const TURN_TTL_MIN_S = 600;
 const TURN_TTL_MAX_S = 172800;
+const TURN_SECRET_MIN = 32;
 
 /** Turns the environment into settings, or every problem with it. `root` is the repository folder. */
 export function readConfig(env: Record<string, string | undefined>, root: string): ConfigResult {
@@ -119,17 +120,19 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   if (publicOrigin && !allowedOrigins.includes(publicOrigin)) allowedOrigins.push(publicOrigin);
 
-  // TURN_URL: one relay address, or several separated by commas, each turn: or turns:. Never repeated in an error
-  // (it could hold a password).
+  // TURN_URL: one address, or several separated by commas, each stun:, stuns:, turn: or turns:. Never repeated in an
+  // error (it could hold a password).
   let turnUrls: string[] | undefined;
   const turnUrlText = set('TURN_URL');
   if (turnUrlText !== undefined) {
     const list = turnUrlText.split(',').map((u) => u.trim());
-    if (list.every((u) => /^turns?:\S+$/i.test(u))) turnUrls = list;
-    else errors.push('TURN_URL must be one or more relay addresses separated by commas, each starting with turn: or turns:');
+    if (list.every((u) => /^(turns?|stuns?):\S+$/i.test(u))) turnUrls = list;
+    else errors.push('TURN_URL must be one or more addresses separated by commas, each starting with turn:, turns:, stun: or stuns:');
   }
+  const isRelay = (u: string) => /^turns?:/i.test(u);
 
-  // TURN_SECRET: the relay's shared secret; every welcome then carries a fresh login that lasts TURN_TTL_S.
+  // TURN_SECRET: the relay's shared secret; every welcome then carries a fresh login that lasts TURN_TTL_S. Empty or
+  // only spaces counts as unset.
   let turn: TurnConfig | undefined;
   const turnSecret = set('TURN_SECRET')?.trim() || undefined;
   if (turnSecret !== undefined) {
@@ -140,14 +143,24 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       if (value >= TURN_TTL_MIN_S && value <= TURN_TTL_MAX_S) ttlS = value;
       else errors.push(`TURN_TTL_S must be a whole number of seconds from ${TURN_TTL_MIN_S} to ${TURN_TTL_MAX_S}, not ${JSON.stringify(set('TURN_TTL_S'))}`);
     }
+    // Every member sees logins made with it, so a short secret could be guessed from one of them offline.
+    if (turnSecret.length < TURN_SECRET_MIN) {
+      errors.push(`TURN_SECRET must be at least ${TURN_SECRET_MIN} characters; make one with \`openssl rand -hex 32\``);
+    }
     if (turnUrlText === undefined) errors.push('TURN_SECRET needs TURN_URL, the relay address the logins are for');
     else if (set('TURN_USER') !== undefined || set('TURN_PASS') !== undefined) {
       errors.push('TURN_SECRET and TURN_USER/TURN_PASS are two ways to log in to the relay: choose one way and leave the other unset');
+    } else if (turnUrls && !turnUrls.every(isRelay)) {
+      errors.push('TURN_URL may hold only turn: or turns: addresses when TURN_SECRET is set');
+      turnUrls = undefined;
     }
     if (turnUrls) turn = { urls: turnUrls, secret: turnSecret, ttlS };
+  } else if (turnUrls?.some(isRelay) && (set('TURN_USER') === undefined || set('TURN_PASS') === undefined)) {
+    // Browsers refuse every call, not only relayed ones, when a turn: address comes without a login.
+    errors.push('TURN_URL has a relay address, which needs a login: set both TURN_USER and TURN_PASS, or TURN_SECRET');
   }
 
-  // Today's list: Google's STUN server, plus a TURN relay with its fixed login when TURN_URL is set without TURN_SECRET.
+  // Today's list: Google's STUN server, plus TURN_URL with its fixed login (if any) when TURN_SECRET is not set.
   const ice: IceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
   if (turnUrls && !turnSecret) {
     ice.push({ urls: turnUrls.length === 1 ? (env.TURN_URL as string) : turnUrls, username: env.TURN_USER, credential: env.TURN_PASS });
