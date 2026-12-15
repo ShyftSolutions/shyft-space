@@ -48,3 +48,13 @@ function canonical(l: Layout): string {
 export function sameLayout(a: Layout, b: Layout): boolean {
   return a === b || canonical(a) === canonical(b);
 }
+
+export const NOTHING_TO_PUBLISH = 'Nothing to publish: your draft is the same as the office.';
+
+/**
+ * True when publishing would only make a copy of the office: the draft means the same as the office, and the office is still at the
+ * version the draft was based on. When the office has moved on, or a merge is open, a publish does something (it merges).
+ */
+export function nothingToPublish(office: { rev: number; layout: Layout } | null, baseRev: number, draft: Layout, merging: boolean): boolean {
+  return !merging && office !== null && office.rev === baseRev && sameLayout(office.layout, draft);
+}

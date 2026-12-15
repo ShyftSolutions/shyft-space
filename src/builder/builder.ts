@@ -16,6 +16,7 @@ import { session } from '../session';
 import { api, published } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
+import { NOTHING_TO_PUBLISH, nothingToPublish } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
@@ -419,6 +420,8 @@ export class Builder {
 
   private async publish() {
     if (this.busy) return;
+    // A draft that means the same as the office, with the office still at that version, would only make a copy of it.
+    if (nothingToPublish(published, this.baseRev, this.layout, this.merge !== null)) return this.tell(NOTHING_TO_PUBLISH);
     if (this.merge && this.clashes.length) {
       if (this.clashes.some((c) => !this.resolve[c.key])) return;
       const { base, theirs, rev } = this.merge;
