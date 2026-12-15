@@ -91,6 +91,36 @@ describe('restart', () => {
     await until(() => view(C)?.head.host === 'p1', 'Ana host again');
   });
 
+  it('keeps turn-time totals across a restart; the turn running at the crash adds nothing', async () => {
+    const ids = [newMemberId(), newMemberId(), newMemberId()];
+    const [A, B, C] = await session(ids);
+    op(A, { op: 'samples' });
+    op(A, { op: 'start' });
+    await until(() => view(B)?.head.turn === 'p2', 'Ben’s turn');
+    await advance(b, 6_000);
+    op(B, { op: 'endTurn' });
+    await until(() => view(C)?.head.turn === 'p3', 'Cy’s turn');
+    expect(view(C)!.participants.find((p) => p.pid === 'p2')?.turnMs).toBe(6_000);
+    await advance(b, 20_000); // Cy's turn runs 20 s, then the server stops
+    await restart();
+    const C2 = await join('Cy', ids[2]);
+    await enterRoom(C2, ROOM2);
+    await until(() => view(C2)?.participants.find((p) => p.pid === 'p3')?.away === false, 'Cy back');
+    const back = view(C2)!;
+    expect(back.head.turn).toBe('p3');
+    expect(back.head.turnSince).toBe(b.clock.now); // a fresh segment from her return
+    expect(back.participants.find((p) => p.pid === 'p2')?.turnMs).toBe(6_000);
+    expect(back.participants.find((p) => p.pid === 'p3')).not.toHaveProperty('turnMs');
+    const B2 = await join('Ben', ids[1]);
+    await enterRoom(B2);
+    await until(() => view(C2)?.participants.find((p) => p.pid === 'p2')?.away === false, 'Ben back');
+    await advance(b, 3_000);
+    op(C2, { op: 'endTurn' }); // to Ben (with Cy alone the turn would stay hers)
+    await until(() => view(C2)?.participants.find((p) => p.pid === 'p3')?.turnMs !== undefined, 'Cy’s turn time');
+    expect(view(C2)!.participants.find((p) => p.pid === 'p3')?.turnMs).toBe(3_000);
+    expect(view(C2)!.participants.find((p) => p.pid === 'p2')?.turnMs).toBe(6_000);
+  });
+
   it('ends a started session 15 min after a restart nobody comes back from, keeps the report 12 h, then deletes it', async () => {
     const [A] = await session([newMemberId()]);
     op(A, { op: 'skipPerson', p: 'p1', skipped: false });

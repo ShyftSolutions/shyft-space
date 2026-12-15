@@ -36,8 +36,8 @@ describe('Room.pointing', () => {
     expect(merged.rooms.find((r) => r.id === mine.rooms[0].id)?.pointing).toBe(true);
   });
 
-  it('is not set on any room of the shipped default layout (that comes with the board)', () => {
-    expect(defaultLayout().rooms.filter((r) => r.pointing)).toEqual([]);
+  it('is set on Meeting Room B only in the shipped default layout', () => {
+    expect(defaultLayout().rooms.filter((r) => r.pointing).map((r) => r.id)).toEqual(['meet-b']);
   });
 });
 

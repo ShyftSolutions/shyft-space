@@ -38,7 +38,7 @@ export interface PanelState {
   daylight: boolean;
   /** The season on the server, in words. */
   season: string;
-  rooms: { id: string; name: string; private: boolean; restricted: boolean; jam?: boolean; capacity?: number; style?: string }[];
+  rooms: { id: string; name: string; private: boolean; restricted: boolean; jam?: boolean; pointing?: boolean; capacity?: number; style?: string }[];
   pods: { id: string; name: string; mode: 'ambient' | 'cubicle' }[];
   region: RegionRef | null;
   customs: CustomObject[];
@@ -70,7 +70,7 @@ export interface PanelApi {
   newRegion(kind: 'room' | 'pod', isPrivate?: boolean): void;
   selectRegion(ref: RegionRef | null): void;
   regionMode(mode: 'paint' | 'unpaint'): void;
-  patchRoom(patch: { name?: string; private?: boolean; capacity?: number | null; restricted?: boolean; jam?: boolean; style?: string | null }): void;
+  patchRoom(patch: { name?: string; private?: boolean; capacity?: number | null; restricted?: boolean; jam?: boolean; pointing?: boolean; style?: string | null }): void;
   patchPod(patch: { name?: string; mode?: 'ambient' | 'cubicle' }): void;
   deleteRegion(): void;
   upload(file: File, meta: unknown): void;
@@ -527,6 +527,18 @@ export class BuilderPanel {
       restricted.onchange = () => a.patchRoom({ restricted: restricted.checked });
       const jam = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!room.jam });
       jam.onchange = () => a.patchRoom({ jam: jam.checked });
+      // A room is a Jam Room or a Pointing Room, not both: each box is off while the other is ticked.
+      const pointing = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!room.pointing });
+      pointing.onchange = () => a.patchRoom({ pointing: pointing.checked });
+      // (A room that somehow has both keeps both boxes usable, so it can be fixed here.)
+      const hint = 'A room can be a Jam Room or a Pointing Room, not both.';
+      const oneOnly = !!room.jam !== !!room.pointing;
+      if (oneOnly) {
+        jam.disabled = !!room.pointing;
+        pointing.disabled = !!room.jam;
+        jam.title = hint;
+        pointing.title = hint;
+      }
       const cap = Object.assign(document.createElement('input'), { type: 'number', min: '1', max: '50', value: room.capacity === undefined ? '' : String(room.capacity), placeholder: 'any', ariaLabel: 'Most people' });
       cap.onchange = () => a.patchRoom({ capacity: cap.value === '' ? null : Number(cap.value) });
       const style = document.createElement('select');
@@ -553,6 +565,8 @@ export class BuilderPanel {
         row(document.createTextNode('Private (closed door)'), priv),
         row(document.createTextNode('Knock to enter'), restricted),
         row(document.createTextNode('Jam Room (plays shared music for everyone inside)'), jam),
+        row(document.createTextNode('Pointing Room (a sizing board for everyone inside)'), pointing),
+        ...(oneOnly ? [Object.assign(document.createElement('div'), { className: 'bnote', textContent: hint })] : []),
         row(document.createTextNode('Most people'), cap),
       );
     } else if (pod) {

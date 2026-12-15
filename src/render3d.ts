@@ -165,10 +165,17 @@ export class Raycaster {
       if (!a.jam) continue;
       for (const [x0, y0, x1, y1] of a.rects) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) jamTiles.add(y * MAP_W + x);
     }
+    // Pointing Rooms get the same soft cool floor as in the top-down view.
+    const pointingTiles = new Set<number>();
+    for (const a of world.areas) {
+      if (!a.pointing) continue;
+      for (const [x0, y0, x1, y1] of a.rects) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) pointingTiles.add(y * MAP_W + x);
+    }
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const cell = bakedFloorCell(world, x, y, floorCell(world, x, y));
-        this.floorCells.push(jamTiles.has(y * MAP_W + x) ? jamTint(cell) : cell);
+        const lit = jamTiles.has(y * MAP_W + x) ? jamTint(cell) : cell;
+        this.floorCells.push(pointingTiles.has(y * MAP_W + x) ? pointingTint(lit) : lit);
         const ceil = ceilingTextures(world.styleAt(x, y));
         this.ceilCells.push(hash(x * 3, y * 5) < 0.18 ? ceil.light : ceil.plain);
         if (isWall(world.grid[y][x])) {
@@ -401,15 +408,21 @@ export class Raycaster {
   }
 }
 
-/** The floor texture with the Jam Room tint (rgb 241,196,83 at 10%, as in render2d) mixed in. */
-function jamTint(tex: Texture): Texture {
+/** The floor texture with a flat colour mixed in at 10%. */
+function tintedAt10(tex: Texture, tr: number, tg: number, tb: number): Texture {
   const data = new Uint32Array(tex.data.length);
   for (let i = 0; i < data.length; i++) {
     const c = tex.data[i];
-    const r = (c & 255) + (241 - (c & 255)) * 0.1;
-    const g = ((c >>> 8) & 255) + (196 - ((c >>> 8) & 255)) * 0.1;
-    const b = ((c >>> 16) & 255) + (83 - ((c >>> 16) & 255)) * 0.1;
+    const r = (c & 255) + (tr - (c & 255)) * 0.1;
+    const g = ((c >>> 8) & 255) + (tg - ((c >>> 8) & 255)) * 0.1;
+    const b = ((c >>> 16) & 255) + (tb - ((c >>> 16) & 255)) * 0.1;
     data[i] = ((c >>> 24) << 24 | Math.round(b) << 16 | Math.round(g) << 8 | Math.round(r)) >>> 0;
   }
   return { w: tex.w, h: tex.h, data };
 }
+
+/** The floor texture with the Jam Room tint (rgb 241,196,83 at 10%, as in render2d) mixed in. */
+const jamTint = (tex: Texture): Texture => tintedAt10(tex, 241, 196, 83);
+
+/** The floor texture with the Pointing Room tint (rgb 110,160,230 at 10%, as in render2d) mixed in. */
+const pointingTint = (tex: Texture): Texture => tintedAt10(tex, 110, 160, 230);

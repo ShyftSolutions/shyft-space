@@ -8,6 +8,7 @@ import {
   reportCsv,
   reportFileName,
   reportOf,
+  reportText,
   reportTotals,
 } from '../../shared/pointing-report';
 
@@ -82,7 +83,7 @@ describe('reportOf', () => {
 
   it('totals 2·1 + 1·2 + 3·3 = 13 under Fibonacci, with stats', () => {
     const r = reportOf(ended());
-    expect(r.stats).toEqual({ durationMs: 3_600_000, totalPoints: 13, tasksPointed: 6, participants: 3 });
+    expect(r.stats).toEqual({ durationMs: 3_000_000, totalPoints: 13, tasksPointed: 6, participants: 3 });
     expect(r.deleteAt).toBe(END + TIMINGS.RETENTION_MS);
     expect(deleteAt(ended())).toBe(END + TIMINGS.RETENTION_MS);
   });
@@ -121,6 +122,73 @@ describe('reportOf', () => {
       ],
     });
     expect(reportOf(over).stats.totalPoints).toBe(64);
+  });
+});
+
+describe('reportOf people and length', () => {
+  it('lists each person with their display name, turn time and tickets placed, pids only', () => {
+    const s = ended();
+    s.participants[1] = { ...s.participants[1], turnMs: 95_000 };
+    s.participants[2] = { ...s.participants[2], name: 'ben', turnMs: 4_000 };
+    s.tasks[2] = { ...s.tasks[2], by: 'p3' };
+    const r = reportOf(s);
+    expect(r.people).toEqual([
+      { pid: 'p1', name: 'Ana', turnMs: 0, placed: 0 },
+      { pid: 'p2', name: 'Ben', turnMs: 95_000, placed: 5 },
+      { pid: 'p3', name: 'ben (2)', turnMs: 4_000, placed: 1 },
+    ]);
+    expect(JSON.stringify(r.people)).not.toMatch(/"(ana|cy)"/);
+  });
+
+  it('a ticket moved back to the queue counts for nobody', () => {
+    const s = ended();
+    s.tasks[6] = { ...s.tasks[6], by: 'p3', at: 4 };
+    expect(reportOf(s).people.find((p) => p.pid === 'p3')?.placed).toBe(0);
+  });
+
+  it('measures the length from Start, so time before Start is left out; never started = from creation', () => {
+    expect(reportOf(ended()).stats.durationMs).toBe(3_000_000);
+    const unstarted = ended();
+    delete unstarted.startedAt;
+    expect(reportOf(unstarted).stats.durationMs).toBe(3_600_000);
+    const live = ended();
+    delete live.endedAt;
+    expect(reportOf(live).stats.durationMs).toBe(0);
+  });
+
+  it('an old saved session without turn times rebuilds with 0 for everyone', () => {
+    const old = JSON.parse(JSON.stringify(ended())) as PointingSession;
+    for (const p of old.participants) expect(p.turnMs).toBeUndefined();
+    expect(reportOf(old).people.map((p) => p.turnMs)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('reportText', () => {
+  it('has one line per sized ticket in report order, then the totals, and no turn time', () => {
+    const s = ended();
+    s.participants[1] = { ...s.participants[1], turnMs: 95_000 };
+    const text = reportText(reportOf(s));
+    expect(text.split('\n')).toEqual([
+      'K-2  Task 2  1',
+      'K-1  Comma, in title  1',
+      'K-3  Task 3  2',
+      'K-4  Task 4  3',
+      'K-5  Task 5  3',
+      'K-6  Task 6  3',
+      'Total  6 tickets  13 points',
+    ]);
+    expect(text).not.toContain('K-7');
+    expect(text).not.toMatch(/1:35|95/);
+  });
+
+  it('leaves hidden rows out of the lines and the totals; one ticket reads singular', () => {
+    const r = reportOf(ended());
+    expect(reportText(r, { columns: ['c10', 'c20'] }).split('\n')).toEqual(['K-3  Task 3  2', 'Total  1 ticket  2 points']);
+  });
+
+  it('an empty report is only the totals line', () => {
+    const s = ended({ tasks: [], columns: [] });
+    expect(reportText(reportOf(s))).toBe('Total  0 tickets  0 points');
   });
 });
 

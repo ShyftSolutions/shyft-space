@@ -4,8 +4,8 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import {
-  REFUSAL_TEXT, addImported, applyOp, applyReportOp, checkOp, createSession, deleteAt, participantByMember, presence,
-  tick as tickSession, type Pid, type PointingSession, type Presence, type RefusalCode,
+  REFUSAL_TEXT, addImported, applyOp, applyReportOp, carryLeftovers, checkOp, createSession, deleteAt, mayEditReport, participantByMember, presence,
+  tick as tickSession, turnClock, type Pid, type PointingSession, type Presence, type RefusalCode,
 } from '../shared/pointing';
 import { mayOpenReport, pastSummary, reportOf, type PastSummary, type PointingReport } from '../shared/pointing-report';
 import { diffView, viewOf, type PointingView } from '../shared/pointing-view';
@@ -70,7 +70,7 @@ export class PointingEngine {
   private live = new Map<string, Live>();
   private ended = new Map<string, Ended>();
   /**
-   * Reports deleted after their 12 h since the start, by id, with their room and the members who took part, so an edit
+   * Reports deleted 12 h after End, by id, with their room and the members who took part, so an edit
    * or open names the reason only to someone who could have opened it (at most 1000 kept).
    */
   private expired = new Map<string, { roomId: string; members: Set<string> }>();
@@ -142,7 +142,7 @@ export class PointingEngine {
         const report = this.closeRoom(roomId);
         const note = report ? UNTICKED_NOTE : UNTICKED_EMPTY_NOTE;
         for (const id of here.keys()) {
-          if (report && this.mayOpen(report.s, id)) this.deps.send(id, { t: 'pointingReport', report: report.report });
+          if (report && this.mayOpen(report.s, id)) this.sendReport(id, report);
           this.deps.send(id, { t: 'pointingNote', text: note });
           this.deps.send(id, { t: 'pointing', room: null });
           this.where.delete(id);
@@ -170,13 +170,20 @@ export class PointingEngine {
     switch (op.op) {
       case 'new': {
         if (this.live.has(roomId)) return this.refuse(id, 'live-session');
+        let from: PointingSession | undefined;
+        if (op.carry !== undefined) {
+          const why = this.carryRefusal(op.carry, roomId, id, now);
+          if (why) return this.refuse(id, why);
+          from = this.ended.get(op.carry)!.s;
+        }
         const made = createSession({
           id: this.newId(), roomId, roomName: this.deps.rooms().get(roomId) ?? roomId, member,
           name: this.deps.nameOf(id), guest: this.deps.isGuest(id), now,
         });
         if (made.refused) return this.refuse(id, made.refused);
+        const fresh = from ? carryLeftovers(made.s, from) : made.s;
         // The creator is listed at once; others already inside long enough join now.
-        const p = presence(made.s, this.present(roomId), now);
+        const p = presence(fresh, this.present(roomId), now);
         this.live.set(roomId, { s: p.s, seq: 0, view: viewOf(p.s, this.playersOf(roomId, p.s)), board: null });
         this.deps.store?.save(p.s);
         for (const c of this.idsIn(roomId)) this.snapshot(c);
@@ -187,7 +194,7 @@ export class PointingEngine {
         if (this.expired.has(op.id)) return this.refuse(id, this.mayKnowExpired(op.id, roomId, id) ? 'report-expired' : 'no-report');
         const e = this.ended.get(op.id);
         if (!e || e.s.roomId !== roomId || now >= (deleteAt(e.s) ?? 0) || !this.mayOpen(e.s, id)) return this.refuse(id, 'no-report');
-        this.deps.send(id, { t: 'pointingReport', report: e.report });
+        this.sendReport(id, e);
         return;
       }
       case 'scale':
@@ -205,7 +212,7 @@ export class PointingEngine {
         this.deps.store?.save(r.s);
         for (const c of this.idsIn(roomId)) {
           if (!this.mayOpen(e.s, c)) continue;
-          this.deps.send(c, { t: 'pointingReport', report: e.report });
+          this.sendReport(c, e);
           this.sendPast(c);
         }
         return;
@@ -216,13 +223,18 @@ export class PointingEngine {
       default: {
         const l = this.live.get(roomId);
         if (!l) return this.refuse(id, 'no-session');
-        const r = applyOp(l.s, { member, isAdmin: this.deps.isAdmin(id) }, op, now);
+        const r = applyOp(l.s, { member, isAdmin: this.deps.isAdmin(id), name: this.deps.nameOf(id) }, op, now);
         if (r.refused) return this.refuse(id, r.refused);
         if (r.effects.detail) {
           this.deps.send(id, { t: 'pointingDetail', ...r.effects.detail });
           return;
         }
         if (r.effects.ended) return this.end(roomId, r.s);
+        if (r.effects.discarded) {
+          this.drop(roomId, l.s);
+          if (r.effects.note) this.toRoom(roomId, { t: 'pointingNote', text: r.effects.note });
+          return;
+        }
         this.update(roomId, r.s, { notes: r.effects.note ? [r.effects.note] : [] });
         if (r.effects.comment) this.toRoom(roomId, { t: 'pointingComment', task: r.effects.comment.task, comment: r.effects.comment });
       }
@@ -293,6 +305,20 @@ export class PointingEngine {
     return mayOpenReport(s, this.deps.memberOf(id), this.deps.isAdmin(id));
   }
 
+  /**
+   * Why `id`, inside `roomId`, may not start a session with the tickets left in ended session `sid` (null = they may):
+   * it must be this room's newest ended session within its 12 h, and they its host or original host.
+   */
+  private carryRefusal(sid: string, roomId: string, id: string, now: number): RefusalCode | null {
+    if (this.expired.has(sid)) return this.mayKnowExpired(sid, roomId, id) ? 'report-expired' : 'no-report';
+    const e = this.ended.get(sid);
+    if (!e || e.s.roomId !== roomId || now >= (deleteAt(e.s) ?? 0) || !this.mayOpen(e.s, id)) return 'no-report';
+    for (const o of this.ended.values()) {
+      if (o !== e && o.s.roomId === roomId && (o.s.endedAt ?? 0) > (e.s.endedAt ?? 0)) return 'no-report';
+    }
+    return mayEditReport(e.s, this.deps.memberOf(id), now) ? null : 'not-host';
+  }
+
   /** Whether `id`, inside `roomId`, could have opened the expired report `sid` (the same rule as {@link mayOpen}). */
   private mayKnowExpired(sid: string, roomId: string, id: string): boolean {
     const x = this.expired.get(sid);
@@ -335,6 +361,7 @@ export class PointingEngine {
   private update(roomId: string, next: PointingSession, o: { notes?: string[]; listed?: string[]; skip?: string } = {}) {
     const l = this.live.get(roomId);
     if (!l) return;
+    next = turnClock(l.s, next, this.now());
     if (next !== l.s) {
       l.s = next;
       this.deps.store?.save(next);
@@ -356,19 +383,21 @@ export class PointingEngine {
 
   /** The session ended (by op, empty room, or untick handled elsewhere): saved as a report, the room gets it and an empty board. */
   private end(roomId: string, s: PointingSession) {
+    const prev = this.live.get(roomId)?.s;
+    if (prev) s = turnClock(prev, s, this.now()); // the open turn counts up to End
     this.live.delete(roomId);
     const e: Ended = { s, report: reportOf(s) };
     this.ended.set(s.id, e);
     this.deps.store?.save(s);
     const ids = this.idsIn(roomId);
-    for (const id of ids) if (this.mayOpen(s, id)) this.deps.send(id, { t: 'pointingReport', report: e.report });
+    for (const id of ids) if (this.mayOpen(s, id)) this.sendReport(id, e);
     for (const id of ids) {
       this.snapshot(id);
       this.sendPast(id);
     }
   }
 
-  /** A session that never started, in a room that stayed empty: gone with its file. */
+  /** A session that never started (its room stayed empty, or the host discarded it): gone with its file. */
   private drop(roomId: string, s: PointingSession) {
     this.live.delete(roomId);
     this.deps.store?.remove(s.id);
@@ -384,7 +413,8 @@ export class PointingEngine {
       this.deps.store?.remove(l.s.id);
       return null;
     }
-    const s = { ...l.s, endedAt: this.now() };
+    const now = this.now();
+    const s = turnClock(l.s, { ...l.s, endedAt: now }, now);
     delete s.emptySince;
     const e: Ended = { s, report: reportOf(s) };
     this.ended.set(s.id, e);
@@ -416,6 +446,14 @@ export class PointingEngine {
       `{"t":"pointing","room":${J(roomId)},"roomName":${J(roomName)},"me":${J(me)},"seq":${l.seq},` +
         `"session":{"head":${J(l.view.head)},"participants":${J(l.view.participants)},${l.board}}}`,
     );
+  }
+
+  /** One report to one reader who may open it, with `mayEdit` only when they may change it now. */
+  private sendReport(id: string, e: Ended) {
+    const msg: ServerMsg = mayEditReport(e.s, this.deps.memberOf(id), this.now())
+      ? { t: 'pointingReport', report: e.report, mayEdit: true }
+      : { t: 'pointingReport', report: e.report };
+    this.deps.send(id, msg);
   }
 
   /** This room's reports the reader may open, newest first; per person, never shared. */
