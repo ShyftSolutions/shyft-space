@@ -68,7 +68,7 @@ const PAGE_DUMP = (raw) => `(async () => {
 })()`;
 
 async function dump(url, file, raw) {
-  const b = await launch({ port: 9362 });
+  const b = await launch({ port: 9362, args: ['--no-sandbox'] }); // a container has no Chrome sandbox; the page is our own dev server
   try {
     const page = await b.page(url);
     const text = await page.eval(PAGE_DUMP(raw));
