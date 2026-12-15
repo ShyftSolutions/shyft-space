@@ -597,6 +597,8 @@ export class Builder {
     on<MouseEvent>(this.host.canvas, 'mousedown', (e) => this.down(e));
     on<MouseEvent>(window, 'mousemove', (e) => this.move(e));
     on<MouseEvent>(window, 'mouseup', () => this.up());
+    // The window lost the pointer (switched away, or the button came up where no mouseup reached us): the stroke is over.
+    on<Event>(window, 'blur', () => this.up());
     on<Event>(this.host.canvas, 'contextmenu', (e) => e.preventDefault());
   }
 
@@ -644,12 +646,12 @@ export class Builder {
       else this.tell(r.error);
     } else if (this.tool === 'region') {
       if (!this.region) return this.tell('Pick or create a room or pod first.');
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
     } else if (this.tool === 'floor' || this.tool === 'wall' || this.tool === 'erase') {
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
@@ -689,6 +691,7 @@ export class Builder {
 
   private move(e: MouseEvent) {
     if (!this._active) return;
+    if (this.stroke && e.buttons === 0) this.up();
     const t = this.tileOf(e);
     this.hover = t;
     this.point = this.pointOf(e);
@@ -728,6 +731,7 @@ export class Builder {
   private up() {
     if (this.stroke) {
       this.stroke = false;
+      this.history.endStroke(this.layout);
       this.strokeGone = 0;
       this.lastTile = null;
       this.scheduleSave();
