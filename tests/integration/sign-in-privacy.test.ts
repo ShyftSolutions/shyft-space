@@ -18,7 +18,10 @@ import {
   startSignedInOffice,
   upgradeStatus,
   type SignedInOffice,
+  dataDirWithObject,
 } from './sign-in-helpers';
+import { setCustomObjects } from '../../shared/catalog';
+import { compileDefault, setWorld } from '../../shared/map';
 
 let office: SignedInOffice | undefined;
 let clients: TestClient[] = [];
@@ -150,6 +153,20 @@ describe('what needs a sign-in', () => {
     expect((await me.json()).signedIn).toBe(false);
     for (const p of ['/health', '/ready', '/', '/assets/app.js']) expect(await status(p), p).not.toBe(401);
     expect(await status('/assets/app.js')).toBe(200);
+  });
+
+  it('lets only the signed-in browser keep a custom object picture, never a shared cache', async () => {
+    office = await startSignedInOffice({ server: { dataDir: dataDirWithObject() } });
+    try {
+      const cookie = await signInAs(office.port, 'alex');
+      await join(cookie, 'Alex');
+      const res = await fetch(`http://localhost:${office.port}/objects/crate.png`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    } finally {
+      setCustomObjects([]);
+      setWorld(compileDefault());
+    }
   });
 
   it('keeps an open socket past the 12 hours, and its pictures, until it closes', async () => {

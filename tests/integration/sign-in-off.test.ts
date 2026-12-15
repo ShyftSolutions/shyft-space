@@ -7,7 +7,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
+import { setCustomObjects } from '../../shared/catalog';
+import { compileDefault, setWorld } from '../../shared/map';
 import { connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
+import { dataDirWithObject } from './sign-in-helpers';
 
 const DESK = 'desk-5-13';
 const SEAT = { x: 6.5, y: 12.5 };
@@ -90,6 +93,18 @@ describe('sign-in off is today', () => {
     expect(unknown.cookie).toBeNull();
     expect((await answer('/sprites/no-such-sheet.png')).status).toBe(404);
     expect((await answer('/objects/no-such-object.png')).status).toBe(404);
+  });
+
+  it('lets anyone, and any cache, keep a custom object picture for a year', async () => {
+    server = await startTestServer({ dataDir: dataDirWithObject() });
+    try {
+      const res = await fetch(`http://localhost:${server.port}/objects/crate.png`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    } finally {
+      setCustomObjects([]);
+      setWorld(compileDefault());
+    }
   });
 
   it('accepts a socket with no cookie', async () => {

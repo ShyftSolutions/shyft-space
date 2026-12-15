@@ -346,7 +346,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' }).end(bytes);
+    // With sign-in on they sit behind it, so no shared cache may keep them.
+    const cache = `${signIn ? 'private' : 'public'}, max-age=31536000, immutable`;
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': cache }).end(bytes);
   }
 
   /** Set before the server listens, and only when sign-in is on (server/oidc.ts is loaded only then). */

@@ -1,8 +1,13 @@
 // Sign-in test helpers: a server with sign-in on against the pretend provider, and a browser-like walk through
 // /auth/start → the provider → /auth/callback that carries cookies by hand.
+import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { PNG } from 'pngjs';
 import { WebSocket } from 'ws';
 import type { RunningServer, ServerOptions } from '../../server/app';
+import { expectedSize, viewRect, type ObjectMeta } from '../../shared/objects';
 import { startFakeIssuer, type FakeIssuer, type FakeIssuerOptions } from '../../tools/fake-oidc';
 import { connectClient, startTestServer, type TestClient } from './helpers';
 
@@ -146,4 +151,20 @@ export function upgradeStatus(port: number, headers: Record<string, string> = {}
     });
     ws.once('error', () => resolve(0));
   });
+}
+
+/** A data folder holding one valid custom object, `crate`, as a saved office would; returns the folder. */
+export function dataDirWithObject(): string {
+  const meta: ObjectMeta = { name: 'Crate', footprint: [1, 1], height: 32, blocks: true, frames: 1, fps: 1, back: false };
+  const size = expectedSize(meta);
+  const png = new PNG({ width: size.width, height: size.height });
+  for (const view of ['top', 'front', 'side'] as const) {
+    const r = viewRect(meta, view, 0);
+    png.data.set([200, 60, 60, 255], ((r.y + 2) * size.width + r.x + 2) * 4);
+  }
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-objects-'));
+  fs.mkdirSync(path.join(dataDir, 'objects'));
+  fs.writeFileSync(path.join(dataDir, 'objects', 'crate.json'), JSON.stringify(meta));
+  fs.writeFileSync(path.join(dataDir, 'objects', 'crate.png'), PNG.sync.write(png));
+  return dataDir;
 }
