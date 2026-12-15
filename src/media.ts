@@ -178,7 +178,17 @@ export class MeshTransport implements MediaTransport {
   private drainTimer?: number;
 
   setIceServers(servers: RTCIceServer[]) {
+    const changed = JSON.stringify(servers) !== JSON.stringify(this.ice);
     this.ice = servers;
+    if (!changed) return;
+    for (const [id, peer] of this.peers) {
+      try {
+        // setConfiguration replaces the whole configuration, so an option added in open() must be passed here too.
+        peer.pc.setConfiguration({ iceServers: servers });
+      } catch (e) {
+        console.warn(`relay login: connection to ${id} not updated (${e instanceof Error ? e.name : 'error'})`);
+      }
+    }
   }
 
   setLinks(links: Link[], selfId: string) {
