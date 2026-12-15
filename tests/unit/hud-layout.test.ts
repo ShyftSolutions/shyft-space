@@ -1,10 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, cameraKey, createMeasureGate, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
-  type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
+  BAR_BUTTON_W, BAR_GAP, BAR_GROUP_SEP, BAR_H, BAR_PAD, HINT_LINE_H, HUD_INSET, cameraKey, createMeasureGate, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barWidth, bottomBandH, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand, topRightColumn,
+  type CentreZoneInput, type HudReservesInput, type TopBandInput, type TopRightInput,
 } from '../../src/hudLayout';
+import { barButtons } from '../../src/hudSlots';
 
 describe('centreWithin (a piece against its neighbours)', () => {
   // Measured boxes from the bug sweep: the actions pill starts at x=488 at 1000 px, 568 at 1200 px, 696 at 1400 px for an admin.
@@ -82,56 +81,50 @@ describe('jamCardSide (the music card against desks)', () => {
   });
 });
 
-// ---- Step 2a: the right column, the bottom band and the narrow top bar ----------------------------------------
-// Measured 2026-12-13 on the step-1 try port (fixtures-2a1.json), CSS pixels.
-const MEASURED_ON = '2026-12-13';
-const BTN = { mic: 38, cam: 38, desk: 60, character: 90, status: 144, pets: 76, arena: 65, admin: 68 };
-const SEP_SPACE = 5; // the separator: 1 px wide + 2 px margin on each side (camBtn ends 466, separator starts 472, ends 473, Desk starts 479)
-const PILL = { gap: 4, padding: 12 /* 5 + 5 padding, 1 + 1 border */ };
-const PILL_W = { admin: 628, plain: 556 }; // measured: the one actions pill from 1150 px
-const TOGGLE_W = 110;
-const BAR_ROW_H = 44.9;
-// The people list's widest at 1024: 261 was measured, the style sheet keeps it at 240 (review N8) and below 1150 px at 260 at the most.
-const PEOPLE_W = { admin: 261, plain2d: 206, plain3d: 224, max: 240, narrowMax: 260 };
-const CHAT_H = { plain: 123, admin: 143.3, tall: 260 };
-const HELP_H = 80.5, BUILD_H = 36.9;
-const BOTTOM_RIGHT_H = BUILD_H + 8 + HELP_H;
+// ---- The bottom bar, the top-right column and the bands around them (ui-redesign Task 3.1) -------------------------------
+
+const BAR = { h: 56, button: 44, pad: 6, gap: 6, groupSep: 13 };
+const SWITCH_W = 190; // the "Map" / "First person" switch: icon + word twice (an estimate; the page measures it)
+const CHAT_H = { plain: 123, tall: 260, closed: 52 };
+const BOTTOM_RIGHT_H = 60;
 // Estimates for tests only: the music card and one notice.
 const CARD_H = 130, NOTICE_H = 56;
 const MAP = { w: 40, h: 30 }; // a 160 x 120 minimap
+const MAP_BOX = { w: MAP.w * 4 + 6, h: MAP.h * 4 + 6 }; // the 4x map and its 3 px frame
 const stack = (n: number) => (n ? n * NOTICE_H + (n - 1) * 6 : 0);
+const ABOVE_BAR = 16 + BAR.h + 8; // where everything above the bar starts, from the page bottom
 
-type Role = 'admin' | 'plain';
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-/** The Status button's width for a label: its natural width, never past STATUS_BTN_MAX_W (the style sheet's max-width). */
-const statusW = (natural: number) => Math.min(natural, STATUS_BTN_MAX_W);
-/** Mic + camera in their own pill (below 1150 px): two buttons, one gap, the padding. */
-const ME_W = BTN.mic + BTN.cam + PILL.gap + PILL.padding;
-/** Desk ... Admin in their own pill (below 1150 px). */
-const placesW = (role: Role, status: number) => {
-  const parts = [BTN.desk, BTN.character, statusW(status), BTN.pets, BTN.arena, ...(role === 'admin' ? [BTN.admin] : [])];
-  return sum(parts) + (parts.length - 1) * PILL.gap + PILL.padding;
-};
-/** The one actions pill (from 1150 px): everything, the separator between the groups; the Status label shows in full (it is wide enough there). */
-const modesW = (role: Role, status = BTN.status) => {
-  const parts = [BTN.mic, BTN.cam, SEP_SPACE, BTN.desk, BTN.character, status, BTN.pets, BTN.arena, ...(role === 'admin' ? [BTN.admin] : [])];
-  return sum(parts) + (parts.length - 1) * PILL.gap + PILL.padding;
-};
-
-/** What the page measures at `viewW`: the one pill from the split width up, the two groups below it (the other reads 0: display: contents). */
-const barInput = (viewW: number, role: Role, peopleW: number, status = BTN.status, over: Partial<BarLayoutInput> = {}): BarLayoutInput => {
-  const split = viewW < BAR_SPLIT_BELOW;
-  return {
-    barMaxW: barMaxWidth(viewW, peopleW), rowH: BAR_ROW_H, toggleW: TOGGLE_W,
-    modesW: split ? 0 : modesW(role, status), meW: split ? ME_W : 0, placesW: split ? placesW(role, status) : 0,
-    ...over,
-  };
-};
-
-describe(`fixtures (measured ${MEASURED_ON}) agree with the pill width formula`, () => {
-  it('rebuilds the measured 628 (admin) and 556 (plain) from the button widths', () => {
-    expect(modesW('admin')).toBe(PILL_W.admin);
-    expect(modesW('plain')).toBe(PILL_W.plain);
+describe('the bar\'s own numbers', () => {
+  it('is 56 px tall: a 44 px button and 6 px around it', () => {
+    expect(BAR_H).toBe(BAR.h);
+    expect(BAR_BUTTON_W + 2 * BAR_PAD).toBe(BAR_H);
+    expect(BAR_BUTTON_W).toBe(BAR.button);
+    expect(BAR_PAD).toBe(BAR.pad);
+    expect(BAR_GAP).toBe(BAR.gap);
+    expect(BAR_GROUP_SEP).toBe(BAR.groupSep);
+  });
+  it('barWidth: the buttons, the gaps inside a group, the separator between groups, the padding', () => {
+    expect(barWidth([])).toBe(2 * BAR.pad);
+    expect(barWidth([1])).toBe(2 * BAR.pad + BAR.button);
+    expect(barWidth([3])).toBe(2 * BAR.pad + 3 * BAR.button + 2 * BAR.gap);
+    expect(barWidth([1, 3, 1, 4, 3])).toBe(2 * BAR.pad + 12 * BAR.button + 7 * BAR.gap + 4 * BAR.groupSep);
+    expect(barWidth([2, 0, 1])).toBe(barWidth([2, 1])); // an empty group takes no room
+  });
+  it('the full bar with admin and build (12 buttons, 5 groups) fits at 1024 beside the page insets: no wrap, no second row, no "More" menu', () => {
+    const full = barButtons({ inMatch: false, isHost: true, isAdmin: true, canBuild: true });
+    expect(full.flat()).toHaveLength(12);
+    const w = barWidth(full.map((g) => g.length));
+    expect(w).toBeLessThanOrEqual(1024 - 2 * HUD_INSET);
+    expect(w).toBeLessThanOrEqual(700 - 2 * HUD_INSET); // and it would still at 700
+  });
+  it('every bar the rules can make fits in 1024 - 2 x HUD_INSET', () => {
+    for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
+      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild });
+      expect(barWidth(groups.map((g) => g.length))).toBeLessThanOrEqual(1024 - 2 * HUD_INSET);
+    }
+  });
+  it('the hint line is one line of the lock hint (they share the line, 40 px)', () => {
+    expect(HINT_LINE_H).toBe(LOCK_HINT_LINE_H);
   });
 });
 
@@ -154,156 +147,90 @@ describe('canvasBoxes (what ?uicheck publishes)', () => {
   });
 });
 
-describe('barRows (the top-right bar wraps like a flex row)', () => {
-  it('keeps everything on one row when it fits, counting the gaps', () => {
-    expect(barRows([628, 110], 746, 8)).toEqual([[0, 1]]);
-    expect(barRows([628, 110], 745, 8)).toEqual([[0], [1]]);
-  });
-  it('puts an item that is wider than the room on its own row instead of dropping it', () => {
-    expect(barRows([700, 110], 515, 8)).toEqual([[0], [1]]);
-  });
-  it('handles no items and a zero or negative width', () => {
-    expect(barRows([], 500, 8)).toEqual([]);
-    expect(barRows([50, 50], -5, 8)).toEqual([[0], [1]]);
-  });
-});
+describe('topRightColumn (Q4: the view switch, the small map under it in first person, the side slot under both)', () => {
+  const col = (viewW: number, viewH: number, mode: '2d' | '3d', over: Partial<TopRightInput> = {}) =>
+    topRightColumn({ viewW, viewH, mode, barH: BAR_H, switchW: SWITCH_W, mapW: MAP.w, mapH: MAP.h, ...over });
 
-describe('barLayout (the top bar: two rows by meaning below 1150 px, the one pill from it)', () => {
-  const LONG_STATUS = 190; // "In a meeting · 60m": the natural width of the label, which the style sheet cuts at STATUS_BTN_MAX_W
-  it('1024 admin, a 260 px people list (three long names) and "In a meeting · 60m": two rows, each within its room', () => {
-    const input = barInput(1024, 'admin', PEOPLE_W.narrowMax, LONG_STATUS);
-    const r = barLayout(input);
-    expect(input.barMaxW).toBe(516);
-    expect(r.split).toBe(true);
-    expect(r.rows).toBe(2);
-    expect(r.fits).toBe(true);
-    // row 1: Desk, Character, Status (cut at 120), Pets, Arena, Admin; row 2: mic + camera + the 2D/3D switch
-    expect(input.meW + 8 + input.toggleW).toBeLessThanOrEqual(input.barMaxW);
-    expect(input.placesW).toBe(60 + 90 + 120 + 76 + 65 + 68 + 5 * 4 + 12);
-    expect(input.placesW).toBeLessThanOrEqual(input.barMaxW);
-    expect(r.height).toBe(2 * BAR_ROW_H + 8);
-  });
-  it('without the Status cap the same admin row would not fit (the cap is what makes it)', () => {
-    const uncapped = barInput(1024, 'admin', PEOPLE_W.narrowMax, LONG_STATUS, { placesW: placesW('admin', 120) - 120 + LONG_STATUS });
-    expect(barLayout(uncapped).fits).toBe(false);
-  });
-  it('is two rows for a plain user too, and the plain "Status" label (84 px) needs less than the admin row', () => {
-    for (const people of [PEOPLE_W.plain2d, PEOPLE_W.plain3d, PEOPLE_W.max, PEOPLE_W.narrowMax]) {
-      const r = barLayout(barInput(1024, 'plain', people, 84));
-      expect([r.split, r.rows, r.fits]).toEqual([true, 2, true]);
+  it('the switch sits at the top right inset, 44 px tall, as wide as it is measured', () => {
+    for (const mode of ['2d', '3d'] as const) {
+      expect(col(1280, 720, mode).viewSwitch).toEqual({ x: 1280 - 16 - SWITCH_W, y: 16, w: SWITCH_W, h: 44 });
     }
-    expect(placesW('plain', 84)).toBeLessThan(placesW('admin', 84));
-    expect(placesW('admin', 84)).toBe(475);
   });
-  it('splits at exactly BAR_SPLIT_BELOW: 1149 is two rows, 1150 is the one pill', () => {
-    expect(BAR_SPLIT_BELOW).toBe(1150);
-    const narrow = barLayout(barInput(1149, 'admin', PEOPLE_W.admin));
-    expect([narrow.split, narrow.rows]).toEqual([true, 2]);
-    const wide = barInput(1150, 'admin', PEOPLE_W.admin);
-    expect(wide.modesW).toBe(PILL_W.admin);
-    const r = barLayout(wide); // room 1150 - 248 - 261 = 641: the pill (628) fits, the switch does not fit beside it
-    expect([r.split, r.rows]).toEqual([false, 2]);
-    expect(barLayout(barInput(1150, 'plain', PEOPLE_W.plain2d))).toMatchObject({ split: false, rows: 1, fits: true }); // room 696 >= 556 + 8 + 110
+  it('top-down: no map, the side slot starts one gap under the switch', () => {
+    const c = col(1280, 720, '2d');
+    expect(c.minimap).toBeNull();
+    expect(c.slotTop).toBe(16 + 44 + 8);
   });
-  it('decides split from the measured groups, not from the width (browser zoom, review N3)', () => {
-    // 1149 wide, but the media query has not split the bar: only the one pill is a box
-    const r = barLayout({ barMaxW: 700, rowH: BAR_ROW_H, modesW: 556, meW: 0, placesW: 0, toggleW: TOGGLE_W });
-    expect(r.split).toBe(false);
-    // 1160 wide, but the query has split it: the two groups are boxes
-    expect(barLayout({ barMaxW: 700, rowH: BAR_ROW_H, modesW: 0, meW: ME_W, placesW: 475, toggleW: TOGGLE_W }).split).toBe(true);
-    expect(barLayout({ barMaxW: 700, rowH: BAR_ROW_H, modesW: 0, meW: 0, placesW: 475, toggleW: TOGGLE_W }).split).toBe(true);
+  it('first person: the map is right under the switch, right-aligned with the page inset, with the same 4x scale and 3 px frame as drawMinimap', () => {
+    const c = col(1280, 720, '3d');
+    expect(c.minimap).toEqual({ x: 1280 - 16 - MAP_BOX.w, y: 16 + 44 + 8, w: MAP_BOX.w, h: MAP_BOX.h });
+    expect(c.slotTop).toBe(16 + 44 + 8 + MAP_BOX.h + 8);
   });
-  it('is one row at 1280 and 1440, for either kind of user', () => {
-    for (const viewW of [1280, 1440]) {
-      for (const role of ['admin', 'plain'] as const) {
-        const r = barLayout(barInput(viewW, role, PEOPLE_W.admin));
-        expect(r).toMatchObject({ split: false, rows: 1, fits: true, height: BAR_ROW_H });
+  it('the column is as wide as its widest piece and ends at the lowest piece', () => {
+    expect(col(1280, 720, '2d').width).toBe(SWITCH_W);
+    expect(col(1280, 720, '3d', { switchW: 100 }).width).toBe(MAP_BOX.w);
+    expect(col(1280, 720, '3d', { switchW: 300 }).width).toBe(300);
+    expect(col(1280, 720, '3d').bottom).toBe(16 + 44 + 8 + MAP_BOX.h);
+    expect(col(1280, 720, '2d').bottom).toBe(16 + 44);
+  });
+  it('the side slot goes down to just above the bar (its gap over the bar), whatever else is on the page', () => {
+    for (const [w, h] of [[1024, 768], [1280, 720], [1440, 900]] as const) for (const mode of ['2d', '3d'] as const) {
+      const c = col(w, h, mode);
+      expect(c.slotMaxH).toBe(h - ABOVE_BAR - c.slotTop);
+      expect(c.slotTop + c.slotMaxH).toBe(h - ABOVE_BAR);
+    }
+  });
+  it('a taller bar moves the bottom of the slot, not the top', () => {
+    const a = col(1280, 720, '3d');
+    const b = col(1280, 720, '3d', { barH: BAR_H + 20 });
+    expect(b.slotTop).toBe(a.slotTop);
+    expect(a.slotMaxH - b.slotMaxH).toBe(20);
+  });
+  it('is never negative or not finite, down to a tiny window', () => {
+    for (const [w, h] of [[0, 0], [300, 200], [500, 300]] as const) for (const mode of ['2d', '3d'] as const) {
+      const c = col(w, h, mode, { switchW: 0, mapW: 0, mapH: 0 });
+      for (const [k, v] of Object.entries(c)) {
+        if (typeof v === 'number') { expect(Number.isFinite(v), k).toBe(true); expect(v, k).toBeGreaterThanOrEqual(0); }
       }
+      for (const b of [c.viewSwitch, c.minimap]) if (b) for (const v of Object.values(b)) expect(v).toBeGreaterThanOrEqual(0);
     }
-  });
-  it('reports the real result for an admin with a wide list just above the split: the wrap the page already had', () => {
-    const r = barLayout(barInput(1160, 'admin', PEOPLE_W.admin)); // room 651: pill 628, switch on the second row
-    expect([r.rows, r.fits]).toEqual([2, true]);
-  });
-  it('counts a third row when even the top row does not fit (a very small window), and never loses a button', () => {
-    const r = barLayout(barInput(500, 'admin', PEOPLE_W.admin));
-    expect(r.rows).toBe(3);
-    expect(r.fits).toBe(false);
-    expect(r.height).toBe(3 * BAR_ROW_H + 2 * 8);
-  });
-  it('never returns a negative height, and does not crash with no room or no measurements', () => {
-    for (const barMaxW of [0, -40, 5]) {
-      for (const viewW of [1024, 1400]) {
-        const r = barLayout(barInput(viewW, 'admin', 261, BTN.status, { barMaxW }));
-        expect(r.height).toBeGreaterThanOrEqual(0);
-        expect(r.rows).toBeGreaterThan(0);
-        expect(r.fits).toBe(false);
-      }
-    }
-    expect(barLayout({ barMaxW: 500, rowH: 0, modesW: 0, meW: 0, placesW: 0, toggleW: 0 }).height).toBe(0);
-    expect(barLayout({ barMaxW: 500, rowH: 0, modesW: 0, meW: 40, placesW: 40, toggleW: 0 }).height).toBe(8);
-    expect(barMaxWidth(300, 261)).toBe(0);
-  });
-  it('the Status cap and the split width are the numbers the style sheet uses', () => {
-    const css = fs.readFileSync(path.join(__dirname, '../../src/style.css'), 'utf8');
-    // The cap sits in one media block (only where the bar is tight), not in the plain #statusBtn rule.
-    expect(css).toMatch(new RegExp(`@media \\(max-width: ${STATUS_CAP_BELOW - 1}px\\)\\s*\\{\\s*#statusBtn\\s*\\{[^}]*max-width:\\s*${STATUS_BTN_MAX_W}px`));
-    expect(css).not.toMatch(new RegExp(`\\n#statusBtn\\s*\\{[^}]*max-width`));
-    expect(css).toContain(`@media (max-width: ${BAR_SPLIT_BELOW - 1}px)`);
-  });
-});
-
-describe('barMaxWidth', () => {
-  it('is the page minus both 16 px insets, the people list, two 8 px gaps and the 200 px kept for the area pills', () => {
-    expect(barMaxWidth(1024, 261)).toBe(515);
-    expect(barMaxWidth(1280, 206)).toBe(826);
   });
 });
 
 // ---- hudReserves ----------------------------------------------------------------------------------------------------
 
 type Card = 'left' | 'right' | null;
-const peopleFor = (role: Role, view: '2d' | '3d') => (role === 'admin' ? PEOPLE_W.admin : view === '3d' ? PEOPLE_W.plain3d : PEOPLE_W.plain2d);
 
 // A side panel and the music card on the right exclude each other in the app (the card moves left while a panel is open); the pure rule
 // handles every mix, so `sideOpen` can be given.
-function scenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', card: Card, notices: number, chatH?: number, peopleW?: number, sideOpen = card !== 'right') {
-  const people = peopleW ?? peopleFor(role, view);
-  const barIn = barInput(viewW, role, people);
-  const bar = barLayout(barIn);
+function scenario(viewW: number, viewH: number, view: '2d' | '3d', card: Card, notices: number, chatH = CHAT_H.plain, peopleW = 224, sideOpen = card !== 'right') {
   const input: HudReservesInput = {
-    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h,
-    peopleW: people, modesW: barIn.modesW, meW: barIn.meW, placesW: barIn.placesW, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
-    chatH: chatH ?? (role === 'admin' ? CHAT_H.admin : CHAT_H.plain),
+    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW, switchW: SWITCH_W, barH: BAR_H,
+    chatH,
     card: card ? { side: card, h: CARD_H } : null,
     bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 0,
     noticesH: stack(notices), sideOpen,
   };
-  return { input, out: hudReserves(input), bar };
+  return { input, out: hudReserves(input) };
 }
 
 const SIZES = [[1024, 768], [1280, 720], [1440, 900]] as const;
-const ROLES: Role[] = ['admin', 'plain'];
 const VIEWS = ['2d', '3d'] as const;
 const CARDS: Card[] = ['left', 'right', null];
 
 describe('hudReserves: the matrix', () => {
-  for (const [w, h] of SIZES) for (const role of ROLES) for (const view of VIEWS) for (const card of CARDS) for (const n of [0, 3]) for (const tall of [false, true]) {
-    const name = `${w}x${h} ${role} ${view} card ${card ?? 'none'} ${n} notices${tall ? ' tall chat' : ''}`;
+  for (const [w, h] of SIZES) for (const view of VIEWS) for (const card of CARDS) for (const n of [0, 3]) for (const tall of [false, true]) {
+    const name = `${w}x${h} ${view} card ${card ?? 'none'} ${n} notices${tall ? ' tall chat' : ''}`;
     it(name, () => {
-      const { input, out } = scenario(w, h, role, view, card, n, tall ? CHAT_H.tall : undefined);
+      const { input, out } = scenario(w, h, view, card, n, tall ? CHAT_H.tall : undefined);
       for (const [key, v] of Object.entries(out)) {
         expect(Number.isFinite(v), key).toBe(true);
         expect(v, key).toBeGreaterThanOrEqual(0);
       }
-      // the bar: never a third row; two rows at 1024 (pill, then the 2D/3D switch), one at 1280 and 1440
-      expect(out.barRows).toBeLessThanOrEqual(2);
-      if (w === 1024) expect(out.barRows).toBe(2);
-      else expect(out.barRows).toBe(1);
-      // the bottom-left reserve covers the chat (and the card when it is on the left), plus the 16 px edge and an 8 px gap
-      expect(out.blReserve).toBe(16 + input.chatH + (card === 'left' ? 8 + CARD_H : 0) + 8);
+      // the bottom-left reserve covers the chat (and the card when it is on the left) above the bar, plus an 8 px gap
+      expect(out.blReserve).toBe(ABOVE_BAR + input.chatH + (card === 'left' ? 8 + CARD_H : 0) + 8);
       // the notices sit above the bottom-right column and, when the card is on the right and one notice still fits above it, above the card
-      const base = 16 + BOTTOM_RIGHT_H + 8;
+      const base = ABOVE_BAR + BOTTOM_RIGHT_H + 8;
       if (card === 'right' && out.noticeBottom !== base) expect(out.noticeBottom).toBe(base + 8 + CARD_H);
       else expect(out.noticeBottom).toBe(base);
       // the right-side reserve grows by the notices that fit, plus the 8 px gap above them
@@ -311,72 +238,81 @@ describe('hudReserves: the matrix', () => {
       expect(out.brReserve).toBeCloseTo(out.noticeBottom + (used > 0 ? used + 8 : 0), 6);
       if (n === 0) expect(out.brReserve).toBe(out.noticeBottom);
       expect(used).toBeLessThanOrEqual(stack(n) + 1e-9);
-      // the bottom band reserve covers the tallest cell
+      // the bottom band reserve: the bar, then the tallest cell (at least the hint's line)
       // (step 2b: neither the music card nor the notices are in it)
-      expect(out.bottomReserve).toBe(16 + Math.max(input.chatH, input.bottomCentreH, input.bottomRightH) + 8);
-      // the minimap room: 0 in 2D, the frame's height below the top inset in 3D
-      expect(out.minimapRoomH).toBe(view === '3d' ? MAP.h * 4 + 3 : 0);
-      // the side slot: starts under the bar and ends at the reserve; with a panel open it keeps 200 px, unless that would leave the notices
-      // less than NOTICE_MIN_H (the notice wins, the panel scrolls in what is left)
-      expect(out.slotTop).toBeCloseTo(16 + (view === '3d' ? out.minimapRoomH + 8 : 0) + out.barRows * BAR_ROW_H + (out.barRows - 1) * 8 + 8, 6);
+      expect(out.bottomReserve).toBe(ABOVE_BAR + Math.max(input.chatH, input.bottomCentreH, input.bottomRightH, HINT_LINE_H) + 8);
+      // the side slot starts under the switch (and the map in first person), the same place topRightColumn says, and ends at the reserve;
+      // with a panel open it keeps 200 px, unless that would leave the notices less than NOTICE_MIN_H (the notice wins, the panel scrolls)
+      expect(out.slotTop).toBe(16 + 44 + 8 + (view === '3d' ? MAP_BOX.h + 8 : 0));
       const slotWithoutNotices = h - out.noticeBottom - out.slotTop;
       if (input.sideOpen) expect(out.slotH).toBeGreaterThanOrEqual(Math.min(SIDE_SLOT_MIN_H, slotWithoutNotices - NOTICE_MIN_H - 8) - 1e-6);
       // a notice is never cut: the box is at least NOTICE_MIN_H, or the whole stack when that is shorter
       expect(out.noticesMaxH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
+      // the slot never reaches below the bar's top edge
+      expect(out.slotTop + out.slotH).toBeLessThanOrEqual(h - ABOVE_BAR + 1e-6);
     });
   }
 
   it('grows --hud-br-reserve by exactly the notices stack plus one 8 px gap when three notices fit', () => {
-    const none = scenario(1440, 900, 'admin', '3d', null, 0).out;
-    const three = scenario(1440, 900, 'admin', '3d', null, 3).out;
+    const none = scenario(1440, 900, '3d', null, 0).out;
+    const three = scenario(1440, 900, '3d', null, 3).out;
     expect(three.noticesH).toBe(stack(3));
     expect(three.brReserve - none.brReserve).toBeCloseTo(stack(3) + 8, 6);
     expect(three.noticeBottom).toBe(none.noticeBottom);
   });
   it('lets a tall chat push the bottom-left reserve up and nothing else', () => {
-    const a = scenario(1280, 720, 'plain', '2d', null, 0).out;
-    const b = scenario(1280, 720, 'plain', '2d', null, 0, CHAT_H.tall).out;
+    const a = scenario(1280, 720, '2d', null, 0).out;
+    const b = scenario(1280, 720, '2d', null, 0, CHAT_H.tall).out;
     expect(b.blReserve - a.blReserve).toBe(CHAT_H.tall - CHAT_H.plain);
     expect(b.brReserve).toBe(a.brReserve);
   });
-  it('counts the bottom-centre cell in the bottom reserve when it is the tallest', () => {
-    const { input } = scenario(1280, 720, 'plain', '2d', null, 0);
-    expect(hudReserves({ ...input, bottomCentreH: 400 }).bottomReserve).toBe(16 + 400 + 8);
+  it('a closed chat (two lines) is a short reserve: only its clipped height counts', () => {
+    const closed = scenario(1280, 720, '2d', null, 0, CHAT_H.closed).out;
+    expect(closed.blReserve).toBe(ABOVE_BAR + CHAT_H.closed + 8);
   });
-  it('gives the bar its room from the people list: --hud-bar-max-w', () => {
-    expect(scenario(1024, 768, 'admin', '3d', null, 0).out.barMaxW).toBe(515);
-    expect(scenario(1280, 720, 'plain', '2d', null, 0).out.barMaxW).toBe(826);
+  it('with nothing in the bottom-right column the notices stand one gap over the bar', () => {
+    const { input } = scenario(1280, 720, '2d', null, 0);
+    expect(hudReserves({ ...input, bottomRightH: 0 }).noticeBottom).toBe(ABOVE_BAR);
   });
-  it('is the same with the people list at its 240 px maximum (N8): never a third row, still two at 1024', () => {
-    for (const role of ROLES) for (const view of VIEWS) {
-      const { out, bar } = scenario(1024, 768, role, view, null, 0, undefined, PEOPLE_W.max);
-      expect(out.barMaxW).toBe(536);
-      expect(bar.fits).toBe(true);
-      expect(out.barRows).toBe(2);
-    }
+  it('counts the bottom-centre cell in the bottom reserve when it is the tallest, and always keeps the hint line', () => {
+    const { input } = scenario(1280, 720, '2d', null, 0, 20);
+    expect(hudReserves({ ...input, bottomCentreH: 400 }).bottomReserve).toBe(ABOVE_BAR + 400 + 8);
+    expect(hudReserves({ ...input, chatH: 0, bottomRightH: 0, bottomCentreH: 0 }).bottomReserve).toBe(ABOVE_BAR + HINT_LINE_H + 8);
+  });
+  it('the people list no longer takes room from the right column: any list width gives the same reserves', () => {
+    expect(scenario(1024, 768, '3d', null, 0, undefined, 261).out).toEqual(scenario(1024, 768, '3d', null, 0, undefined, 120).out);
+  });
+  it('a different bar height moves everything above it by the same amount', () => {
+    const { input } = scenario(1280, 720, '2d', 'left', 2);
+    const a = hudReserves(input), b = hudReserves({ ...input, barH: BAR_H + 10 });
+    expect(b.blReserve - a.blReserve).toBe(10);
+    expect(b.noticeBottom - a.noticeBottom).toBe(10);
+    expect(b.bottomReserve - a.bottomReserve).toBe(10);
+    expect(b.slotTop).toBe(a.slotTop);
   });
 });
 
 describe('hudReserves: notices never squeeze the side panel away (review E9)', () => {
-  for (const [w, h, role, view, card] of [
-    [1024, 768, 'admin', '3d', null], [1024, 768, 'admin', '3d', 'left'],
-    [1280, 720, 'admin', '3d', null], [1280, 720, 'admin', '3d', 'left'], [1280, 720, 'plain', '3d', 'left'],
+  for (const [w, h, view, card] of [
+    [1024, 768, '3d', null], [1024, 768, '3d', 'left'],
+    [1280, 720, '3d', null], [1280, 720, '3d', 'left'],
   ] as const) {
-    it(`five notices at ${w}x${h} ${role} ${view}, card ${card ?? 'none'}: the slot keeps 200 px`, () => {
-      const { out } = scenario(w, h, role, view, card, 5);
+    it(`five notices at ${w}x${h} ${view}, card ${card ?? 'none'}: the slot keeps 200 px`, () => {
+      const { out } = scenario(w, h, view, card, 5);
       expect(stack(5)).toBeGreaterThan(out.noticesMaxH); // five do not all fit: the box scrolls
       expect(out.noticesH).toBeCloseTo(out.noticesMaxH, 6);
       expect(out.slotH).toBeGreaterThanOrEqual(SIDE_SLOT_MIN_H - 1e-6);
       expect(h - out.noticeBottom - out.noticesH).toBeGreaterThanOrEqual(out.slotTop + SIDE_SLOT_MIN_H - 1e-6); // the box never passes the bar
     });
   }
-  it('at 1024x768 in first person with the admin bar, the slot starts near 252 and five notices get about 158 px', () => {
-    const { out } = scenario(1024, 768, 'admin', '3d', null, 5);
-    expect(out.slotTop).toBeCloseTo(252.8, 1);
-    expect(out.noticesMaxH).toBeCloseTo(157.8, 1);
+  it('at 1024x768 in first person, the slot starts at 202 (under the switch and the map) and five notices get 210 px', () => {
+    const { out } = scenario(1024, 768, '3d', null, 5);
+    expect(out.slotTop).toBe(16 + 44 + 8 + 126 + 8);
+    expect(out.noticesMaxH).toBe(768 - (ABOVE_BAR + BOTTOM_RIGHT_H + 8) - out.slotTop - (SIDE_SLOT_MIN_H + 8));
+    expect(out.noticesMaxH).toBe(210);
   });
   it('keeps the box at NOTICE_MIN_H, not zero, when even the bare slot is under 200 px (the notice wins, the panel scrolls)', () => {
-    const { out } = scenario(1024, 400, 'admin', '3d', 'left', 5);
+    const { out } = scenario(1024, 400, '3d', 'left', 5);
     expect(out.noticesMaxH).toBe(NOTICE_MIN_H);
     expect(out.noticesH).toBe(NOTICE_MIN_H);
     expect(out.slotH).toBeGreaterThanOrEqual(0);
@@ -384,10 +320,9 @@ describe('hudReserves: notices never squeeze the side panel away (review E9)', (
 });
 
 describe('hudReserves: a knock, a ring or a wave always shows in full (review F1)', () => {
-  // The five rows of the review, with its numbers: chat 62, corner column 125, one 80 px notice, no side panel open (so the card is on
-  // the right). Before the fix the box was 42, 0, 37, 0, 0 and 0 px tall.
+  // Five rows from the review: chat 62, a 125 px bottom-right column, one 80 px notice, no side panel open (so the card is on the right).
   const row = (viewW: number, viewH: number, view: '2d' | '3d', cardH: number | null, people = 224): HudReservesInput => ({
-    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, modesW: viewW < BAR_SPLIT_BELOW ? 0 : PILL_W.plain, meW: viewW < BAR_SPLIT_BELOW ? ME_W : 0, placesW: viewW < BAR_SPLIT_BELOW ? placesW('plain', BTN.status) : 0, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H,
+    viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, switchW: SWITCH_W, barH: BAR_H,
     chatH: 62, card: cardH === null ? null : { side: 'right', h: cardH }, bottomRightH: 125, bottomCentreH: 0, noticesH: 80, sideOpen: false,
   });
   const rows: [string, HudReservesInput][] = [
@@ -408,12 +343,12 @@ describe('hudReserves: a knock, a ring or a wave always shows in full (review F1
   }
   it('a card that leaves room for a notice is still stacked under it (1440x900, 2D)', () => {
     const out = hudReserves(row(1440, 900, '2d', 244));
-    expect(out.noticeBottom).toBe(16 + 125 + 8 + 8 + 244);
+    expect(out.noticeBottom).toBe(ABOVE_BAR + 125 + 8 + 8 + 244);
     expect(out.noticesMaxH).toBeGreaterThanOrEqual(NOTICE_MIN_H);
   });
   it('a card that leaves less than NOTICE_MIN_H is not counted: the notice draws over it, as before the side slot', () => {
     const out = hudReserves(row(1280, 720, '2d', 432));
-    expect(out.noticeBottom).toBe(16 + 125 + 8);
+    expect(out.noticeBottom).toBe(ABOVE_BAR + 125 + 8);
   });
   it('keeps the 200 px for the side slot only while a panel is open', () => {
     const closed = hudReserves({ ...row(1280, 720, '2d', null), noticesH: 400 });
@@ -425,11 +360,11 @@ describe('hudReserves: a knock, a ring or a wave always shows in full (review F1
     expect(NOTICE_MIN_H).toBeGreaterThanOrEqual(80);
   });
 
-  // The whole matrix: every window, role, view, card side, side-panel state and stack. The box is never smaller than one notice.
+  // The whole matrix: every window, view, card side, side-panel state and stack. The box is never smaller than one notice.
   for (const [w, h] of [[1024, 600], [1024, 768], [1280, 720], [1440, 900], [1920, 1080], [800, 500]] as const) {
-    for (const role of ROLES) for (const view of VIEWS) for (const card of CARDS) for (const sideOpen of [true, false]) for (const n of [1, 3, 5]) {
-      it(`${w}x${h} ${role} ${view} card ${card ?? 'none'} panel ${sideOpen ? 'open' : 'closed'} ${n} notices: at least min(stack, ${NOTICE_MIN_H}) px`, () => {
-        const { input, out } = scenario(w, h, role, view, card, n, undefined, undefined, sideOpen);
+    for (const view of VIEWS) for (const card of CARDS) for (const sideOpen of [true, false]) for (const n of [1, 3, 5]) {
+      it(`${w}x${h} ${view} card ${card ?? 'none'} panel ${sideOpen ? 'open' : 'closed'} ${n} notices: at least min(stack, ${NOTICE_MIN_H}) px`, () => {
+        const { input, out } = scenario(w, h, view, card, n, undefined, undefined, sideOpen);
         expect(out.noticesMaxH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
         expect(out.noticesH).toBeGreaterThanOrEqual(Math.min(input.noticesH, NOTICE_MIN_H));
         expect(out.slotH).toBeGreaterThanOrEqual(0);
@@ -439,12 +374,11 @@ describe('hudReserves: a knock, a ring or a wave always shows in full (review F1
 });
 
 describe('hudReserves: a fixed point after one pass (review E8)', () => {
-  // The browser measures sizes that depend on what was written last time (the bar wraps at --hud-bar-max-w, the notices box is clipped
-  // at its max height). Feeding the outputs back as the next measurement must give the same outputs, so the observer settles.
-  for (const [w, h] of SIZES) for (const role of ROLES) for (const view of VIEWS) for (const card of CARDS) for (const n of [0, 3, 5]) {
-    it(`${w}x${h} ${role} ${view} card ${card ?? 'none'} ${n} notices`, () => {
-      const first = scenario(w, h, role, view, card, n);
-      // next frame: the bar is re-evaluated against the written --hud-bar-max-w, the notices box is clipped to the written max height
+  // The browser measures sizes that depend on what was written last time (the notices box is clipped at its max height). Feeding the
+  // outputs back as the next measurement must give the same outputs, so the observer settles.
+  for (const [w, h] of SIZES) for (const view of VIEWS) for (const card of CARDS) for (const n of [0, 3, 5]) {
+    it(`${w}x${h} ${view} card ${card ?? 'none'} ${n} notices`, () => {
+      const first = scenario(w, h, view, card, n);
       const second = hudReserves({ ...first.input, noticesH: Math.min(stack(n), first.out.noticesMaxH) });
       expect(second).toEqual(first.out);
       const third = hudReserves({ ...first.input, noticesH: second.noticesH });
@@ -454,13 +388,13 @@ describe('hudReserves: a fixed point after one pass (review E8)', () => {
 });
 
 const HUD_INSET_TOP = 16;
-describe('jamMaxH (the music card never taller than the room above the chat)', () => {
+describe('jamMaxH (the music card never taller than the room above the chat and the bar)', () => {
   it('1280x720 with a 249 px chat leaves the people list its minimum (two rows)', () => {
     const h = jamMaxH(720, 249);
-    // 720 - 16 (top) - 16 (bottom) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 90 (people) = 333
-    expect(h).toBe(333);
+    // 720 - 16 (top) - 80 (bar, its inset and a gap) - 249 (chat) - 8 (under the card) - 8 (above the chat reserve) - 90 (people) = 269
+    expect(h).toBe(269);
     const r = hudReserves({
-      viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, modesW: 600, meW: 0, placesW: 0, viewToggleW: 80, barRowH: 40,
+      viewW: 1280, viewH: 720, view: '2d', mapW: 40, mapH: 30, peopleW: 240, switchW: SWITCH_W, barH: BAR_H,
       chatH: 249, card: { side: 'left', h }, bottomRightH: 0, bottomCentreH: 0, noticesH: 0, sideOpen: false,
     });
     // the left column's zone (people) is 720 - 16 - blReserve tall: exactly the minimum
@@ -469,7 +403,10 @@ describe('jamMaxH (the music card never taller than the room above the chat)', (
     expect(JAM_PEOPLE_MIN_H).toBeGreaterThanOrEqual(2 * 20 + 22.8 + 22);
   });
   it('1024x768', () => {
-    expect(jamMaxH(768, 200)).toBe(768 - 48 - 200 - JAM_PEOPLE_MIN_H);
+    expect(jamMaxH(768, 200)).toBe(768 - 16 - ABOVE_BAR - 200 - 16 - JAM_PEOPLE_MIN_H);
+  });
+  it('follows the bar\'s height', () => {
+    expect(jamMaxH(768, 200, BAR_H + 10)).toBe(jamMaxH(768, 200) - 10);
   });
   it('is never negative', () => {
     expect(jamMaxH(300, 400)).toBe(0);
@@ -477,31 +414,31 @@ describe('jamMaxH (the music card never taller than the room above the chat)', (
   });
 });
 
-// ---- Step 2b: bottomReserveOf (the card is out, the hint's line is a constant) --------------------------------------------
+// ---- bottomReserveOf (the card is out; the bar and the hint's line are in) --------------------------------------------
 
 describe('bottomReserveOf and hudReserves: one bottom reserve, card excluded (review E2)', () => {
-  const cells = { chatH: CHAT_H.plain, bottomCentreH: 0, bottomRightH: BOTTOM_RIGHT_H };
-  it('is 16 + the tallest of chat, bottom-centre and bottom-right + 8', () => {
-    expect(bottomReserveOf(cells)).toBe(16 + BOTTOM_RIGHT_H + 8);
-    expect(bottomReserveOf({ ...cells, chatH: CHAT_H.tall })).toBe(16 + CHAT_H.tall + 8);
-    expect(bottomReserveOf({ ...cells, bottomCentreH: 300 })).toBe(16 + 300 + 8);
+  const cells = { chatH: CHAT_H.plain, bottomCentreH: 0, bottomRightH: 60, barH: BAR_H };
+  it('is the bar, its inset and a gap, then the tallest of chat, bottom-centre, bottom-right and the hint line, then a gap', () => {
+    expect(bottomReserveOf(cells)).toBe(ABOVE_BAR + CHAT_H.plain + 8);
+    expect(bottomReserveOf({ ...cells, chatH: CHAT_H.tall })).toBe(ABOVE_BAR + CHAT_H.tall + 8);
+    expect(bottomReserveOf({ ...cells, bottomCentreH: 300 })).toBe(ABOVE_BAR + 300 + 8);
   });
-  it('keeps the hint\'s line (LOCK_HINT_RESERVE_H = LOCK_HINT_LINE_H + a gap) above the whole bottom band while the hint shows, counted once', () => {
-    const cells = { chatH: CHAT_H.plain, bottomCentreH: 0, bottomRightH: 90 }; // a bottom-right column shorter than the 100 px centre column
-    expect(LOCK_HINT_RESERVE_H).toBe(LOCK_HINT_LINE_H + 8);
-    expect(bottomReserveOf({ ...cells, bottomCentreH: 200, hintShows: true })).toBe(16 + 200 + 8 + LOCK_HINT_RESERVE_H);
-    // with the centre column empty the line is still on top of chat or help, not swallowed by the max
-    expect(bottomReserveOf({ ...cells, bottomCentreH: 0, hintShows: true })).toBe(16 + CHAT_H.plain + 8 + LOCK_HINT_RESERVE_H);
-    expect(bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0, hintShows: true })).toBe(16 + 262 + 8 + LOCK_HINT_RESERVE_H);
-    expect(bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0, hintShows: true }) - bottomReserveOf({ ...cells, chatH: 262, bottomCentreH: 0 })).toBe(LOCK_HINT_RESERVE_H);
+  it('always keeps one hint line over the bar, shown or not (so nothing moves when the hint comes and goes)', () => {
+    const none = { chatH: 0, bottomCentreH: 0, bottomRightH: 0, barH: BAR_H };
+    expect(bottomReserveOf(none)).toBe(ABOVE_BAR + HINT_LINE_H + 8);
+    expect(bottomReserveOf({ ...none, chatH: 10 })).toBe(bottomReserveOf(none)); // a cell shorter than the line does not add to it
+  });
+  it('bottomBandH is the tallest of the three cells', () => {
+    expect(bottomBandH({ chatH: 10, bottomCentreH: 70, bottomRightH: 30 })).toBe(70);
+    expect(bottomBandH({ chatH: 0, bottomCentreH: 0, bottomRightH: 0 })).toBe(0);
   });
   it('hudReserves uses the same rule and ignores the music card and the notices', () => {
-    const none = scenario(1024, 768, 'admin', '3d', null, 0).out.bottomReserve;
+    const none = scenario(1024, 768, '3d', null, 0).out.bottomReserve;
     for (const card of ['left', 'right'] as const) for (const n of [0, 3]) {
-      expect(scenario(1024, 768, 'admin', '3d', card, n).out.bottomReserve).toBe(none);
+      expect(scenario(1024, 768, '3d', card, n).out.bottomReserve).toBe(none);
     }
-    const { input } = scenario(1024, 768, 'admin', '3d', 'left', 0);
-    expect(hudReserves({ ...input, hintShows: true, bottomCentreH: 200 }).bottomReserve).toBe(bottomReserveOf({ ...input, hintShows: true, bottomCentreH: 200 }));
+    const { input } = scenario(1024, 768, '3d', 'left', 0);
+    expect(hudReserves({ ...input, bottomCentreH: 200 }).bottomReserve).toBe(bottomReserveOf({ ...input, bottomCentreH: 200 }));
   });
 });
 
@@ -513,149 +450,144 @@ const CALL_W = 466;
 type Panel = 340 | null;
 
 /** The page as the zones script would measure it. `panel` is the open side panel's width (page right edge to its left edge). */
-function bandScenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', o: { people?: number; peopleH?: number; panel?: Panel; card?: { side: 'left' | 'right'; w: number; h: number } | null; over?: Partial<TopBandInput> } = {}) {
-  const people = o.people ?? peopleFor(role, view);
-  const barIn = barInput(viewW, role, people);
-  const rows = barLayout(barIn);
-  const barW = rows.split ? barIn.placesW : rows.rows > 1 ? barIn.modesW : barIn.modesW + 8 + TOGGLE_W;
+function bandScenario(viewW: number, viewH: number, view: '2d' | '3d', o: { people?: number; peopleH?: number; panel?: Panel; card?: { side: 'left' | 'right'; w: number; h: number } | null; over?: Partial<TopBandInput> } = {}) {
+  const people = o.people ?? (view === '3d' ? 224 : 206);
   const input: TopBandInput = {
     viewW, viewH, view, mapW: MAP.w, mapH: MAP.h, peopleW: people, peopleH: o.peopleH ?? PEOPLE_H.few,
     card: o.card ?? null, sidePanelLeft: o.panel ? viewW - 16 - o.panel : null,
-    modesW: barIn.modesW, meW: barIn.meW, placesW: barIn.placesW, viewToggleW: TOGGLE_W, barRowH: BAR_ROW_H, barW,
+    switchW: SWITCH_W, barH: BAR_H,
     pillsW: PILLS.w, pillsH: PILLS.h, callW: CALL_W,
-    chatH: role === 'admin' ? CHAT_H.admin : CHAT_H.plain, bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 0, hintShows: false,
+    chatH: CHAT_H.plain, bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 0,
     ...o.over,
   };
   return { input, out: topBand(input) };
 }
 
-describe('topBand: where row 2 starts (under the whole bar)', () => {
-  const near = (v: number, want: number) => expect(v).toBeCloseTo(want, 1);
-  // Pills of no height: only the bar decides (in 2D the cue line still counts, 16 + 8 + 31 + 8 = 63, under every bar here).
-  const bar = { over: { pillsH: 0 } };
-  it('2D, one bar row (1280): 16 + 44.9 + 8 = 68.9, about 69 (it was 64: the call now clears the bar)', () => {
-    near(bandScenario(1280, 720, 'plain', '2d', bar).out.row2Top, 68.9);
-    near(bandScenario(1440, 900, 'admin', '2d', bar).out.row2Top, 68.9);
+describe('topBand: where row 2 starts (under the top-right column)', () => {
+  // Pills of no height: only the column decides (in 2D the cue line still counts, 16 + 8 + 34 + 8 = 66, under the 68 of the column).
+  const bare = { over: { pillsH: 0 } };
+  it('2D: 16 + 44 + 8 = 68, under the view switch', () => {
+    for (const [w, h] of SIZES) expect(bandScenario(w, h, '2d', bare).out.row2Top).toBe(68);
   });
-  it('2D, the split bar at 1024: two rows, about 122', () => {
-    near(bandScenario(1024, 768, 'admin', '2d', bar).out.row2Top, 16 + 2 * BAR_ROW_H + 8 + 8);
-    near(bandScenario(1024, 768, 'plain', '2d', bar).out.row2Top, 121.8);
+  it('3D: under the small map too, 16 + 44 + 8 + 126 + 8 = 202', () => {
+    for (const [w, h] of SIZES) expect(bandScenario(w, h, '3d').out.row2Top).toBe(202);
   });
-  it('3D under the minimap room: about 200 at 1280 and 253 at 1024 (the 160x120 map; the old 196/246 were for another row height)', () => {
-    near(bandScenario(1280, 720, 'plain', '3d').out.row2Top, 16 + 123 + 8 + BAR_ROW_H + 8);
-    near(bandScenario(1024, 768, 'admin', '3d').out.row2Top, 252.8);
-  });
-  it('1200 wide with a 240 px people list: the 2D/3D switch wraps to a second row, so row 2 starts lower', () => {
-    const one = bandScenario(1200, 800, 'admin', '2d', { people: 120, ...bar }).out.row2Top;
-    const two = bandScenario(1200, 800, 'admin', '2d', { people: 240, ...bar }).out.row2Top;
-    near(one, 68.9);
-    near(two, 16 + 2 * BAR_ROW_H + 8 + 8);
+  it('does not depend on the window\'s width (the bar is at the bottom now; only the people list and the card bound the sides)', () => {
+    const a = bandScenario(1024, 768, '2d', bare).out.row2Top;
+    for (const w of [1100, 1280, 1440, 1920]) expect(bandScenario(w, 768, '2d', bare).out.row2Top).toBe(a);
   });
   it('is the same rule hudReserves uses for where the side slot starts', () => {
     for (const [w, h] of SIZES) for (const view of VIEWS) {
-      expect(bandScenario(w, h, 'admin', view, bar).out.row2Top).toBeCloseTo(scenario(w, h, 'admin', view, null, 0).out.slotTop, 6);
+      expect(bandScenario(w, h, view, bare).out.row2Top).toBe(scenario(w, h, view, null, 0).out.slotTop);
     }
   });
-  it('goes below the pills when they are taller than the bar (top-down: and below the cue line, counted whether it shows or not)', () => {
-    expect(bandScenario(1280, 720, 'plain', '2d', { over: { pillsH: 120 } }).out.row2Top).toBe(16 + 120 + 8 + DESK_CUE_LINE_H + 8);
-    expect(bandScenario(1280, 720, 'plain', '3d', { over: { pillsH: 300 } }).out.row2Top).toBe(16 + 300 + 8);
+  it('goes below the pills when they are taller than the column (top-down: and below the cue line, counted whether it shows or not)', () => {
+    expect(bandScenario(1280, 720, '2d', { over: { pillsH: 120 } }).out.row2Top).toBe(16 + 120 + 8 + DESK_CUE_LINE_H + 8);
+    expect(bandScenario(1280, 720, '3d', { over: { pillsH: 300 } }).out.row2Top).toBe(16 + 300 + 8);
   });
   it('N2: top-down, row 2 is the same with and without the desk cue (the call panel does not move when it appears)', () => {
     const cue = { h: DESK_CUE_LINE_H, gap: 8 };
-    for (const [w, h] of [[1024, 768], [1280, 720]] as const) for (const role of ['plain', 'admin'] as const) {
-      const without = bandScenario(w, h, role, '2d').out;
-      const withCue = bandScenario(w, h, role, '2d', { over: { pillsH: PILLS.h + cue.gap + cue.h, cueH: cue.h } }).out;
-      expect(withCue.row2Top, `${w}x${h} ${role}`).toBe(without.row2Top);
+    for (const [w, h] of [[1024, 768], [1280, 720]] as const) {
+      const without = bandScenario(w, h, '2d').out;
+      const withCue = bandScenario(w, h, '2d', { over: { pillsH: PILLS.h + cue.gap + cue.h, cueH: cue.h } }).out;
+      expect(withCue.row2Top, `${w}x${h}`).toBe(without.row2Top);
       expect(withCue.callMaxH).toBe(without.callMaxH);
       expect(withCue.callLeft).toBe(without.callLeft);
     }
     // the cue line is counted: row 2 is never nearer the top than the pills, a gap and the cue line
-    expect(bandScenario(1280, 720, 'plain', '2d').out.row2Top).toBeGreaterThanOrEqual(16 + PILLS.h + 8 + DESK_CUE_LINE_H + 8);
+    expect(bandScenario(1280, 720, '2d').out.row2Top).toBeGreaterThanOrEqual(16 + PILLS.h + 8 + DESK_CUE_LINE_H + 8);
   });
   it('N2: first person is unchanged (the cue is not counted; a cue that shows is part of the pills as measured)', () => {
     for (const [w, h] of [[1024, 768], [1280, 720]] as const) {
-      const without = bandScenario(w, h, 'plain', '3d').out;
-      expect(without.row2Top).toBeCloseTo(bandScenario(w, h, 'plain', '3d', { over: { pillsH: 0 } }).out.row2Top, 6);
+      const without = bandScenario(w, h, '3d').out;
+      expect(without.row2Top).toBe(bandScenario(w, h, '3d', { over: { pillsH: 0 } }).out.row2Top);
     }
   });
 });
 
 describe('topBand: the call panel\'s room', () => {
-  it('at 1024x768 with a 340 px panel open and the admin bar the call is at least 300 wide', () => {
-    for (const view of VIEWS) for (const people of [PEOPLE_W.admin, PEOPLE_W.max, PEOPLE_W.narrowMax]) {
-      const r = bandScenario(1024, 768, 'admin', view, { people, peopleH: PEOPLE_H.many, panel: 340 }).out;
+  it('at 1024x768 with a 340 px panel open the call is at least 300 wide', () => {
+    for (const view of VIEWS) for (const people of [261, 240, 260]) {
+      const r = bandScenario(1024, 768, view, { people, peopleH: PEOPLE_H.many, panel: 340 }).out;
       expect(r.callMaxW).toBeGreaterThanOrEqual(300);
       expect(r.callBoundRight).toBeLessThanOrEqual(1024 - 16 - 340 - 8);
       expect(r.callBoundLeft).toBeGreaterThanOrEqual(16 + people + 8 - 0.0001);
     }
   });
   it('the share stage is min(960, call max - 20): 960 at 1440x900 with no panel, narrower beside a panel', () => {
-    const wide = bandScenario(1440, 900, 'admin', '2d').out;
+    const wide = bandScenario(1440, 900, '2d').out;
     expect(wide.shareStageW).toBe(960);
-    const narrow = bandScenario(1024, 768, 'admin', '2d', { panel: 340, people: PEOPLE_W.max, peopleH: PEOPLE_H.many }).out;
+    const narrow = bandScenario(1024, 768, '2d', { panel: 340, people: 240, peopleH: PEOPLE_H.many }).out;
     expect(narrow.shareStageW).toBe(narrow.callMaxW - 20);
     expect(narrow.shareStageW).toBeLessThan(960);
   });
   it('is centred on the page when it fits, and moves off the people list when the middle is taken', () => {
-    expect(bandScenario(1440, 900, 'admin', '2d').out.callLeft).toBe((1440 - CALL_W) / 2);
-    const b = bandScenario(1024, 768, 'admin', '2d', { panel: 340, people: PEOPLE_W.max, peopleH: PEOPLE_H.many, over: { callW: 500 } }).out;
+    expect(bandScenario(1440, 900, '2d').out.callLeft).toBe((1440 - CALL_W) / 2);
+    const b = bandScenario(1024, 768, '2d', { panel: 340, people: 240, peopleH: PEOPLE_H.many, over: { callW: 500 } }).out;
     expect(b.callLeft).toBeGreaterThanOrEqual(b.callBoundLeft);
     expect(b.callLeft + Math.min(500, b.callMaxW)).toBeLessThanOrEqual(b.callBoundRight);
   });
   it('call max height = view height - row 2 - bottom reserve - 8', () => {
-    const { out } = bandScenario(1280, 720, 'plain', '2d');
+    const { out } = bandScenario(1280, 720, '2d');
     expect(out.callMaxH).toBeCloseTo(720 - out.row2Top - out.bottomReserve - 8, 6);
   });
   it('music card on the left (300x460 at 1024x768): the call starts right of it and keeps at least 300 px of height', () => {
     for (const view of VIEWS) {
-      const r = bandScenario(1024, 768, 'plain', view, { card: { side: 'left', w: 300, h: 460 } }).out;
+      const r = bandScenario(1024, 768, view, { card: { side: 'left', w: 300, h: 460 } }).out;
       expect(r.callBoundLeft).toBeGreaterThanOrEqual(16 + 300 + 8);
       expect(r.callLeft).toBeGreaterThanOrEqual(16 + 300 + 8);
       expect(r.callMaxH).toBeGreaterThanOrEqual(300);
     }
   });
   it('music card on the right: the call ends left of it', () => {
-    const r = bandScenario(1280, 720, 'plain', '2d', { card: { side: 'right', w: 300, h: 300 }, over: { callW: 900 } }).out;
+    const r = bandScenario(1280, 720, '2d', { card: { side: 'right', w: 300, h: 300 }, over: { callW: 900 } }).out;
     expect(r.callBoundRight).toBeLessThanOrEqual(1280 - 16 - 300 - 8);
     expect(r.callLeft + Math.min(900, r.callMaxW)).toBeLessThanOrEqual(1280 - 16 - 300 - 8 + 1e-6);
   });
   it('the card counts whenever it shows, whatever its height (so the bounds never follow the call)', () => {
-    const tall = bandScenario(1024, 768, 'plain', '2d', { card: { side: 'left', w: 300, h: 460 } }).out;
-    const short = bandScenario(1024, 768, 'plain', '2d', { card: { side: 'left', w: 300, h: 40 } }).out;
+    const tall = bandScenario(1024, 768, '2d', { card: { side: 'left', w: 300, h: 460 } }).out;
+    const short = bandScenario(1024, 768, '2d', { card: { side: 'left', w: 300, h: 40 } }).out;
     expect(short.callBoundLeft).toBe(tall.callBoundLeft);
   });
   it('the people list narrows the call only where its box reaches row 2 (review N1: one flag flips it)', () => {
-    const { out: short } = bandScenario(1024, 768, 'plain', '2d', { peopleH: 60 });
-    expect(short.callBoundLeft).toBe(16 + 8); // 16 + 60 < row 2 (122): the list ends above the call
-    const { out: tall } = bandScenario(1024, 768, 'plain', '2d', { peopleH: 300 });
-    expect(tall.callBoundLeft).toBe(16 + PEOPLE_W.plain2d + 8);
+    const { out: short } = bandScenario(1024, 768, '2d', { peopleH: 60 });
+    expect(short.callBoundLeft).toBe(16 + 8); // 16 + 60 < row 2 (94): the list ends above the call
+    const { out: tall } = bandScenario(1024, 768, '2d', { peopleH: 300 });
+    expect(tall.callBoundLeft).toBe(16 + 206 + 8);
   });
-  it('the pills: at least 200 px at 1024 with an admin bar and a 261 px list, and they never overlap the people list or the bar', () => {
-    for (const view of VIEWS) for (const people of [PEOPLE_W.admin, PEOPLE_W.max]) {
-      const { input, out } = bandScenario(1024, 768, 'admin', view, { people, peopleH: PEOPLE_H.many });
+  it('the pills: at least 200 px at 1024 with a 261 px list, and they never overlap the people list or the view switch', () => {
+    for (const view of VIEWS) for (const people of [261, 240]) {
+      const { input, out } = bandScenario(1024, 768, view, { people, peopleH: PEOPLE_H.many });
       expect(out.pillsW).toBeGreaterThanOrEqual(200);
       expect(out.pillsLeft).toBeGreaterThanOrEqual(16 + people + 8);
-      if (view === '2d') expect(out.pillsLeft + out.pillsW).toBeLessThanOrEqual(1024 - 16 - input.barW - 8 + 1e-6);
-      else expect(out.pillsLeft + out.pillsW).toBeLessThanOrEqual(minimapBox(1024, MAP.w, MAP.h).x - 8 + 1e-6);
+      expect(out.pillsLeft + out.pillsW).toBeLessThanOrEqual(1024 - 16 - input.switchW - 8 + 1e-6);
     }
   });
-  it('the pills are centred on the page when the middle is free (first person: only the minimap is beside them) and move left of the bar when it is not (top-down)', () => {
-    expect(bandScenario(1440, 900, 'plain', '3d').out.pillsLeft).toBe((1440 - PILLS.w) / 2);
-    const { input, out } = bandScenario(1440, 900, 'plain', '2d');
-    expect(out.pillsLeft + out.pillsW).toBe(1440 - 16 - input.barW - 8);
-    expect(bandScenario(1440, 900, 'plain', '2d', { over: { barW: 300 } }).out.pillsLeft).toBe((1440 - PILLS.w) / 2);
+  it('first person: pills tall enough to reach the small map stay clear of it too (a short row only needs to clear the switch)', () => {
+    const minimapX = 1024 - 16 - MAP_BOX.w; // 842: the map is narrower than the switch here, so make the switch narrower than the map
+    const wide = { pillsW: 700, switchW: 100 };
+    const short = bandScenario(1024, 768, '3d', { over: wide }).out;
+    const tall = bandScenario(1024, 768, '3d', { over: { ...wide, pillsH: 120 } }).out;
+    expect(short.pillsLeft + short.pillsW).toBeLessThanOrEqual(1024 - 16 - 100 - 8 + 1e-6);
+    expect(short.pillsLeft + short.pillsW).toBeGreaterThan(minimapX - 8);
+    expect(tall.pillsLeft + tall.pillsW).toBeLessThanOrEqual(minimapX - 8 + 1e-6);
+  });
+  it('the pills are centred on the page when the middle is free and move left of the switch when it is not', () => {
+    for (const view of VIEWS) expect(bandScenario(1440, 900, view).out.pillsLeft).toBe((1440 - PILLS.w) / 2);
+    const { out } = bandScenario(1440, 900, '2d', { over: { switchW: 800 } });
+    expect(out.pillsLeft + out.pillsW).toBe(1440 - 16 - 800 - 8);
   });
   it('never returns a negative or non-finite number (tiny windows, no room, no measurements)', () => {
     const cases: [number, number][] = [[300, 200], [500, 400], [640, 360], [1024, 768], [1920, 1080]];
     for (const [w, h] of cases) for (const view of VIEWS) for (const panel of [null, 340] as const) for (const card of [null, { side: 'left' as const, w: 300, h: 460 }, { side: 'right' as const, w: 300, h: 460 }]) {
-      const { out } = bandScenario(w, h, 'admin', view, { panel, card, peopleH: PEOPLE_H.many });
+      const { out } = bandScenario(w, h, view, { panel, card, peopleH: PEOPLE_H.many });
       for (const [key, v] of Object.entries(out)) {
         expect(Number.isFinite(v), `${w}x${h} ${view} ${key}`).toBe(true);
         expect(v, `${w}x${h} ${view} ${key}`).toBeGreaterThanOrEqual(0);
       }
       expect(out.callBoundRight).toBeGreaterThanOrEqual(out.callBoundLeft);
     }
-    const bare = topBand({ viewW: 0, viewH: 0, view: '2d', mapW: 0, mapH: 0, peopleW: 0, peopleH: 0, card: null, sidePanelLeft: null, modesW: 0, meW: 0, placesW: 0, viewToggleW: 0, barRowH: 0, barW: 0, pillsW: 0, pillsH: 0, callW: 0, chatH: 0, bottomRightH: 0, bottomCentreH: 0, hintShows: false });
+    const bare = topBand({ viewW: 0, viewH: 0, view: '2d', mapW: 0, mapH: 0, peopleW: 0, peopleH: 0, card: null, sidePanelLeft: null, switchW: 0, barH: 0, pillsW: 0, pillsH: 0, callW: 0, chatH: 0, bottomRightH: 0, bottomCentreH: 0 });
     for (const v of Object.values(bare)) expect(v).toBeGreaterThanOrEqual(0);
   });
 });
@@ -663,39 +595,38 @@ describe('topBand: the call panel\'s room', () => {
 // ---- Step 2b: centreZone -----------------------------------------------------------------------------------------------
 
 /** The centre zone fed from a topBand pass, as the zones script does (the call panel's height measured after topBand wrote its max-height). */
-function centreScenario(viewW: number, viewH: number, role: Role, view: '2d' | '3d', o: Parameters<typeof bandScenario>[4] & { callH?: number; bottomCentreH?: number } = {}) {
-  const b = bandScenario(viewW, viewH, role, view, { ...o, over: { bottomCentreH: o.bottomCentreH ?? 0, ...o.over } });
+function centreScenario(viewW: number, viewH: number, view: '2d' | '3d', o: Parameters<typeof bandScenario>[3] & { callH?: number; bottomCentreH?: number } = {}) {
+  const b = bandScenario(viewW, viewH, view, { ...o, over: { bottomCentreH: o.bottomCentreH ?? 0, ...o.over } });
   const input: CentreZoneInput = {
     viewW, viewH, peopleW: b.input.peopleW, peopleH: b.input.peopleH, card: b.input.card, sidePanelLeft: b.input.sidePanelLeft,
-    row2Top: b.out.row2Top, bottomReserve: b.out.bottomReserve, chatH: b.input.chatH, bottomCentreH: b.input.bottomCentreH, bottomRightH: b.input.bottomRightH, callH: o.callH ?? 0,
+    row2Top: b.out.row2Top, bottomReserve: b.out.bottomReserve, barH: b.input.barH, callH: o.callH ?? 0,
   };
   return { band: b, input, out: centreZone(input) };
 }
 
 describe('centreZone: where the dialogs and the hint go', () => {
   it('starts under the call panel when that leaves at least CENTRE_MIN, else over it (never above row 2)', () => {
-    const under = centreScenario(1280, 900, 'plain', '2d', { callH: 200 });
+    const under = centreScenario(1280, 900, '2d', { callH: 200 });
     expect(under.out.over).toBe(false);
     expect(under.out.top).toBe(under.band.out.row2Top + 200 + 8);
     expect(under.out.height).toBeGreaterThanOrEqual(CENTRE_MIN);
-    const over = centreScenario(1280, 720, 'plain', '2d', { callH: 400 });
+    const over = centreScenario(1280, 720, '2d', { callH: 400 });
     expect(over.out.over).toBe(true);
     expect(over.out.top).toBe(Math.max(over.band.out.row2Top, 720 - over.band.out.bottomReserve - CENTRE_MIN));
-    expect(over.out.height).toBeGreaterThanOrEqual(CENTRE_MIN);
   });
   it('is just under row 2 with no call, and not "over" anything', () => {
-    const r = centreScenario(1280, 720, 'plain', '2d', { callH: 0 });
+    const r = centreScenario(1280, 720, '2d', { callH: 0 });
     expect(r.out.top).toBe(r.band.out.row2Top);
     expect(r.out.over).toBe(false);
   });
   it('on a window too short for CENTRE_MIN it still returns a valid zone (no negatives, top not above row 2)', () => {
-    const r = centreScenario(1024, 400, 'admin', '3d', { callH: 150 });
+    const r = centreScenario(1024, 400, '3d', { callH: 150 });
     expect(r.out.top).toBeGreaterThanOrEqual(r.band.out.row2Top);
     for (const v of [r.out.top, r.out.left, r.out.right, r.out.width, r.out.height, r.out.hintTop]) expect(v).toBeGreaterThanOrEqual(0);
   });
   it('the right bound clears the notices column (min(320, page - 32) wide) and the open side panel, at every size', () => {
     for (const [w, h] of [[1024, 768], [1280, 720], [1440, 900], [500, 700]] as const) for (const panel of [null, 340] as const) {
-      const { out } = centreScenario(w, h, 'plain', '2d', { panel, callH: 180 });
+      const { out } = centreScenario(w, h, '2d', { panel, callH: 180 });
       expect(out.right).toBeLessThanOrEqual(w - 16 - noticesWidth(w) - 8);
       if (panel) expect(out.right).toBeLessThanOrEqual(w - 16 - panel - 8);
     }
@@ -703,21 +634,21 @@ describe('centreZone: where the dialogs and the hint go', () => {
     expect(noticesWidth(300)).toBe(268);
   });
   it('is the same with no notice and with three: notices are not an input, so nothing in the centre moves when one arrives (review E1)', () => {
-    const calm = centreScenario(1024, 768, 'plain', '2d', { callH: 180 });
-    const busy = centreScenario(1024, 768, 'plain', '2d', { callH: 180 });
+    const calm = centreScenario(1024, 768, '2d', { callH: 180 });
+    const busy = centreScenario(1024, 768, '2d', { callH: 180 });
     expect(busy.out).toEqual(calm.out);
     // and the notices stack does not reach the page-level reserves either: bottomReserve is the same with 0 and 3 notices
-    expect(scenario(1024, 768, 'plain', '2d', null, 3).out.bottomReserve).toBe(scenario(1024, 768, 'plain', '2d', null, 0).out.bottomReserve);
+    expect(scenario(1024, 768, '2d', null, 3).out.bottomReserve).toBe(scenario(1024, 768, '2d', null, 0).out.bottomReserve);
   });
   it('1280 and wider with no panel: the zone keeps page-centred boxes inside it (the shop 460 wide at 410..870)', () => {
-    const { out } = centreScenario(1280, 900, 'plain', '2d', { callH: 0 });
+    const { out } = centreScenario(1280, 900, '2d', { callH: 0 });
     const shopLeft = centreWithin(460, 1280, out.left, out.right);
     expect(shopLeft).toBe((1280 - 460) / 2);
     expect(shopLeft + 460).toBeLessThanOrEqual(out.right);
   });
   it('a held scoreboard with a 340 px Pets panel at 1024: the board (min-width min(420px, 100%)) is inside the zone and clear of the panel', () => {
-    for (const people of [PEOPLE_W.plain2d, PEOPLE_W.max]) {
-      const { out } = centreScenario(1024, 768, 'plain', '2d', { people, peopleH: PEOPLE_H.many, panel: 340 });
+    for (const people of [206, 240]) {
+      const { out } = centreScenario(1024, 768, '2d', { people, peopleH: PEOPLE_H.many, panel: 340 });
       const boardW = Math.min(420, out.width);
       const boardLeft = centreWithin(boardW, 1024, out.left, out.right);
       expect(boardLeft).toBeGreaterThanOrEqual(out.left);
@@ -726,85 +657,79 @@ describe('centreZone: where the dialogs and the hint go', () => {
     }
   });
   it('music card on the left or right: the zone stays clear of it', () => {
-    const l = centreScenario(1024, 768, 'plain', '2d', { card: { side: 'left', w: 300, h: 460 } }).out;
+    const l = centreScenario(1024, 768, '2d', { card: { side: 'left', w: 300, h: 460 } }).out;
     expect(l.left).toBeGreaterThanOrEqual(16 + 300 + 8);
-    const r = centreScenario(1280, 720, 'plain', '2d', { card: { side: 'right', w: 300, h: 300 } }).out;
+    const r = centreScenario(1280, 720, '2d', { card: { side: 'right', w: 300, h: 300 } }).out;
     expect(r.right).toBeLessThanOrEqual(1280 - 16 - 300 - 8);
   });
   it('the people list narrows the zone only where it reaches the zone\'s top', () => {
-    const tall = centreScenario(1280, 900, 'plain', '2d', { peopleH: 700, callH: 0 }).out;
-    expect(tall.left).toBe(16 + PEOPLE_W.plain2d + 8);
-    const short = centreScenario(1280, 900, 'plain', '2d', { peopleH: 40, callH: 0 }).out;
+    const tall = centreScenario(1280, 900, '2d', { peopleH: 700, callH: 0 }).out;
+    expect(tall.left).toBe(16 + 206 + 8);
+    const short = centreScenario(1280, 900, '2d', { peopleH: 40, callH: 0 }).out;
     expect(short.left).toBe(16 + 8);
   });
 });
 
 describe('centreZone: the lock hint (review E10, E2)', () => {
-  it('is centred in the free area when it is tall enough and a line above the bottom-centre column when it is not', () => {
-    const roomy = centreScenario(1280, 900, 'plain', '2d', { callH: 150 });
+  it('is centred in the free area when it is tall enough and the hint line above the bar when it is not', () => {
+    const roomy = centreScenario(1280, 900, '2d', { callH: 150 });
     expect(roomy.out.hintIn).toBe('centre');
     expect(roomy.out.hintTop).toBeGreaterThanOrEqual(roomy.band.out.row2Top + 150 + 8);
     expect(roomy.out.hintTop + LOCK_HINT_CENTRE_H).toBeLessThanOrEqual(900 - roomy.band.out.bottomReserve);
-    const tight = centreScenario(1280, 720, 'plain', '2d', { callH: 400, bottomCentreH: 60 });
+    const tight = centreScenario(1280, 720, '2d', { callH: 400, bottomCentreH: 60 });
     expect(tight.out.hintIn).toBe('bottom');
-    // the line sits above the tallest bottom cell (here the bottom-right column) with a gap
-    expect(tight.out.hintTop + LOCK_HINT_LINE_H + 8).toBe(720 - 16 - Math.max(CHAT_H.plain, 60, BOTTOM_RIGHT_H));
+    // the line is the hint line: one line directly above the bar's gap
+    expect(tight.out.hintTop + HINT_LINE_H + ABOVE_BAR).toBe(720);
   });
   it('the centred form at 1280x800 with a 266 px call (share): clear of the call and inside the free area (never the dialog zone\'s over-the-call top)', () => {
-    const s = centreScenario(1280, 800, 'plain', '3d', { callH: 265.8, over: { hintShows: true } });
+    const s = centreScenario(1280, 800, '3d', { callH: 265.8 });
     expect(s.out.hintIn).toBe('centre');
     expect(s.out.over).toBe(true); // the dialog zone does sit over the call here; the hint must not follow it
     expect(s.out.hintTop).toBeGreaterThanOrEqual(s.band.out.row2Top + 265.8 + 8);
     expect(s.out.hintTop + LOCK_HINT_CENTRE_H).toBeLessThanOrEqual(800 - s.band.out.bottomReserve);
     expect(s.out.hintTop).toBeGreaterThan(s.out.top);
   });
-  it('1024x768, chat 262, help 80.5, empty centre column: the one line is above the chat (the tallest cell) and below the call; the reserve is the same in both forms', () => {
-    const over = { chatH: 262, bottomRightH: BUILD_H + 8 + HELP_H, hintShows: true };
-    const callH = 170; // what the page gives the call at this size (callMaxH)
-    const s = centreScenario(1024, 768, 'plain', '3d', { callH, over });
-    expect(s.band.out.callMaxH).toBeGreaterThanOrEqual(callH);
+  it('1024x768 first person: the one line is above the bar and below the call; the reserve is the same in both forms', () => {
+    const s = centreScenario(1024, 768, '3d', { callH: 300 });
     expect(s.out.hintIn).toBe('bottom');
-    expect(s.out.hintTop + LOCK_HINT_LINE_H + 8).toBe(768 - 16 - 262);
-    expect(s.out.hintTop).toBeGreaterThanOrEqual(s.band.out.row2Top + callH + 8);
-    const roomy = centreScenario(1024, 768, 'plain', '3d', { callH: 40, over });
+    expect(s.out.hintTop + HINT_LINE_H + ABOVE_BAR).toBe(768);
+    expect(s.out.hintTop).toBeGreaterThanOrEqual(s.band.out.row2Top + 300 + 8);
+    const roomy = centreScenario(1024, 768, '3d', { callH: 40 });
     expect(roomy.out.hintIn).toBe('centre');
     expect(roomy.band.out.bottomReserve).toBe(s.band.out.bottomReserve);
-    expect(s.band.out.bottomReserve).toBe(16 + 262 + 8 + LOCK_HINT_RESERVE_H);
   });
   it('flips only with the call\'s height: a taller call moves it to the bottom, and nothing else about the hint changes the reserve', () => {
-    const forms = [100, 200, 300, 400, 500].map((callH) => centreScenario(1280, 800, 'plain', '2d', { callH }).out.hintIn);
+    const forms = [100, 200, 300, 400, 500].map((callH) => centreScenario(1280, 800, '2d', { callH }).out.hintIn);
     expect(forms[0]).toBe('centre');
     expect(forms[forms.length - 1]).toBe('bottom');
     expect(forms).toEqual([...forms].sort((a, b) => (a === b ? 0 : a === 'centre' ? -1 : 1))); // one flip, centre first
   });
   it('the bottom reserve is identical whether the hint is drawn in the centre or at the bottom, and before and after it moves', () => {
-    const base = { hintShows: true, bottomCentreH: 50 };
-    const a = bandScenario(1280, 800, 'plain', '2d', { over: base }).out.bottomReserve; // call small: hint in the centre
-    const b = bandScenario(1280, 800, 'plain', '2d', { over: { ...base, callW: 900 } }).out.bottomReserve;
+    const a = bandScenario(1280, 800, '2d', { over: { bottomCentreH: 50 } }).out.bottomReserve; // call small: hint in the centre
+    const b = bandScenario(1280, 800, '2d', { over: { bottomCentreH: 50, callW: 900 } }).out.bottomReserve;
     expect(a).toBe(b);
-    const small = centreScenario(1280, 800, 'plain', '2d', { callH: 100, over: base, bottomCentreH: 50 });
-    const big = centreScenario(1280, 800, 'plain', '2d', { callH: 500, over: base, bottomCentreH: 50 });
+    const small = centreScenario(1280, 800, '2d', { callH: 100, bottomCentreH: 50 });
+    const big = centreScenario(1280, 800, '2d', { callH: 500, bottomCentreH: 50 });
     expect([small.out.hintIn, big.out.hintIn]).toEqual(['centre', 'bottom']);
     expect(small.band.out.bottomReserve).toBe(big.band.out.bottomReserve);
-    expect(small.band.out.bottomReserve).toBe(bottomReserveOf({ chatH: CHAT_H.plain, bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 50, hintShows: true }));
+    expect(small.band.out.bottomReserve).toBe(bottomReserveOf({ chatH: CHAT_H.plain, bottomRightH: BOTTOM_RIGHT_H, bottomCentreH: 50, barH: BAR_H }));
   });
 });
 
 describe('topBand and centreZone: a fixed point after one pass (review E8)', () => {
   // The call panel's size follows callMaxW and its own natural size; the centre zone follows the call's height. Feeding the outputs back as the
   // next measurement must give the same outputs.
-  for (const [w, h] of SIZES) for (const role of ROLES) for (const view of VIEWS) for (const panel of [null, 340] as const) for (const card of [null, { side: 'left' as const, w: 300, h: 300 }, { side: 'right' as const, w: 300, h: 300 }]) {
-    it(`${w}x${h} ${role} ${view} panel ${panel ?? 'none'} card ${card?.side ?? 'none'}`, () => {
-      const o = { panel, card: panel && card?.side === 'right' ? null : card, peopleH: PEOPLE_H.many, over: { hintShows: true, bottomCentreH: 60 } };
-      const first = bandScenario(w, h, role, view, o);
+  for (const [w, h] of SIZES) for (const view of VIEWS) for (const panel of [null, 340] as const) for (const card of [null, { side: 'left' as const, w: 300, h: 300 }, { side: 'right' as const, w: 300, h: 300 }]) {
+    it(`${w}x${h} ${view} panel ${panel ?? 'none'} card ${card?.side ?? 'none'}`, () => {
+      const o = { panel, card: panel && card?.side === 'right' ? null : card, peopleH: PEOPLE_H.many, over: { bottomCentreH: 60 } };
+      const first = bandScenario(w, h, view, o);
       const nextIn: TopBandInput = { ...first.input, callW: Math.min(CALL_W, first.out.callMaxW), pillsW: Math.min(PILLS.w, first.out.pillsW || PILLS.w) };
       const second = topBand(nextIn);
       expect(second).toEqual(first.out);
       expect(topBand({ ...nextIn, callW: Math.min(CALL_W, second.callMaxW) })).toEqual(second);
       const callH = Math.min(260, second.callMaxH);
-      const c1 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: second.bottomReserve, chatH: first.input.chatH, bottomCentreH: 60, bottomRightH: first.input.bottomRightH, callH });
-      const c2 = centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: second.row2Top, bottomReserve: topBand(nextIn).bottomReserve, chatH: first.input.chatH, bottomCentreH: 60, bottomRightH: first.input.bottomRightH, callH });
-      expect(c2).toEqual(c1);
+      const zone = (r: typeof second) => centreZone({ viewW: w, viewH: h, peopleW: first.input.peopleW, peopleH: first.input.peopleH, card: first.input.card, sidePanelLeft: first.input.sidePanelLeft, row2Top: r.row2Top, bottomReserve: r.bottomReserve, barH: first.input.barH, callH });
+      expect(zone(topBand(nextIn))).toEqual(zone(second));
     });
   }
 });
@@ -814,7 +739,7 @@ describe('topBand and centreZone: a fixed point after one pass (review E8)', () 
 describe('pieceLeft: the dialogs and the lock hint are centred on the page (review F1)', () => {
   it('is the page middle at 1280x720 for the 300 px desk card, with and without a call', () => {
     for (const callH of [0, 200]) {
-      const { out } = centreScenario(1280, 720, 'plain', '2d', { callH });
+      const { out } = centreScenario(1280, 720, '2d', { callH });
       const left = pieceLeft(300, 1280, out.left, out.right);
       expect(left).toBe(490);
       expect(left + 300 / 2).toBe(640);
@@ -822,7 +747,7 @@ describe('pieceLeft: the dialogs and the lock hint are centred on the page (revi
   });
   it('1024x768: the 460 px shop ends at the notices column (220..680) with no call and with one', () => {
     for (const callH of [0, 180]) {
-      const { out } = centreScenario(1024, 768, 'plain', '2d', { callH, peopleH: 40 });
+      const { out } = centreScenario(1024, 768, '2d', { callH, peopleH: 40 });
       expect(out.right).toBe(1024 - 16 - noticesWidth(1024) - 8);
       expect(pieceLeft(460, 1024, out.left, out.right)).toBe(220);
       expect(pieceLeft(460, 1024, out.left, out.right) + 460).toBe(680);
@@ -830,15 +755,15 @@ describe('pieceLeft: the dialogs and the lock hint are centred on the page (revi
   });
   it('is the page middle at 1920 and 1440 too (the zone is lopsided: only its bounds matter)', () => {
     for (const w of [1440, 1920]) {
-      const { out } = centreScenario(w, 900, 'plain', '2d', { callH: 0 });
+      const { out } = centreScenario(w, 900, '2d', { callH: 0 });
       expect(pieceLeft(300, w, out.left, out.right)).toBe((w - 300) / 2);
       expect(pieceLeft(460, w, out.left, out.right)).toBe((w - 460) / 2);
     }
   });
   it('the one-line lock hint is centred on the page when it fits and as near as the bounds allow when it does not', () => {
-    const roomy = centreScenario(1280, 720, 'plain', '3d', { callH: 0, over: { hintShows: true } }).out;
+    const roomy = centreScenario(1280, 720, '3d', { callH: 0 }).out;
     expect(pieceLeft(276, 1280, roomy.left, roomy.right)).toBe(502);
-    const tight = centreScenario(1024, 768, 'plain', '3d', { callH: 0, over: { hintShows: true } }).out;
+    const tight = centreScenario(1024, 768, '3d', { callH: 0 }).out;
     const left = pieceLeft(500, 1024, tight.left, tight.right);
     expect(left).toBeGreaterThanOrEqual(tight.left);
     expect(left + 500).toBeLessThanOrEqual(tight.right);

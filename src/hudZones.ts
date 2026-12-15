@@ -1,10 +1,10 @@
 // Reads the sizes of the page overlay's pieces and writes the layout values the style sheet uses (--hud-* on the root element, the
-// minimap room's height, the pills, the call panel and the centre dialogs' places). The rules themselves are pure and live in
-// src/hudLayout.ts (hudReserves, barLayout, topBand, centreZone); this file only measures, calls them and writes the answers.
+// pills, the call panel and the centre dialogs' places). The rules themselves are pure and live in src/hudLayout.ts
+// (hudReserves, topRightColumn, topBand, centreZone); this file only measures, calls them and writes the answers.
 //
 // What this file never does: set `hidden` on a panel, or move a piece in the page. A panel is open or not because the panel manager
-// (src/hudPanels.ts) says so, and the music card changes side only by a class (moving it would reload its player). The top bar's two
-// rows below BAR_SPLIT_BELOW come from the style sheet (the groups inside #modes become pills); this file only measures them.
+// (src/hudPanels.ts) says so, and the music card changes side only by a class (moving it would reload its player). The bar's height is the
+// fixed BAR_H (one row of square buttons), so nothing about the bar is measured.
 //
 // No resize loop (review E8, N2). Everything here runs in ONE animation frame that is requested, never run, by an observer callback
 // or an event, so nothing is written inside a callback. In that frame the pass reads everything first, computes, then writes, and
@@ -12,8 +12,7 @@
 // values do not change (a person list's width, a pill's own size, a card's height), so the pass that a write provokes finds the same
 // numbers, writes nothing and the chain stops. Watched, and why:
 //   #people          its width (the names) sets the bar's room
-//   #modes and its two groups (#meGroup, #placesGroup)   their buttons change width with the Status label and when Admin shows
-//                    (Mutation observer on the same bar); the groups are boxes only below BAR_SPLIT_BELOW, #modes only from it
+//   #viewToggle      the view switch's width (its words)
 //   #chat            its height is the bottom-left reserve
 //   #jamCard         its height is a reserve; its class (the side) and `hidden` are watched as attributes
 //   bottom-centre    the desk hint and the health box set the bottom reserve
@@ -27,9 +26,8 @@
 //                    does not feed back); its width is read only to place it (pieceLeft), after the pass has written its form
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
-// Not watched, because its size follows what this file writes: #minimapRoom (its height is computed, not measured), #topright and
-// the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { HUD_GAP, barLayout, barMaxWidth, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
+// Not watched, because its size follows what this file writes: #minimapRoom, #topright and the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
+import { BAR_H, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -88,17 +86,11 @@ function pass() {
   // 1. Read. Nothing below changes the page until the writes.
   const viewW = root.clientWidth, viewH = root.clientHeight;
   const peopleW = size(byId('people')).width;
-  // A group that is not a box (display: contents) reads 0 by 0: from BAR_SPLIT_BELOW the pill is #modes, below it the two groups are.
-  const modes = size(byId('modes'));
-  const me = size(byId('meGroup'));
-  const places = size(byId('placesGroup'));
-  const toggle = size(byId('viewToggle'));
+  const switchW = size(byId('viewToggle')).width;
   const jam = byId('jamCard');
   const jamBox = size(jam);
   const card = jam && !jam.hidden ? { side: jam.classList.contains('right') ? ('right' as const) : ('left' as const), h: jamBox.height } : null;
   const notices = byId('notices');
-  const hint = byId('lockHint');
-  const hintShows = !!hint && !hint.hidden;
   // The widest pill's natural width (what it would take on one line), not the width it has been given.
   let pillsNatural = 0;
   const pillsZone = zone('pills');
@@ -120,10 +112,8 @@ function pass() {
 
   // 2. Compute (pure).
   const r = hudReserves({
-    viewW, viewH, view: deps.view(), mapW: map.w, mapH: map.h, peopleW,
-    modesW: modes.width, meW: me.width, placesW: places.width, viewToggleW: toggle.width,
-    barRowH: Math.max(modes.height, me.height, places.height, toggle.height),
-    card, sideOpen: sideOwned, hintShows, ...measured,
+    viewW, viewH, view: deps.view(), mapW: map.w, mapH: map.h, peopleW, switchW, barH: BAR_H,
+    card, sideOpen: sideOwned, ...measured,
   });
   // The side slot's left edge is the open panel's left edge (the slot is as wide as its one visible panel).
   const sides = {
@@ -131,19 +121,15 @@ function pass() {
     card: card ? { side: card.side, w: jamBox.width, h: card.h } : null,
     sidePanelLeft: sideOwned ? (zone('side')?.getBoundingClientRect().left ?? null) : null,
   };
-  const barRowH = Math.max(modes.height, me.height, places.height, toggle.height);
-  const barW = barLayout({ barMaxW: barMaxWidth(viewW, peopleW), rowH: barRowH, modesW: modes.width, meW: me.width, placesW: places.width, toggleW: toggle.width }).width;
   const band = topBand({
-    ...sides, viewH, view: deps.view(), mapW: map.w, mapH: map.h,
-    modesW: modes.width, meW: me.width, placesW: places.width, viewToggleW: toggle.width, barRowH, barW,
+    ...sides, viewH, view: deps.view(), mapW: map.w, mapH: map.h, switchW, barH: BAR_H,
     pillsW: pillsNatural, pillsH: size(pillsZone).height, cueH: cueShows ? size(cue).height : 0, callW: size(byId('callPanel')).width,
-    chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH, hintShows,
+    chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH,
   });
-  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, chatH: measured.chatH, bottomCentreH: measured.bottomCentreH, bottomRightH: measured.bottomRightH, callH });
+  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, barH: BAR_H, callH });
 
   // 3. Write, each value only when it changed.
   const props = changedEntries(written, {
-    '--hud-bar-max-w': px(r.barMaxW),
     '--hud-bl-reserve': px(r.blReserve),
     '--hud-br-reserve': px(r.brReserve),
     '--hud-notice-bottom': px(r.noticeBottom),
@@ -159,9 +145,7 @@ function pass() {
     '--hud-centre-right': px(viewW - centre.right),
     '--hud-hint-top': px(centre.hintTop),
     '--hud-notices-max-h': px(r.noticesMaxH),
-    '--hud-minimap-h': px(r.minimapRoomH),
-    '--hud-minimap-gap': px(r.minimapRoomH > 0 ? HUD_GAP : 0),
-    '--hud-jam-max-h': px(jamMaxH(viewH, measured.chatH)),
+    '--hud-jam-max-h': px(jamMaxH(viewH, measured.chatH, BAR_H)),
   });
   for (const [k, v] of props) root.style.setProperty(k, v);
   // Two flags for the style sheet: the dialog sits over the call panel (only while it does), and where the lock hint is drawn.
@@ -199,7 +183,7 @@ function pass() {
 export function initHudZones(d: HudZonesDeps) {
   deps = d;
   const ro = new ResizeObserver(() => scheduleHudLayout());
-  for (const e of [byId('people'), byId('modes'), byId('meGroup'), byId('placesGroup'), byId('chat'), byId('jamCard'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
+  for (const e of [byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
     if (e) ro.observe(e);
   }
   for (const e of [zone('pills'), byId('callPanel')]) {
@@ -238,8 +222,6 @@ export function initHudZones(d: HudZonesDeps) {
       scheduleHudLayout();
     }).observe(hint, { attributes: true, attributeFilter: ['hidden'] });
   }
-  const modes = byId('modes');
-  if (modes) new MutationObserver(() => scheduleHudLayout()).observe(modes, { childList: true, characterData: true, subtree: true, attributeFilter: ['hidden'] });
   const box = byId('notices');
   // A capped notices box keeps its size when a notice arrives (it scrolls), so its content is watched as well.
   if (box) new MutationObserver(() => scheduleHudLayout()).observe(box, { childList: true });

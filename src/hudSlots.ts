@@ -122,3 +122,40 @@ export function matchEntry(
   if (state.side === 'deskLook' && policy.holds.includes('deskLook')) return { ok: false, reason: HOLD_NOTE.deskLook };
   return { ok: true };
 }
+
+// ---- The bar at the bottom: which buttons it holds (ui-redesign Q3) ---------------------------------------------------------
+
+/** The element ids of the bar's buttons. */
+export type BarButtonId =
+  | 'statusBtn' | 'micBtn' | 'camBtn' | 'shareBtn' | 'chatBtn'
+  | 'deskBtn' | 'characterBtn' | 'petsBtn' | 'arenaBtn'
+  | 'buildBtn' | 'adminBtn' | 'keysBtn' | 'leaveMatchBtn';
+
+export interface BarContext {
+  /** Playing in an arena match (a watcher is not in the match: the watcher keeps the full bar). */
+  inMatch: boolean;
+  /** Hosts the arena match. */
+  isHost: boolean;
+  isAdmin: boolean;
+  /** May use the office builder. */
+  canBuild: boolean;
+}
+
+/**
+ * The bar's buttons in order, as groups (a thin line separates two groups; an empty group is never listed). The full bar is: you (status) |
+ * mic, camera, share | chat | desk, character, pets, arena | build (if the member may), admin (admins), keys. In a match the bar is slim
+ * (Q3): mic, camera | Leave match, and Arena for the host | keys. The page shows exactly these (`hidden` on the rest); the 1024-wide check
+ * is `barWidth` in src/hudLayout.ts.
+ */
+export function barButtons(ctx: BarContext): BarButtonId[][] {
+  if (ctx.inMatch) {
+    return [['micBtn', 'camBtn'], ['leaveMatchBtn', ...(ctx.isHost ? (['arenaBtn'] as const) : [])], ['keysBtn']];
+  }
+  return [
+    ['statusBtn'],
+    ['micBtn', 'camBtn', 'shareBtn'],
+    ['chatBtn'],
+    ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn'],
+    [...(ctx.canBuild ? (['buildBtn'] as const) : []), ...(ctx.isAdmin ? (['adminBtn'] as const) : []), 'keysBtn'],
+  ];
+}

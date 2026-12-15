@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_POLICY,
   EMPTY_SLOTS,
+  barButtons,
   closeCentre,
   closeSide,
   escCentre,
@@ -11,6 +12,8 @@ import {
   openCentre,
   openSide,
   visibleCentre,
+  type BarButtonId,
+  type BarContext,
   type EscContext,
   type SideId,
   type SlotState,
@@ -190,5 +193,50 @@ describe('matchEntry', () => {
 
   it('lets Customize desk through when it does not hold', () => {
     expect(matchEntry(withSide('deskLook'), { holds: [] })).toEqual({ ok: true });
+  });
+});
+
+// ---- The bar at the bottom: which buttons, in which groups (ui-redesign Q3) ------------------------------------------
+
+describe('barButtons', () => {
+  const ctx = (over: Partial<BarContext> = {}): BarContext => ({ inMatch: false, isHost: false, isAdmin: false, canBuild: false, ...over });
+  const flat = (c: BarContext): BarButtonId[] => barButtons(c).flat();
+
+  it('is you | mic, camera, share | chat | desk, character, pets, arena | keys for a plain member', () => {
+    expect(barButtons(ctx())).toEqual([
+      ['statusBtn'],
+      ['micBtn', 'camBtn', 'shareBtn'],
+      ['chatBtn'],
+      ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn'],
+      ['keysBtn'],
+    ]);
+  });
+  it('puts Build before Keys when the member may build, and Admin after Build for admins', () => {
+    expect(barButtons(ctx({ canBuild: true })).at(-1)).toEqual(['buildBtn', 'keysBtn']);
+    expect(barButtons(ctx({ isAdmin: true })).at(-1)).toEqual(['adminBtn', 'keysBtn']);
+    expect(barButtons(ctx({ canBuild: true, isAdmin: true })).at(-1)).toEqual(['buildBtn', 'adminBtn', 'keysBtn']);
+  });
+  it('lists each button once, never an empty group', () => {
+    for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
+      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild });
+      for (const g of groups) expect(g.length).toBeGreaterThan(0);
+      const all = groups.flat();
+      expect(new Set(all).size).toBe(all.length);
+    }
+  });
+  it('in a match (Q3) the bar is slim: mic, camera, Leave match and Keys, plus Arena for the host', () => {
+    expect(barButtons(ctx({ inMatch: true }))).toEqual([['micBtn', 'camBtn'], ['leaveMatchBtn'], ['keysBtn']]);
+    expect(barButtons(ctx({ inMatch: true, isHost: true }))).toEqual([['micBtn', 'camBtn'], ['leaveMatchBtn', 'arenaBtn'], ['keysBtn']]);
+  });
+  it('in a match admin and build rights add nothing (the slim bar is the same)', () => {
+    expect(barButtons(ctx({ inMatch: true, isAdmin: true, canBuild: true }))).toEqual(barButtons(ctx({ inMatch: true })));
+  });
+  it('Leave match shows only in a match; Arena is on the full bar for everyone', () => {
+    expect(flat(ctx())).not.toContain('leaveMatchBtn');
+    expect(flat(ctx({ isHost: true }))).toContain('arenaBtn');
+    expect(flat(ctx())).toContain('arenaBtn');
+  });
+  it('is a new array each call (callers may keep it)', () => {
+    expect(barButtons(ctx())).not.toBe(barButtons(ctx()));
   });
 });
