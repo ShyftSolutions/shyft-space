@@ -293,6 +293,9 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
 | `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
+| `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
+| `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
+| `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
@@ -338,6 +341,11 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   start line lists the settings in use, never a secret.
 - **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
   front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
+- **Safety headers.** Every answer tells the browser not to guess file types, to send no referrer, to let only the office use
+  the camera, microphone and screen, and to show the office in a frame only on its own pages and those in `FRAME_ANCESTORS`.
+  HSTS (browsers then use https only) is sent only when `PUBLIC_URL` starts with `https://`.
+- **Connection limits.** `MAX_SOCKETS` (500) and `MAX_SOCKETS_PER_ADDRESS` (100) cap open connections; a refusal is logged at
+  most once a minute per reason, naming the setting to raise.
 - **Calls.** Calls go directly between browsers over public STUN. People on networks that block direct connections
   (strict company or hotel firewalls) need a TURN relay, a server that passes their audio and video along; without one
   their calls may not connect. The office does not run the relay: run one such as coturn next to it. The safer way is a

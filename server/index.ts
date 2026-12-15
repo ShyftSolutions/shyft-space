@@ -58,6 +58,8 @@ try {
     logNames: config.logNames,
     publicUrl: config.publicUrl,
     frameAncestors: config.frameAncestors,
+    maxSockets: config.maxSockets,
+    maxSocketsPerAddress: config.maxSocketsPerAddress,
     version,
     revision: config.revision,
     // The item helper is only available when an admin has set ITEM_AI_KEY (see README, Furnishing the office).
