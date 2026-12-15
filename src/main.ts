@@ -1059,12 +1059,13 @@ function toggleDevice(which: 'mic' | 'cam') {
   devicesQueue = devicesQueue.then(applyDevices);
 }
 
-/** The sign-in ended (the card is about to show): held keys let go, microphone, camera and screen share off by the buttons' own functions. */
+/** The sign-in ended (the card is about to show): held keys let go, microphone, camera and screen share off by the buttons' own functions, no "Reconnecting…". */
 function switchEverythingOff() {
   keys.clear();
   if (wantMic) toggleDevice('mic');
   if (wantCam) toggleDevice('cam');
   if (shareStatus === 'sharing') toggleShare();
+  dropNotice('conn'); // it says "Reconnecting…", and the page no longer does
 }
 
 /** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
