@@ -441,7 +441,7 @@ export class DeskLookPanel {
   /** What the member would see sitting at the desk: the office's own first-person painters over the draft look. */
   private paintThumb(t: NonNullable<ReturnType<DeskLookPanel['target']>>, world: ReturnType<typeof compileWorld>) {
     try {
-      this.thumbView ??= new Raycaster();
+      this.thumbView ??= new Raycaster({ bake: false });
       const view = this.thumbView;
       view.rebuild(world);
       view.resize(16, 10);

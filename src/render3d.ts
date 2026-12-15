@@ -11,6 +11,7 @@ import { viewTexture } from './custom-objects';
 import { isStyleMat, materialFor } from './materials';
 import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
+import { FloorBaker } from './floor-bake';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
 import { fillFace, fillFloorCeiling, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
@@ -112,8 +113,13 @@ export class Raycaster {
   /** Filled by each render: where each visible pet or plant landed on the (small) framebuffer, and how far it is. */
   companionLabels: { x: number; y: number; bottom: number; unit: number; d: number; companion: Companion }[] = [];
 
-  constructor() {
+  /** Contact shadows (and later light) baked into copies of the floor cells, once per world change, first person only. */
+  private readonly baker: FloorBaker;
+
+  /** `bake: false` (the desk-look thumbnail) draws the plain cells and never bakes. */
+  constructor(opts: { bake?: boolean } = {}) {
     [this.canvas, this.ctx] = makeCanvas(1, 1);
+    this.baker = new FloorBaker({ enabled: opts.bake ?? true });
     this.rebuild();
   }
 
@@ -183,6 +189,7 @@ export class Raycaster {
         }
       }
     }
+    this.baker.invalidate(world, this.floorCells, this.ceilCells); // baked at the next first-person render, not here
   }
 
   resize(viewW: number, viewH: number) {
@@ -215,9 +222,10 @@ export class Raycaster {
 
     // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
     // so each half has its own row distances.
+    const cells = this.baker.get();
     fillFloorCeiling({
       pix, w, h, px, py, dirX, dirY, planeX, planeY, K, horizon, eye, ceilingZ: CEILING_Z, mapW: MAP_W, mapH: MAP_H,
-      floorCells: this.floorCells, ceilCells: this.ceilCells, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
+      floorCells: cells.floor, ceilCells: cells.ceil, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
     });
 
     // Walls: one DDA ray per column.
