@@ -43,6 +43,19 @@ describe('cleanName', () => {
     expect(cleanName('An\u0085n')).toBe('Ann');
   });
 
+  it('removes a lone emoji half left by the page cutting the name first', () => {
+    expect(cleanName('a'.repeat(23) + '\ud83e')).toBe('a'.repeat(23));
+    expect(cleanName('\ud83e')).toBe('Guest');
+  });
+
+  it('removes line and paragraph separators', () => {
+    expect(cleanName('A B C')).toBe('ABC');
+  });
+
+  it('keeps twelve whole emoji (24 units)', () => {
+    expect(cleanName(EMOJI.repeat(12))).toBe(EMOJI.repeat(12));
+  });
+
   it('keeps format characters (left for the direction-character fix)', () => {
     expect(cleanName('‮')).toBe('‮');
   });
