@@ -1,0 +1,442 @@
+{
+ "plant|sunflower|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|1|false": {
+  "hash": "a54284f96279f5dbb92c1db235ec7b84c2c29046",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|1|false": {
+  "hash": "a54284f96279f5dbb92c1db235ec7b84c2c29046",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|1|true": {
+  "hash": "8cea1a084a32a91bb1ebd580a459b249ed4e5fa5",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|1|true": {
+  "hash": "8cea1a084a32a91bb1ebd580a459b249ed4e5fa5",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|2|false": {
+  "hash": "930b39f27a2c9b37f3c3d6558db6df632997d637",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|2|false": {
+  "hash": "930b39f27a2c9b37f3c3d6558db6df632997d637",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|2|true": {
+  "hash": "8a9cebe37bc0e4c906020bcf796b304d9e9d7ece",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|2|true": {
+  "hash": "8a9cebe37bc0e4c906020bcf796b304d9e9d7ece",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|3|false": {
+  "hash": "c74e4e6bf360e91c5c522669e582a1e6ecf23356",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|3|false": {
+  "hash": "c74e4e6bf360e91c5c522669e582a1e6ecf23356",
+  "w": 32,
+  "h": 32
+ },
+ "plant|sunflower|3|true": {
+  "hash": "2110bbc1e62087d9658af33d0a75b79fdd7db8b7",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|sunflower|3|true": {
+  "hash": "2110bbc1e62087d9658af33d0a75b79fdd7db8b7",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|1|false": {
+  "hash": "162cff179fa8c05b3704c79981dc7dd4c115da8e",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|1|false": {
+  "hash": "162cff179fa8c05b3704c79981dc7dd4c115da8e",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|1|true": {
+  "hash": "a32448c4870267eb88edc3e61240a34bf1277d81",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|1|true": {
+  "hash": "a32448c4870267eb88edc3e61240a34bf1277d81",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|2|false": {
+  "hash": "76843b769929ce82cd8d0e7b8ab11720e3b3bc0f",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|2|false": {
+  "hash": "76843b769929ce82cd8d0e7b8ab11720e3b3bc0f",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|2|true": {
+  "hash": "dc42b68513e18ab35f5502f1b95b7fa797bc0b25",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|2|true": {
+  "hash": "dc42b68513e18ab35f5502f1b95b7fa797bc0b25",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|3|false": {
+  "hash": "e837ef1ad96a131b5516642c612a30adf9d4d65d",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|3|false": {
+  "hash": "e837ef1ad96a131b5516642c612a30adf9d4d65d",
+  "w": 32,
+  "h": 32
+ },
+ "plant|tulip|3|true": {
+  "hash": "653d7e1df2917b5c859886367dc8e1e51cc04c4d",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|tulip|3|true": {
+  "hash": "653d7e1df2917b5c859886367dc8e1e51cc04c4d",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|1|false": {
+  "hash": "6e1ca8a17b4ada14d61c6c367797e129f902116d",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|1|false": {
+  "hash": "6e1ca8a17b4ada14d61c6c367797e129f902116d",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|1|true": {
+  "hash": "0b423072cf109fae7463b10e7ccf624ebf32bd92",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|1|true": {
+  "hash": "0b423072cf109fae7463b10e7ccf624ebf32bd92",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|2|false": {
+  "hash": "a6d9e956ec924b991fa8334162150d7387f82acf",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|2|false": {
+  "hash": "a6d9e956ec924b991fa8334162150d7387f82acf",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|2|true": {
+  "hash": "909d0bf2aa8220fe463b4f1431d59f89412c84b0",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|2|true": {
+  "hash": "909d0bf2aa8220fe463b4f1431d59f89412c84b0",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|3|false": {
+  "hash": "268442028a175440ea0dedb5eb4c12e21e29e0ad",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|3|false": {
+  "hash": "268442028a175440ea0dedb5eb4c12e21e29e0ad",
+  "w": 32,
+  "h": 32
+ },
+ "plant|cactus|3|true": {
+  "hash": "b7cf31bee18426a31fb64944194113930d537e72",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|cactus|3|true": {
+  "hash": "b7cf31bee18426a31fb64944194113930d537e72",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|0|false": {
+  "hash": "43096e511f4bad0cb6fdda4e4bdaa774bfea3a5e",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|0|true": {
+  "hash": "15675948457f0d92d39bb6561fb2fc687e2e3c01",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|1|false": {
+  "hash": "2ebb7dbe89ef68e106b1092907eea94720b48c65",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|1|false": {
+  "hash": "2ebb7dbe89ef68e106b1092907eea94720b48c65",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|1|true": {
+  "hash": "cc61f793aeab367326a18b3fdc17e4322a6e6567",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|1|true": {
+  "hash": "cc61f793aeab367326a18b3fdc17e4322a6e6567",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|2|false": {
+  "hash": "ebf01a79decb32e43291c89781a8ddb639de7927",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|2|false": {
+  "hash": "ebf01a79decb32e43291c89781a8ddb639de7927",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|2|true": {
+  "hash": "b62416a7b103efde361f17fe501a7b5db3cba66f",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|2|true": {
+  "hash": "b62416a7b103efde361f17fe501a7b5db3cba66f",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|3|false": {
+  "hash": "02cfab97fe236b55223483eb5b7c22f522fa673b",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|3|false": {
+  "hash": "02cfab97fe236b55223483eb5b7c22f522fa673b",
+  "w": 32,
+  "h": 32
+ },
+ "plant|fern|3|true": {
+  "hash": "80e28b68ddb927ade99c9c38bf8772872128efcf",
+  "w": 32,
+  "h": 32
+ },
+ "plantTex|fern|3|true": {
+  "hash": "80e28b68ddb927ade99c9c38bf8772872128efcf",
+  "w": 32,
+  "h": 32
+ },
+ "mat|warm-studio|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|warm-studio|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|warm-studio|pot": {
+  "hash": "98157a09169b303f6d1bfb1e82e06e24b26c84c6",
+  "w": 32,
+  "h": 32
+ },
+ "mat|scandinavian|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|scandinavian|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|scandinavian|pot": {
+  "hash": "3c0b3b8ed16062d23a5b21d40f685fa1fef32835",
+  "w": 32,
+  "h": 32
+ },
+ "mat|industrial-loft|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|industrial-loft|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|industrial-loft|pot": {
+  "hash": "58fea39aaf29e34817a4aaf2e353c5b73f931b69",
+  "w": 32,
+  "h": 32
+ },
+ "mat|cozy-cabin|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|cozy-cabin|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|cozy-cabin|pot": {
+  "hash": "8971903128b06afefa38e1683668bbf48c90dfe0",
+  "w": 32,
+  "h": 32
+ },
+ "mat|night-mode|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|night-mode|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|night-mode|pot": {
+  "hash": "58fea39aaf29e34817a4aaf2e353c5b73f931b69",
+  "w": 32,
+  "h": 32
+ },
+ "mat|garden-atrium|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|garden-atrium|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|garden-atrium|pot": {
+  "hash": "05141caa777213a7328e85259b2732de1760182a",
+  "w": 32,
+  "h": 32
+ },
+ "mat|retro-arcade|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|retro-arcade|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|retro-arcade|pot": {
+  "hash": "ff262320c2994cafa4fe0b8644e94a4c415b514a",
+  "w": 32,
+  "h": 32
+ },
+ "mat|space-station|leaf": {
+  "hash": "3156db51d37905c7463649b8b51fff5ae30b4406",
+  "w": 32,
+  "h": 32
+ },
+ "mat|space-station|leafDark": {
+  "hash": "3fefcac8cd285927520ea6857d2c05e0942c3917",
+  "w": 32,
+  "h": 32
+ },
+ "mat|space-station|pot": {
+  "hash": "1823ad43c2ff193c8e29a351a6d8729633312576",
+  "w": 32,
+  "h": 32
+ }
+}
