@@ -44,7 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { HUD_GAP, cameraKey, canvasBoxes, createMeasureGate, jamCardSide, minimapBox } from './hudLayout';
+import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import { JamClient } from './jam/client';
@@ -65,11 +65,11 @@ import { deviceHelp, postDeviceHelp } from './deviceHelp';
 // Art checks in tools/e2e read the avatar painter from the page.
 if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unknown }).__shyftArt = { makeAvatar, CATALOG };
 
-// The UI sweep (tools/e2e/ui-sweep.mjs) reads what the canvas draws under the page: the first-person minimap, the top-down room label.
+// The UI sweep (tools/e2e/ui-sweep.mjs) reads what the canvas draws under the page: the top-down room label (the small map is a page element).
 // Only with ?uicheck; without it nothing is published.
 if (location.search.includes('uicheck')) {
   (window as unknown as { __shyftUi: { canvasBoxes: () => unknown } }).__shyftUi = {
-    canvasBoxes: () => canvasBoxes(mode, canvas.clientWidth, MAP_W, MAP_H, renderer2d.mapLabelBox),
+    canvasBoxes: () => canvasBoxes(mode, renderer2d.mapLabelBox),
   };
 }
 
@@ -85,6 +85,8 @@ const canvas = $<HTMLCanvasElement>('game');
 const ctx = canvas.getContext('2d')!;
 const chatInput = $<HTMLInputElement>('chatInput');
 const chatLog = $('chatLog');
+const minimapEl = $<HTMLCanvasElement>('minimap');
+const minimapCtx = minimapEl.getContext('2d')!;
 
 const renderer2d = new Renderer2D();
 const raycaster = new Raycaster();
@@ -680,6 +682,16 @@ const BAR_ICONS: Record<string, IconName> = {
   petsBtn: 'paw', arenaBtn: 'flag', buildBtn: 'build', adminBtn: 'admin', keysBtn: 'keys',
 };
 for (const [id, name] of Object.entries(BAR_ICONS)) $(id).innerHTML = icon(name);
+// The view switch: a picture and a word each; the small map under it opens the map view (click, Enter or Space).
+for (const b of document.querySelectorAll<HTMLButtonElement>('#viewToggle [data-mode]')) {
+  b.querySelector('.vsIcon')!.innerHTML = icon(b.dataset.mode === '3d' ? 'eye' : 'map');
+}
+minimapEl.addEventListener('click', () => setMode('2d'));
+minimapEl.addEventListener('keydown', (e) => {
+  if (e.code !== 'Enter' && e.code !== 'Space' && e.code !== 'NumpadEnter') return;
+  e.preventDefault();
+  setMode('2d');
+});
 micBtn.onclick = (e) => {
   toggleDevice('mic');
   blurAfterMouse(e);
@@ -1037,8 +1049,9 @@ function setMode(next: ViewMode) {
   if (mode === '3d') pitch = 0;
   if (mode === '2d' && document.pointerLockElement) document.exitPointerLock();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => markOn(b, b.dataset.mode === mode));
+  minimapEl.hidden = mode !== '3d'; // the small map is under the view switch in first person only
   updateHints();
-  scheduleHudLayout(); // the minimap's room in the right column follows the view
+  scheduleHudLayout(); // the side slot starts under the map in first person
   sendState(true);
 }
 
@@ -1399,7 +1412,7 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle', 'minimap']) observer.observe($(id));
   // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
   for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
 }
@@ -1568,31 +1581,41 @@ function updateOthers(dt: number) {
   }
 }
 
-/** `w` is the canvas width in CSS pixels. */
-function drawMinimap(w: number) {
-  const s = 4;
+/** The small map under the view switch (first person only): its own canvas, sized from the world, drawn at the device's pixel density. */
+let minimapSize = '';
+
+function drawMinimap() {
+  const s = MINIMAP_SCALE, frame = MINIMAP_FRAME;
   const mw = MAP_W * s, mh = MAP_H * s;
-  const box = minimapBox(w, MAP_W, MAP_H);
-  const x = box.x + 3, y = box.y + 3; // the frame is 3 px around the map
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = '#1a1c2c';
-  ctx.fillRect(box.x, box.y, box.w, box.h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(renderer2d.map, x, y, mw, mh);
-  ctx.imageSmoothingEnabled = false;
-  ctx.globalAlpha = 1;
-  for (const p of others.values()) {
-    ctx.fillStyle = p.look.shirt;
-    ctx.fillRect(x + p.x * s - 2, y + p.y * s - 2, 4, 4);
+  const w = mw + 2 * frame, h = mh + 2 * frame; // CSS pixels
+  const size = `${w}x${h}@${dpr}`;
+  if (size !== minimapSize) {
+    // The world or the pixel density changed: size the element (its CSS box is what the layout stacks) and its pixels.
+    minimapSize = size;
+    minimapEl.style.width = `${w}px`;
+    minimapEl.style.height = `${h}px`;
+    minimapEl.width = Math.round(w * dpr);
+    minimapEl.height = Math.round(h * dpr);
   }
-  const cx = x + me.x * s, cy = y + me.y * s;
-  ctx.fillStyle = 'rgba(255, 240, 150, 0.35)';
-  ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.arc(cx, cy, 22, me.a - 0.58, me.a + 0.58);
-  ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(cx - 2, cy - 2, 4, 4);
+  const g = minimapCtx;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#141414'; // the panel colour (--panel): the frame around the map
+  g.fillRect(0, 0, w, h);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(renderer2d.map, frame, frame, mw, mh);
+  g.imageSmoothingEnabled = false;
+  for (const p of others.values()) {
+    g.fillStyle = p.look.shirt;
+    g.fillRect(frame + p.x * s - 2, frame + p.y * s - 2, 4, 4);
+  }
+  const cx = frame + me.x * s, cy = frame + me.y * s;
+  g.fillStyle = 'rgba(255, 240, 150, 0.35)';
+  g.beginPath();
+  g.moveTo(cx, cy);
+  g.arc(cx, cy, 22, me.a - 0.58, me.a + 0.58);
+  g.fill();
+  g.fillStyle = '#fff';
+  g.fillRect(cx - 2, cy - 2, 4, 4);
 }
 
 /** What Office Arena draws this frame: team rings, tracers and puffs, for the top-down view. */
@@ -1671,7 +1694,7 @@ function render(now: number) {
     const eyes = (watched && others.get(watched)) || me;
     const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch : 0);
     ctx.clearRect(0, 0, w, h); // the picture is in #view3d underneath; this canvas holds only the overlay
-    // Labels and the minimap are laid out in CSS pixels.
+    // Labels are laid out in CSS pixels.
     ctx.save();
     ctx.scale(dpr, dpr);
     const sx = w / dpr / raycaster.w, sy = h / dpr / raycaster.h;
@@ -1705,7 +1728,7 @@ function render(now: number) {
         ctx.fill();
       }
     }
-    drawMinimap(w / dpr);
+    drawMinimap();
     ctx.restore();
   }
 }

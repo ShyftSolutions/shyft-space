@@ -23,11 +23,12 @@
         <div id="people" class="panel" hidden></div>
       </div>
       <div data-hud-zone="top-right">
-        <div id="minimapRoom" aria-hidden="true"></div>
-        <div id="viewToggle" class="pill" role="group" aria-label="View">
-          <button data-mode="2d" aria-pressed="false" aria-keyshortcuts="V">2D</button>
-          <button data-mode="3d" aria-pressed="false" aria-keyshortcuts="V">3D</button>
+        <!-- The view switch, and in first person the small map right under it. Nothing else lives in this column but the side slot below it. -->
+        <div id="viewToggle" role="group" aria-label="View">
+          <button data-mode="2d" aria-pressed="false" aria-keyshortcuts="V"><span class="vsIcon" aria-hidden="true"></span><span>Map</span></button>
+          <button data-mode="3d" aria-pressed="false" aria-keyshortcuts="V"><span class="vsIcon" aria-hidden="true"></span><span>First person</span></button>
         </div>
+        <canvas id="minimap" role="button" tabindex="0" aria-label="Open the map" hidden></canvas>
         <div data-hud-zone="side">
           <div id="statusPanel" class="panel" hidden></div>
           <div id="adminPanel" class="panel" hidden></div>

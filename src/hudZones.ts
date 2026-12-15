@@ -27,7 +27,7 @@
 //                    does not feed back); its width is read only to place it (pieceLeft), after the pass has written its form
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
-// Not watched, because its size follows what this file writes: #minimapRoom, #topright and the side slot. The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
+// Not watched, because its size follows what this file writes: the side slot. (The view switch is watched for its width; the small map's size comes from the world's size, which schedules a pass.) The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
 import { BAR_H, HUD_GAP, centreZone, hudReserves, jamMaxH, pieceLeft, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 

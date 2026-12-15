@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DESK_CUE_LINE_H, LOCK_HINT_LINE_H } from '../../src/hudLayout';
+import { DESK_CUE_LINE_H, HUD_GAP, LOCK_HINT_LINE_H, VIEW_SWITCH_H } from '../../src/hudLayout';
 import { Z_SCALE } from '../../src/hudSlots';
 import { STATUS_PRESETS } from '../../shared/status';
 
@@ -174,7 +174,7 @@ describe('the overlay markup (index.html)', () => {
     const right = html.slice(at('data-hud-zone="top-right"'), at('data-hud-zone="pills"'));
     expect(right.indexOf('id="viewToggle"')).toBeGreaterThan(-1);
     expect(right.indexOf('id="viewToggle"')).toBeLessThan(right.indexOf('data-hud-zone="side"'));
-    expect(right).toMatch(/<div id="viewToggle" class="pill" role="group" aria-label="View">/);
+    expect(right).toMatch(/<div id="viewToggle" role="group" aria-label="View">/);
   });
 
   it('the pills, the call panel and the centre dialogs are in their zones, in static markup (ids unchanged)', () => {
@@ -270,11 +270,6 @@ describe('the --hud-* values src/hudZones.ts writes', () => {
   it('are each read by a rule in src/style.css', () => {
     const unread = written.filter((name) => !NOT_READ_YET.has(name) && !new RegExp(`var\\(\\s*${name}\\b`).test(css));
     expect(unread).toEqual([]);
-  });
-  it('the minimap room takes its height and gap from them', () => {
-    const body = rules(css).find((r) => r.selector === '#minimapRoom')?.body ?? '';
-    expect(body).toMatch(/height\s*:\s*var\(--hud-minimap-h/);
-    expect(body).toMatch(/margin-bottom\s*:\s*var\(--hud-minimap-gap/);
   });
   it('the music card is capped by --hud-jam-max-h', () => {
     const body = rules(css).find((r) => r.selector === '#jamCard')?.body ?? '';
@@ -382,5 +377,71 @@ describe('the calm look: colours come from tokens (FR14)', () => {
 
   it('makes a filled red button with --red-fill, never --red', () => {
     for (const r of outsideRoot) expect(r.body, r.selector).not.toMatch(/background(-color)?\s*:\s*var\(--red\)/);
+  });
+});
+
+describe('the top-right column: the view switch, the small map under it, the side slot under both (Q4, FR5)', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const main = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
+  const zone = html.slice(html.indexOf('data-hud-zone="top-right"'), html.indexOf('data-hud-zone="pills"'));
+  const body = (sel: string) => rules(css).filter((r) => r.selector === sel).map((r) => r.body).join(';');
+
+  it('holds the switch, the small map and the side slot, in that order, and nothing else', () => {
+    const order = ['id="viewToggle"', 'id="minimap"', 'data-hud-zone="side"'].map((n) => zone.indexOf(n));
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(zone).not.toMatch(/minimapRoom|topright/);
+  });
+
+  it('names the switch "Map" and "First person" (a picture and a word each) and says which is on', () => {
+    const buttons = [...zone.matchAll(/<button data-mode="(\w+)"([^>]*)>([\s\S]*?)<\/button>/g)];
+    expect(buttons.map((b) => b[1])).toEqual(['2d', '3d']);
+    for (const [, , attrs] of buttons) expect(attrs).toContain('aria-pressed="false"');
+    expect(buttons.map((b) => b[3].replace(/<[^>]*>/g, '').trim())).toEqual(['Map', 'First person']);
+    for (const b of buttons) expect(b[3]).toContain('class="vsIcon"');
+  });
+
+  it('makes the small map its own canvas: a button you can reach by keyboard, named, shown in first person only', () => {
+    const tag = /<canvas id="minimap"[^>]*>/.exec(html)?.[0] ?? '';
+    expect(tag).toContain('role="button"');
+    expect(tag).toContain('tabindex="0"');
+    expect(tag).toContain('aria-label="Open the map"');
+    expect(tag).toMatch(/\bhidden\b/);
+    expect(main).toMatch(/minimapEl\.hidden = mode !== '3d'/);
+  });
+
+  it('stacks the pieces with the zone\'s gap (HUD_GAP) and gives the switch exactly VIEW_SWITCH_H', () => {
+    expect(body('[data-hud-zone="top-right"]')).toMatch(new RegExp(`gap\\s*:\\s*${HUD_GAP}px`));
+    expect(body('#viewToggle')).toMatch(new RegExp(`height\\s*:\\s*${VIEW_SWITCH_H}px`));
+    expect(body('#viewToggle')).not.toMatch(/(^|[;\s])border\s*:/);
+    expect(body('[data-hud-zone="side"]')).not.toMatch(/margin/);
+  });
+
+  it('places nothing in the column by an offset or a --hud-* value: only the zone\'s bottom follows the notices (the slot scrolls inside it)', () => {
+    for (const sel of ['#viewToggle', '#minimap']) expect(body(sel), sel).not.toMatch(/(^|[;\s{])(top|right|bottom|left|inset|margin[a-z-]*|transform)\s*:|var\(--hud-/);
+    expect(body('[data-hud-zone="side"] > .panel')).toMatch(/overflow-y\s*:\s*auto/);
+  });
+
+  it('the small map is drawn into its own canvas from the layout\'s scale and frame; the game canvas draws no minimap and ?uicheck publishes none', () => {
+    const fn = main.slice(main.indexOf('function drawMinimap()'), main.indexOf('/** What Office Arena draws this frame'));
+    expect(fn).toContain('minimapCtx');
+    expect(fn).toMatch(/MINIMAP_SCALE/);
+    expect(fn).toMatch(/MINIMAP_FRAME/);
+    expect(fn).not.toMatch(/\bctx\./);
+    expect(main).not.toMatch(/minimapBox|MINIMAP_ESTIMATE/);
+    expect(main).toMatch(/canvasBoxes: \(\) => canvasBoxes\(mode, renderer2d\.mapLabelBox\)/);
+  });
+
+  it('a click, Enter or Space on the small map opens the map view; the switch, the map and the bar are watched for size', () => {
+    expect(main).toMatch(/minimapEl\.addEventListener\('click', \(\) => setMode\('2d'\)\)/);
+    expect(main).toMatch(/minimapEl\.addEventListener\('keydown'[\s\S]{0,260}setMode\('2d'\)/);
+    expect(main).toMatch(/for \(const id of \[[^\]]*'bar'[^\]]*'viewToggle'[^\]]*'minimap'[^\]]*\]\) observer\.observe/);
+  });
+
+  it('no share, notice, banner or panel rule reaches the switch or the map: nothing but the mode, the window and the world feeds the column', () => {
+    const src = fs.readFileSync(path.join(root, 'src/hudLayout.ts'), 'utf8');
+    const fn = src.slice(src.indexOf('export interface TopRightInput'), src.indexOf('export interface HudReservesInput'));
+    const inputs = [...fn.slice(0, fn.indexOf('export interface TopRightColumn')).matchAll(/^\s+(\w+)\??:/gm)].map((m) => m[1]);
+    expect(inputs.sort()).toEqual(['barH', 'mapH', 'mapW', 'mode', 'switchW', 'viewH', 'viewW']);
   });
 });

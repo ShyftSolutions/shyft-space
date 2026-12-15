@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_BUTTON_W, BAR_GAP, BAR_GROUP_SEP, BAR_H, BAR_PAD, HINT_LINE_H, HUD_INSET, cameraKey, createMeasureGate, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barWidth, bottomBandH, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand, topRightColumn,
+  BAR_BUTTON_W, BAR_GAP, BAR_GROUP_SEP, BAR_H, BAR_PAD, HINT_LINE_H, HUD_INSET, cameraKey, createMeasureGate, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, barWidth, bottomBandH, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand, topRightColumn,
   type CentreZoneInput, type HudReservesInput, type TopBandInput, type TopRightInput,
 } from '../../src/hudLayout';
 import { barButtons } from '../../src/hudSlots';
@@ -128,22 +128,14 @@ describe('the bar\'s own numbers', () => {
   });
 });
 
-describe('minimapBox (the first-person minimap, as drawMinimap paints it)', () => {
-  it('is the 4x map plus a 3 px frame, 16 px from the right and top edges', () => {
-    // drawMinimap: x = w - mw - 16, y = 16, frame = fillRect(x - 3, y - 3, mw + 6, mh + 6)
-    expect(minimapBox(1280, 40, 30)).toEqual({ x: 1280 - 160 - 16 - 3, y: 13, w: 166, h: 126 });
-    expect(minimapBox(1024, 52, 36)).toEqual({ x: 1024 - 208 - 16 - 3, y: 13, w: 214, h: 150 });
-  });
-});
-
-describe('canvasBoxes (what ?uicheck publishes)', () => {
-  it('is the minimap in first person, whatever the room label last was', () => {
-    expect(canvasBoxes('3d', 1280, 40, 30, { x: 5, y: 5, w: 50, h: 20 })).toEqual([{ id: 'minimap', ...minimapBox(1280, 40, 30) }]);
-  });
+describe('canvasBoxes (what ?uicheck publishes: the room label drawn on the map; the small map is a real element now)', () => {
   it('is the room label in top-down, and nothing when no label is drawn', () => {
     const label = { x: 600, y: 80, w: 160, h: 26 };
-    expect(canvasBoxes('2d', 1280, 40, 30, label)).toEqual([{ id: 'mapLabel', ...label }]);
-    expect(canvasBoxes('2d', 1280, 40, 30, null)).toEqual([]);
+    expect(canvasBoxes('2d', label)).toEqual([{ id: 'mapLabel', ...label }]);
+    expect(canvasBoxes('2d', null)).toEqual([]);
+  });
+  it('is nothing in first person, whatever the room label last was (the small map is its own element, measured from the page)', () => {
+    expect(canvasBoxes('3d', { x: 5, y: 5, w: 50, h: 20 })).toEqual([]);
   });
 });
 

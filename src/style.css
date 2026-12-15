@@ -106,11 +106,11 @@ html, body {
 }
 [data-hud-zone="top-right"] {
   position: absolute; top: 16px; right: 16px; bottom: var(--hud-br-reserve, 120px);
-  display: flex; flex-direction: column; align-items: flex-end;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
 }
-#minimapRoom { flex: none; width: 1px; height: var(--hud-minimap-h, 0px); margin-bottom: var(--hud-minimap-gap, 0px); pointer-events: none; }
-/* The side panels share one slot under the bar; the one that is open takes what is left and scrolls inside it. */
-[data-hud-zone="side"] { position: static; flex: 0 1 auto; min-height: 0; margin-top: 8px; display: flex; flex-direction: column; align-items: flex-end; }
+/* The side panels share one slot under the view switch (and the small map in first person), down to just above the bar; the one that is open takes
+   what is left and scrolls inside it. The column's pieces are stacked by the zone's gap (HUD_GAP in src/hudLayout.ts), never placed by an offset. */
+[data-hud-zone="side"] { position: static; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; }
 [data-hud-zone="side"] > .panel { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 /* The bottom band: the music card (a class picks its column; it is never moved in the page), the chat, and two small columns. */
 [data-hud-zone="bottom"] {
@@ -362,22 +362,27 @@ select {
 .person.near { color: var(--accent-soft); }
 .tag { font-size: 12px; color: var(--muted); margin: 0 4px; }
 
-.pill {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow);
+/* The view switch (top right): "Map" and "First person", a picture and a word each. VIEW_SWITCH_H in src/hudLayout.ts is its 44 px; the frame is a
+   shadow ring, so the box is exactly that high. */
+#viewToggle {
+  flex: none; display: flex; align-items: center; gap: 4px;
+  height: 44px; padding: 4px;
+  background: var(--panel); border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line), var(--shadow);
 }
-.pill button { border-radius: var(--radius-pill); padding: 6px 12px; }
-.pill .sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--line); }
-#viewToggle { gap: 0; }
-#viewToggle button { background: transparent; padding: 6px 14px; }
-#viewToggle button:hover { background: var(--raise2); }
+#viewToggle button {
+  display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--muted);
+  font: 600 13.5px/1 var(--font); white-space: nowrap;
+}
+#viewToggle button:hover { background: var(--raise); color: var(--text); }
 #viewToggle button.on { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
+#viewToggle button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+#viewToggle .vsIcon { display: grid; }
+#viewToggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* The small map under the switch in first person (src/main.ts draws it and sizes it from MINIMAP_SCALE and MINIMAP_FRAME; a click opens the map view). */
+#minimap { flex: none; display: block; border-radius: 10px; box-shadow: 0 0 0 1px var(--line), var(--shadow); cursor: pointer; }
+#minimap:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 
 /* ---- The bar (src/hudLayout.ts BAR_H, BAR_BUTTON_W, BAR_PAD, BAR_GAP, BAR_GROUP_SEP say the same numbers: tests/unit/hud-bar.test.ts). One row of
    44 px picture buttons, bottom centre, in both views. The bar is a child of its zone (a flex row that centres it), never given an offset of its own.

@@ -134,27 +134,16 @@ export function barWidth(counts: readonly number[]): number {
 /** Where everything that stands above the bar starts, measured up from the page bottom: the bottom inset, the bar and a gap. */
 export const aboveBar = (barH: number) => HUD_INSET + Math.max(0, barH) + HUD_GAP;
 
-/** The scale and the frame of the first-person minimap (drawMinimap paints with them). */
+/** The scale and the frame of the first-person small map (the page's `#minimap` canvas is drawn with them, and topRightColumn sizes its box with them). */
 export const MINIMAP_SCALE = 4;
 export const MINIMAP_FRAME = 3;
 
-/**
- * The page-edge box of the first-person minimap, exactly what drawMinimap paints on the game canvas today (frame included): x4 scale, 16 px from
- * the right and top, 3 px frame. Kept until the map is its own element under the view switch (topRightColumn); main.ts and ?uicheck still use it.
- */
-export function minimapBox(viewW: number, mapW: number, mapH: number): Box {
-  const s = MINIMAP_SCALE, frame = MINIMAP_FRAME;
-  const mw = mapW * s, mh = mapH * s;
-  return { x: viewW - mw - HUD_INSET - frame, y: HUD_INSET - frame, w: mw + frame * 2, h: mh + frame * 2 };
-}
-
-/** What the canvas draws that the page's pieces can cover, by name: the first-person minimap, or the room label in top-down. */
-export interface CanvasBox extends Box { id: 'minimap' | 'mapLabel' }
+/** What the canvas draws that the page's pieces can cover: the room label in top-down. (The small map is its own element now.) */
+export interface CanvasBox extends Box { id: 'mapLabel' }
 
 /** The boxes `?uicheck` publishes (`window.__shyftUi.canvasBoxes()`); the UI sweep adds them as pieces under the page. */
-export function canvasBoxes(view: '2d' | '3d', viewW: number, mapW: number, mapH: number, mapLabel: Box | null): CanvasBox[] {
-  if (view === '3d') return [{ id: 'minimap', ...minimapBox(viewW, mapW, mapH) }];
-  return mapLabel ? [{ id: 'mapLabel', ...mapLabel }] : [];
+export function canvasBoxes(view: '2d' | '3d', mapLabel: Box | null): CanvasBox[] {
+  return view === '2d' && mapLabel ? [{ id: 'mapLabel', ...mapLabel }] : [];
 }
 
 /** The one-line form of the lock hint (the text and the "Invert mouse up/down" checkbox on one row). The style sheet sizes the bottom form to this. */
