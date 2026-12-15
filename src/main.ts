@@ -44,7 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { HUD_GAP, canvasBoxes, jamCardSide, minimapBox } from './hudLayout';
+import { HUD_GAP, cameraKey, canvasBoxes, createMeasureGate, jamCardSide, minimapBox } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -55,8 +55,11 @@ import { setSeason } from './surfaces';
 import { extraLight } from './light';
 import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
+import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
+import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
+import { deviceHelp, postDeviceHelp } from './deviceHelp';
 
 // Art checks in tools/e2e read the avatar painter from the page.
 if (location.search.includes('arthash')) (window as unknown as { __shyftArt: unknown }).__shyftArt = { makeAvatar, CATALOG };
@@ -84,6 +87,14 @@ const chatLog = $('chatLog');
 
 const renderer2d = new Renderer2D();
 const raycaster = new Raycaster();
+// First person: the raycaster's small picture is its own canvas under #game, stretched by CSS with no smoothing (see style.css). #game
+// then carries only what is drawn over it (name tags, minimap, effects) and the pointer events, so the picture is never redrawn into
+// a device-pixel canvas. Hidden in the top-down view.
+const view3d = raycaster.canvas;
+view3d.id = 'view3d';
+view3d.hidden = true;
+view3d.setAttribute('aria-hidden', 'true');
+canvas.before(view3d);
 const buildBtn = $<HTMLButtonElement>('buildBtn');
 const net = new Net();
 const media = new MeshTransport();
@@ -614,15 +625,6 @@ function updateChatScope() {
   chatScopeBtn.textContent = chatTo === 'nearby' ? 'Nearby' : 'Office';
 }
 
-function deviceHelp(error?: string) {
-  if (error === 'NotAllowedError') {
-    return 'Camera or microphone access is blocked. Allow it in your browser site settings (the icon by the address bar) and try again. You can still chat and stay in the conversation.';
-  }
-  if (error === 'NotFoundError') return 'No camera or microphone was found. You can still chat and stay in the conversation.';
-  if (error === 'TypeError') return 'Camera and microphone need a secure connection (https, or localhost).';
-  return 'Could not start your camera or microphone.';
-}
-
 let wantMic = false;
 let wantCam = false;
 let devicesQueue: Promise<void> = Promise.resolve();
@@ -717,7 +719,12 @@ async function applyDevices() {
   if (wantMic && !on.mic && !r.ok) wantMic = false;
   if (wantCam && !on.cam && !r.ok) wantCam = false;
   publishDevices();
-  if (!r.ok) systemLine(deviceHelp(r.error));
+  if (!r.ok) {
+    const last = chatLog.lastElementChild;
+    const lastText = last?.classList.contains('sys') ? (last.textContent ?? undefined) : undefined;
+    // Same message already on the last line: show a short notice instead of a second identical row.
+    if (!postDeviceHelp(r.error, lastText, systemLine)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
+  }
 }
 
 /** Shows and announces which devices are really on right now. */
@@ -1298,6 +1305,30 @@ function renderPeople() {
   }
 }
 
+// Measuring the overlay forces a layout, so it runs only when what it depends on changed (see createMeasureGate): the area name,
+// what is shown, the window size, the mode, the map camera, or a box that changed size (the observer below).
+const measureGate = createMeasureGate();
+if (typeof ResizeObserver !== 'undefined') {
+  const observer = new ResizeObserver(() => measureGate.invalidate());
+  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+  // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
+  for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
+}
+window.addEventListener('resize', () => measureGate.invalidate());
+
+/** What the overlay layout depends on that can be read without a layout. */
+function layoutKey(): string {
+  const cam = mode === '2d' ? renderer2d.screenOf(0, 0) : null;
+  const zoom = mode === '2d' ? renderer2d.screenOf(1, 0).x - (cam?.x ?? 0) : 0;
+  const jam = $('jamCard');
+  return [
+    mode, window.innerWidth, window.innerHeight, $('zone').textContent, $('zone').hidden,
+    $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
+    ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
+    cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
+  ].join('|');
+}
+
 function renderZone() {
   const z = areaAt(me.x, me.y);
   const priv = z?.private ? z : null;
@@ -1305,16 +1336,20 @@ function renderZone() {
   $('zone').textContent = z && !priv ? z.name : '';
   $('zone').hidden = !z || !!priv;
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;
-  // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
-  const avoid: { x: number; y: number; w: number; h: number }[] = [];
-  for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel')]) {
-    const b = el && !el.hidden ? el.getBoundingClientRect() : null;
-    if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+  const measure = measureGate.shouldMeasure(layoutKey());
+  if (measure) {
+    // The map's room label keeps clear of the pills zone (area name, arena banner, desk cue) and of the call panel.
+    const avoid: { x: number; y: number; w: number; h: number }[] = [];
+    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="pills"]'), $('callPanel')]) {
+      const b = el && !el.hidden ? el.getBoundingClientRect() : null;
+      if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+    }
+    renderer2d.labelAvoid = avoid;
   }
-  renderer2d.labelAvoid = avoid;
   updateArea(priv, mode);
   showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
   updateLockHint();
+  if (!measure) return;
   placeJamCard();
 }
 
@@ -1363,6 +1398,7 @@ function repaintOffice() {
 // A new office arrived: repaint the map, rebuild the first-person view, and drop anything that pointed at the old one.
 onWorldChange((w) => {
   if (!builder.active) renderer2d.setWorld(w);
+  measureGate.invalidate(); // the desks under the music card may have moved
   raycaster.rebuild();
   hoverDesk = null;
   refreshDeskCard();
@@ -1486,6 +1522,8 @@ function arenaFx3d(): Fx3D | null {
   };
 }
 
+const openDeskLook = () => deskLookPanel.show();
+
 function render(now: number) {
   const w = canvas.width, h = canvas.height;
   const people = [me, ...others.values()];
@@ -1496,8 +1534,9 @@ function render(now: number) {
   // Which desk space you are in: a strong highlight top-down, and the "Your desk" cue in both views.
   const { highlight, view } = deskPresenceNow(me, now);
   // Members decorate their own desk, also while building is off; guests have no desk to decorate.
-  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? () => deskLookPanel.show() : null); // once the desk view is open its heading says "Your desk"
-  callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? () => deskLookPanel.show() : null);
+  // A stable handler (not a new closure per frame), so the cue and the heading button are written only when something changed.
+  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null); // once the desk view is open its heading says "Your desk"
+  callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? openDeskLook : null);
   const room = roomViewNow(me, now);
   if (view !== deskView || room !== roomView) {
     deskView = view;
@@ -1505,6 +1544,7 @@ function render(now: number) {
     refreshCallPanel(); // the desk or room view opens or closes
   }
   pets.frame();
+  if (view3d.hidden !== (mode === '2d')) view3d.hidden = mode === '2d';
   if (mode === '2d') {
     renderer2d.companions = pets.list;
     renderer2d.deskTags = deskTags(hoverDesk);
@@ -1534,8 +1574,7 @@ function render(now: number) {
     const watched = arena.spectateTarget();
     const eyes = (watched && others.get(watched)) || me;
     const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch : 0);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(raycaster.canvas, 0, 0, w, h);
+    ctx.clearRect(0, 0, w, h); // the picture is in #view3d underneath; this canvas holds only the overlay
     // Labels and the minimap are laid out in CSS pixels.
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -1602,6 +1641,11 @@ async function loadUiFont() {
 }
 
 async function start() {
+  // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
+  // the join card. Without either, nothing is created and the frame costs one boolean check.
+  const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
+  if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
+  const perf = perfChoice.on ? createPerfHud() : null;
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -1680,10 +1724,13 @@ async function start() {
   let last = performance.now();
   let hudTimer = 0;
   const frame = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const sinceLast = now - last;
+    const dt = Math.min(0.05, sinceLast / 1000);
     last = now;
+    const t0 = perf ? performance.now() : 0;
     update(dt);
     render(now);
+    if (perf && sinceLast < 1000) perf.frame(sinceLast, performance.now() - t0, links.length > 0, now);
     if ((hudTimer += dt) > 0.25) {
       hudTimer = 0;
       renderZone();

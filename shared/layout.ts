@@ -43,6 +43,8 @@ export interface Room {
   highlight: boolean;
   /** A Jam Room plays shared music for everyone inside. Absent means an ordinary room. */
   jam?: boolean;
+  /** A Pointing Room hosts one sizing session at a time for everyone inside. Absent means an ordinary room. */
+  pointing?: boolean;
   /** Inside this room the floor, ceiling, wall faces and light follow this theme instead of the office's. */
   style?: { theme: string };
 }
@@ -237,6 +239,7 @@ export function parseLayout(
         allowed,
         highlight: typeof o.highlight === 'boolean' ? o.highlight : o.private === true,
         ...(o.jam === true ? { jam: true } : {}),
+        ...(o.pointing === true ? { pointing: true } : {}),
         ...roomStyle(o.style, errors, opts.lenient === true),
       });
     }

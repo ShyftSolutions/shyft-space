@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  BAR_SPLIT_BELOW, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
+  BAR_SPLIT_BELOW, cameraKey, createMeasureGate, DESK_CUE_LINE_H, NOTICE_MIN_H, SIDE_SLOT_MIN_H, STATUS_BTN_MAX_W, STATUS_CAP_BELOW, CENTRE_MIN, LOCK_HINT_CENTRE_H, LOCK_HINT_LINE_H, LOCK_HINT_RESERVE_H, barLayout, barMaxWidth, barRows, bottomReserveOf, canvasBoxes, centreWithin, centreZone, hudReserves, jamCardSide, jamMaxH, JAM_PEOPLE_MIN_H, minimapBox, noticesWidth, pieceLeft, pieceShift, pillNaturalWidth, placeMapLabel, topBand,
   type BarLayoutInput, type CentreZoneInput, type HudReservesInput, type TopBandInput,
 } from '../../src/hudLayout';
 
@@ -869,5 +869,54 @@ describe('pillNaturalWidth (review F2)', () => {
   it('the arena banner: text, dot and Join are all inside what it asks for', () => {
     const parts = [300, 4, 62];
     expect(pillNaturalWidth({ scrollWidth: 0, border: 2, parts, gap: 6, padding: 32 })).toBeGreaterThanOrEqual(366 + 12 + 32 + 2);
+  });
+});
+
+describe('createMeasureGate', () => {
+  it('measures the first time, then only when the key changes or it is invalidated', () => {
+    const g = createMeasureGate();
+    expect(g.shouldMeasure('a')).toBe(true);
+    expect(g.shouldMeasure('a')).toBe(false);
+    expect(g.shouldMeasure('a')).toBe(false);
+    expect(g.shouldMeasure('b')).toBe(true);
+    expect(g.shouldMeasure('b')).toBe(false);
+    g.invalidate();
+    expect(g.shouldMeasure('b')).toBe(true);
+    expect(g.shouldMeasure('b')).toBe(false);
+  });
+
+  it('measures again when the key goes back to an earlier value', () => {
+    const g = createMeasureGate();
+    g.shouldMeasure('a');
+    g.shouldMeasure('b');
+    expect(g.shouldMeasure('a')).toBe(true);
+  });
+
+  it('keeps an invalidation until the next check', () => {
+    const g = createMeasureGate();
+    g.shouldMeasure('a');
+    g.invalidate();
+    g.invalidate();
+    expect(g.shouldMeasure('a')).toBe(true);
+    expect(g.shouldMeasure('a')).toBe(false);
+  });
+});
+
+describe('cameraKey (when the map camera is part of the layout key)', () => {
+  const cam = { x: 10.2, y: 20.4 };
+  it('is empty when the music card is hidden, so walking does not re-measure', () => {
+    expect(cameraKey('2d', true, cam, 32)).toBe('');
+  });
+  it('is empty in first person', () => {
+    expect(cameraKey('3d', false, cam, 32)).toBe('');
+  });
+  it('is empty when there is no camera', () => {
+    expect(cameraKey('2d', false, null, 32)).toBe('');
+  });
+  it('changes with the camera and zoom when the card is shown in top-down', () => {
+    const a = cameraKey('2d', false, cam, 32);
+    expect(a).not.toBe('');
+    expect(cameraKey('2d', false, { x: 12, y: 20.4 }, 32)).not.toBe(a);
+    expect(cameraKey('2d', false, cam, 48)).not.toBe(a);
   });
 });

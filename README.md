@@ -220,6 +220,12 @@ Desk claims, pod modes and room allow-lists are saved in `data/office-state.json
 file moved to version 2 and every old desk claim was released once; each former holder is told when they next join. With the
 builder it moved to version 3: claims are kept, now named after the desk they belong to.)
 
+Pointing Room sessions are saved in `data/pointing/`, one file per session (`<session id>.json`). A session that has
+ended is kept for its report and deleted 12 hours after it ended. A file the server cannot read is renamed
+`<id>.unreadable-<time>.json` and deleted 12 hours later. A file written by a newer version of the office is left
+untouched (that version tidies it when it runs again), and the server starts without it. The files hold member ids and
+ticket text, so treat `data/pointing/` like the rest of `data/`: delete the folder to forget every session and report.
+
 ## Settings
 
 | Variable | What it does |
@@ -251,7 +257,7 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
   `links.ts` (link engine), `office.ts` (rooms, desks, knocks), `store.ts` (saved state), `sprites.ts` (sheets),
   `api.ts` (the builder's HTTP API), `layout-store.ts` (published layouts and drafts), `objects.ts` (custom objects),
   `items.ts` (studio items and their versions), `helper.ts` (the optional AI helper).
-- `src/media.ts`: calls, one direct WebRTC connection per linked person, with per-person volume.
+- `src/media.ts`: calls, one direct WebRTC connection per linked person, with per-person volume; a call that does not connect is rebuilt by itself, a few times (rules in `src/call-retry.ts`).
 - `src/art.ts`, `src/palette.ts`: built-in pixel art, 32 pixels per tile and per character, is generated in code with one shared
   palette; custom characters come from sheets. `src/scale.ts` keeps zoom to whole device pixels so the art stays crisp.
 - `src/render2d.ts`, `src/render3d.ts`: the two views. They share one avatar interface. First person draws furniture as solid
@@ -267,6 +273,7 @@ Rooms and desk pods are set up in build mode (see above); the office that ships 
 npm run typecheck
 npm test                                       # unit and integration tests
 npm run bots -- --count 25 --groups 5x5        # 25 headless players: checks links and server speed
+npm run bots -- --count 25 --groups 5x5 --door meet-b   # also a Pointing Room in Meeting Room B: 500 imported tickets, bots walking in and out (its own server only)
 node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```
 

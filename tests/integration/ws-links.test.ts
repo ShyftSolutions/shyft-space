@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
-import { areaById } from '../../shared/map';
+import { areaAt, areaById, isBlocking } from '../../shared/map';
 import { connectClient, startTestServer, type TestClient } from './helpers';
 
 // Row 19 of the lobby (x 14-25) is open floor.
@@ -60,14 +61,132 @@ describe('proximity links', () => {
     expect(await b.quiet('rtc', 300)).toHaveLength(0);
   });
 
-  it('relays at most 1000 call-setup messages per second from one connection', async () => {
-    const a = await join('A3r');
-    const b = await join('B3r', 17.5);
+  it('counts the call-setup size limit in bytes, not characters', async () => {
+    const a = await join('A3b');
+    const b = await join('B3b', 17.5);
     await a.untilLinks((l) => l.some((x) => x.peer === b.id));
-    for (let i = 0; i < 1100; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
-    await b.quiet('rtc', 400);
-    expect(b.all('rtc').length).toBeGreaterThan(0);
-    expect(b.all('rtc').length).toBeLessThanOrEqual(1000);
+    // 20,000 characters, but about 60 KB on the wire: over the 48 KB a call-setup message may be.
+    a.send({ t: 'rtc', to: b.id, data: { sdp: '€'.repeat(20_000) } });
+    expect(await b.quiet('rtc', 300)).toHaveLength(0);
+    // A normal 16 KB offer still goes through.
+    a.send({ t: 'rtc', to: b.id, data: { sdp: 'v'.repeat(16 * 1024) } });
+    expect((await b.next('rtc')).from).toBe(a.id);
+  });
+
+  it('counts the megabyte a second of call setup in bytes, not characters', async () => {
+    const a = await join('A3w', 19.5);
+    const others: TestClient[] = [];
+    for (const x of [16.5, 17.5, 18.5, 20.5, 21.5, 22.5]) others.push(await join(`W${x}`, x));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    // 30 frames of 13,000 characters each: about 390 K characters, but about 1.17 MB on the wire. Five to each person.
+    const sdp = '€'.repeat(13_000);
+    for (let i = 0; i < 30; i++) a.send({ t: 'rtc', to: others[i % others.length].id, data: { sdp: `${i}${sdp}` } });
+    await others[0].quiet('rtc', 500);
+    const got = others.reduce((n, o) => n + o.all('rtc').filter((m) => m.from === a.id).length, 0);
+    expect(got).toBeLessThan(30);
+    expect(got).toBeGreaterThanOrEqual(20);
+  });
+
+  it('relays at most 1000 call-setup messages per second from one connection', async () => {
+    // Open floor links at most 8 people together, so the 13 share a meeting room, where everyone is linked.
+    const tiles: { x: number; y: number }[] = [];
+    for (let y = 0; y < 12; y++) {
+      for (let x = 24; x < 42; x++) if (!isBlocking(x, y) && areaAt(x + 0.5, y + 0.5)?.id === 'meet-b') tiles.push({ x: x + 0.5, y: y + 0.5 });
+    }
+    expect(tiles.length).toBeGreaterThanOrEqual(13);
+    const a = await join('A3r', tiles[0].x, tiles[0].y);
+    const others: TestClient[] = [];
+    // 12 linked receivers, 100 messages each (1200 in all): no pair passes the per-pair 100 a second, so only the
+    // per-connection 1000 can stop this.
+    for (let i = 0; i < 12; i++) others.push(await join(`R3r${i}`, tiles[i + 1].x, tiles[i + 1].y));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    for (let i = 0; i < 100; i++) for (const o of others) a.send({ t: 'rtc', to: o.id, data: { i } });
+    await others[0].quiet('rtc', 500);
+    const got = others.reduce((n, o) => n + o.all('rtc').filter((m) => m.from === a.id).length, 0);
+    expect(got).toBeGreaterThan(0);
+    expect(got).toBeLessThanOrEqual(1000);
+    // Fewer than 100 reached some pair would mean the per-pair limit, not the connection limit, did the stopping.
+    expect(got).toBeGreaterThan(900);
+  });
+
+  it('lets one sender pass at most 100 call-setup messages a second to one person, and still reach another', async () => {
+    const a = await join('A3p', 17.5);
+    const b = await join('B3p', 15.5);
+    const c = await join('C3p', 19.5);
+    await a.untilLinks((l) => [b, c].every((o) => l.some((x) => x.peer === o.id)));
+    for (let i = 0; i < 150; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
+    a.send({ t: 'rtc', to: c.id, data: { sdp: 'other' } });
+    expect((await c.next('rtc', (m) => m.from === a.id)).data).toEqual({ sdp: 'other' });
+    await b.quiet('rtc', 300);
+    const got = b.all('rtc').filter((m) => m.from === a.id).length;
+    expect(got).toBeGreaterThan(0);
+    expect(got).toBeLessThanOrEqual(100);
+  });
+
+  it('relays a whole join: one answer and 12 candidates to each of 5 people', async () => {
+    const a = await join('A3j', 19.5);
+    const others: TestClient[] = [];
+    for (const x of [17.5, 18.5, 20.5, 21.5, 22.5]) others.push(await join(`J${x}`, x));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)));
+    const sdp = 'v'.repeat(16 * 1024);
+    const candidate = 'candidate:1 1 udp 2122260223 192.168.1.20 54321 typ host generation 0'.padEnd(150, 'x');
+    for (const o of others) {
+      a.send({ t: 'rtc', to: o.id, data: { description: { type: 'answer', sdp } } });
+      for (let k = 0; k < 12; k++) a.send({ t: 'rtc', to: o.id, data: { candidate: { candidate, sdpMid: '0', sdpMLineIndex: 0 } } });
+    }
+    await others[0].quiet('rtc', 400);
+    for (const o of others) expect(o.all('rtc').filter((m) => m.from === a.id)).toHaveLength(13);
+  });
+
+  it('logs a call-setup flood once, not once per dropped message', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const a = await join('A3f');
+      const b = await join('B3f', 17.5);
+      await a.untilLinks((l) => l.some((x) => x.peer === b.id));
+      for (let i = 0; i < 2000; i++) a.send({ t: 'rtc', to: b.id, data: { i } });
+      await b.quiet('rtc', 400);
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((s) => s.startsWith('rate limit') && s.includes(`(${a.id})`));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"rtc"');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a call-setup message that fails once a minute, and keeps relaying for others', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let ws: WebSocket | undefined;
+    try {
+      const b = await join('B3x', 17.5);
+      const c = await join('C3x', 18.5);
+      // A raw socket: the test client cannot even encode a payload this deep.
+      const sock = new WebSocket(`ws://localhost:${server.port}/ws`);
+      ws = sock;
+      sock.on('error', () => {});
+      await new Promise<void>((resolve) => sock.once('open', () => resolve()));
+      const welcome = new Promise<string>((resolve) =>
+        sock.on('message', (raw) => {
+          const m = JSON.parse(String(raw));
+          if (m.t === 'welcome') resolve(m.id);
+        }));
+      sock.send(JSON.stringify({ t: 'join', name: 'Deep', look: {} }));
+      const id = await welcome;
+      sock.send(JSON.stringify({ t: 'state', x: 15.5, y: Y, a: 0, mode: '2d', moving: false }));
+      await b.untilLinks((l) => l.some((x) => x.peer === id));
+      // Nested 20,000 levels deep: the server reads it, but cannot write it out again to pass it on.
+      const deep = `{"t":"rtc","to":${JSON.stringify(b.id)},"data":${'['.repeat(20_000)}${']'.repeat(20_000)}}`;
+      for (let i = 0; i < 50; i++) sock.send(deep);
+      await b.quiet('rtc', 400);
+      const failed = warn.mock.calls.map((x) => String(x[0])).filter((s) => s.startsWith('message rtc failed'));
+      expect(failed).toHaveLength(1);
+
+      c.send({ t: 'rtc', to: b.id, data: { sdp: 'still here' } });
+      expect((await b.next('rtc', (m) => m.from === c.id)).data).toEqual({ sdp: 'still here' });
+    } finally {
+      ws?.close();
+      warn.mockRestore();
+    }
   });
 
   it('puts a third player who walks into range of either participant in the same conversation', async () => {

@@ -556,6 +556,7 @@ async function main() {
           const ts = Date.now(), nStates = stateRecords.length, nRaw = rawFindings.length;
           try {
             const missing = await goto(st.opens);
+            if (missing.length && where.live && !(await where.live(g))) { ended = true; break; } // the phase ended while opening: not "cannot be open together"
             if (missing.length) { exclusive.push({ where: where.id, state: st.id, missing }); todo = todo.filter((x) => x !== st); continue; }
             for (const size of sizesFor(where, opts.full)) {
               await sizeTo(size);
@@ -576,7 +577,7 @@ async function main() {
         const next = afterPhaseEnd(strikes, added);
         strikes = next.strikes;
         const lose = (why) => { for (const st of todo) unreachable.push({ where: where.id, state: st.id, window: '*', reason: why, lost: true }); todo = []; };
-        if (next.giveUp) { lose(`the phase ended and ${MAX_REENTRIES} re-entries in a row measured nothing new`); break; }
+        if (next.giveUp) { lose(`the phase ended and ${MAX_REENTRIES} entries in a row measured nothing new`); break; }
         console.log(`  ${where.id}: the phase ended; entering again for the ${todo.length} states left`);
         try { curSize = null; await closeAllOpen(); await where.enter(g); entries++; await sleep(250); } catch (e) {
           await fail(where.id, 'enter', e);
@@ -617,7 +618,7 @@ async function main() {
 
     console.log(`done in ${fmt(elapsed)}: new ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? `; known ${split.known.length}` : ''}; unreachable ${unreachable.length}; findings in ${path.join(opts.out, 'FINDINGS.md')}`);
     // A run that could not look must not pass: a place that could not be entered, or nothing measured at all, is a failure (exit 1).
-    // A state skipped because a timed phase ended stays a line in the report only.
+    // A state skipped because a timed phase kept ending (lost) fails the run too.
     const notEntered = [...new Set(unreachable.filter((u) => u.state === 'enter').map((u) => u.where))];
     const lost = unreachable.filter((u) => u.lost);
     const problem = notEntered.length ? `could not enter ${notEntered.join(', ')}: those places were not checked`

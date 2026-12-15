@@ -18,6 +18,8 @@ import type { Helper } from './helper';
 import { MAX_DRAFT_BYTES, MAX_DRAFT_PARTS, type ItemsStore } from './items';
 import type { ObjectsStore } from './objects';
 import { RateWindow } from './rate';
+import { LIMITS as POINTING_LIMITS, type RefusalCode } from '../shared/pointing';
+import type { ImportAnswer } from './pointing';
 
 export interface ApiCaller {
   memberId: string;
@@ -26,6 +28,8 @@ export interface ApiCaller {
   guest: boolean;
   /** In an Office Arena match, where the builder and studio are closed. */
   inMatch?: boolean;
+  /** The connection's player id (the Pointing Room import acts for the tab that stands in the room). */
+  playerId?: string;
 }
 
 export interface ApiContext {
@@ -56,6 +60,8 @@ export interface ApiContext {
   draftCooldownMs: number;
   /** Most uploads one member may make in a minute. */
   uploadsPerMinute: number;
+  /** Adds one part of a Pointing Room import for the host standing in the room. */
+  pointingImport(playerId: string, rows: readonly unknown[]): ImportAnswer;
 }
 
 export const MAX_LAYOUT_BYTES = 1024 * 1024;
@@ -86,13 +92,18 @@ function ratePasses(kind: 'publish' | 'draft' | 'studio', ctx: ApiContext, membe
 const perMinuteLog = new WeakMap<ApiContext, RateWindow>();
 
 /** True when `memberId` may do `what` now, given `limit` a minute; records the attempt. */
-function perMinute(what: 'upload' | 'item' | 'helper' | 'character', ctx: ApiContext, memberId: string, limit: number): boolean {
+function perMinute(what: 'upload' | 'item' | 'helper' | 'character' | 'pointing', ctx: ApiContext, memberId: string, limit: number): boolean {
   let w = perMinuteLog.get(ctx);
   if (!w) perMinuteLog.set(ctx, (w = new RateWindow(60_000)));
   return w.take(`${what}:${memberId}`, { count: limit });
 }
 
 const uploadPasses = (ctx: ApiContext, memberId: string) => perMinute('upload', ctx, memberId, ctx.uploadsPerMinute);
+
+/** Pointing Room import parts one member may send in a minute (a 500-row import is 5 parts or more). */
+const POINTING_IMPORT_PARTS_PER_MINUTE = 40;
+/** The HTTP status of each import refusal: not allowed is 403, the session's state is 409. */
+const IMPORT_STATUS: Partial<Record<RefusalCode, number>> = { 'not-in-room': 403, 'not-host': 403, 'not-listed': 403, 'no-session': 409, ended: 409 };
 
 class HttpError extends Error {
   constructor(public status: number, public body: Json) {
@@ -381,6 +392,19 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
         helperBusy.delete(who.memberId);
         res.off('close', gone);
       }
+    }
+
+    if (route === 'POST /api/pointing/import') {
+      // One part of an import (the browser parses the CSV, clamps each row and sends at most 100 rows and 1 MB a part);
+      // every row is clamped again here. The answer counts rows added, rows unusable and rows past the 500-ticket cap.
+      const body = (await readJson(req, POINTING_LIMITS.importPartBytes)) as { rows?: unknown } | null;
+      if (!perMinute('pointing', ctx, who.memberId, POINTING_IMPORT_PARTS_PER_MINUTE)) throw new HttpError(429, { error: 'slow-down' });
+      const rows = body?.rows;
+      if (!Array.isArray(rows)) throw new HttpError(400, { error: 'bad-rows' });
+      if (rows.length > POINTING_LIMITS.importPartRows) throw new HttpError(400, { error: 'too-many-rows' });
+      const r = ctx.pointingImport(who.playerId ?? '', rows);
+      if ('refused' in r) throw new HttpError(IMPORT_STATUS[r.refused] ?? 409, { error: r.refused });
+      return reply(res, 200, r);
     }
 
     throw new HttpError(404, { error: 'not-found' });

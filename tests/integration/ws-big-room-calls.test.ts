@@ -71,13 +71,17 @@ describe('call setup in a big meeting', () => {
   }, 20_000);
 
   it('still stops more than a megabyte of call setup a second', async () => {
-    const a = await join('BigA', 30.5, 2.5);
-    const b = await join('BigB', 31.5, 2.5);
-    await a.untilLinks((l) => l.some((x) => x.peer === b.id));
-    const sdp = 'x'.repeat(40_000); // under the 48 KB a message may be; 30 of them are about 1.2 MB
-    for (let i = 0; i < 30; i++) a.send({ t: 'rtc', to: b.id, data: { sdp: `${i}${sdp}` } });
+    const tiles = roomTiles();
+    const a = await join('BigA', tiles[0].x, tiles[0].y);
+    const others: TestClient[] = [];
+    for (let i = 1; i <= 6; i++) others.push(await join(`Big${i}`, tiles[i].x, tiles[i].y));
+    await a.untilLinks((l) => others.every((o) => l.some((x) => x.peer === o.id)), 5000);
+    // Under the 48 KB a message may be; 30 of them are about 1.2 MB. Spread over six people, five each, so every pair stays
+    // under its own 256 KB a second and only the per-connection megabyte stops them.
+    const sdp = 'x'.repeat(40_000);
+    for (let i = 0; i < 30; i++) a.send({ t: 'rtc', to: others[i % others.length].id, data: { sdp: `${i}${sdp}` } });
     await wait(SETTLE);
-    const got = fromJoiner(b, a).length;
+    const got = others.reduce((n, o) => n + fromJoiner(o, a).length, 0);
     expect(got).toBeLessThan(30);
     expect(got).toBeGreaterThanOrEqual(20);
   });

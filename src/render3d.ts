@@ -9,10 +9,10 @@ import {
 } from './art';
 import { viewTexture } from './custom-objects';
 import { isStyleMat, materialFor } from './materials';
-import { makeCam, visibleFaces, worldMeshes, type ObjectMesh } from './mesh3d';
+import { faceVisible, makeCam, meshRadius, outsideView, worldMeshes, type ObjectMesh } from './mesh3d';
 import { bakedFloorCell } from './floorart';
 import { ceilingTextures, floorCell, plainWallFace, wallFaceTexture } from './surfaces';
-import { fillFace, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
+import { fillFace, fillFloorCeiling, fog, isNeutral, shade, shadeRGB, type Light } from './raster';
 import { themeById } from '../shared/themes';
 import { withPalette } from './art';
 import { paletteFor } from './palette';
@@ -103,6 +103,8 @@ export class Raycaster {
   private floorCells: Texture[] = [];
   private ceilCells: Texture[] = [];
   private meshes: ObjectMesh[] = [];
+  /** The radius of the circle (on the floor plan, around the mesh centre) that holds each mesh, for the view-cone test. */
+  private meshRadii: number[] = [];
   /** Solid-furniture surfaces per theme, made the first time a theme is seen. */
   private matCache = new Map<string, Record<string, Texture>>();
   private meshTheme: string[] = [];
@@ -155,6 +157,7 @@ export class Raycaster {
     this.plainFaces = [];
     this.ceil = ceilingTextures(world.theme);
     this.meshes = worldMeshes(world);
+    this.meshRadii = this.meshes.map(meshRadius);
     this.meshTheme = this.meshes.map((m) => world.styleAt(Math.floor(m.cx), Math.floor(m.cy)));
     // Jam Rooms get the same soft gold floor as in the top-down view.
     const jamTiles = new Set<number>();
@@ -206,30 +209,12 @@ export class Raycaster {
     const plain = isNeutral(light);
     const lit = (c: number, f: number) => (plain ? shade(c, f) : shadeRGB(c, f, light));
 
-    // Floor and ceiling, one horizontal span per row.
-    const rdx0 = dirX - planeX, rdy0 = dirY - planeY;
-    const rdx1 = dirX + planeX, rdy1 = dirY + planeY;
-    // The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it, so each half has its own row distances.
-    const floorRow = (y: number, rowDist: number, cells: Texture[], fallback: Texture) => {
-      const stepX = (rowDist * (rdx1 - rdx0)) / w, stepY = (rowDist * (rdy1 - rdy0)) / w;
-      let fx = px + rowDist * rdx0, fy = py + rowDist * rdy0;
-      const f = fog(rowDist);
-      const row = y * w;
-      for (let x = 0; x < w; x++) {
-        const cx = Math.floor(fx), cy = Math.floor(fy);
-        const t = ((fy - cy) * TEX) & (TEX - 1), s = ((fx - cx) * TEX) & (TEX - 1);
-        const inside = cx >= 0 && cy >= 0 && cx < MAP_W && cy < MAP_H;
-        const tex = inside ? cells[cy * MAP_W + cx] : fallback;
-        pix[row + x] = lit(tex.data[t * TEX + s], f);
-        fx += stepX;
-        fy += stepY;
-      }
-    };
-    for (let y = 0; y < h; y++) {
-      const dy = y + 0.5 - horizon;
-      if (dy > 0) floorRow(y, (K * eye) / dy, this.floorCells, this.floorCells[0]);
-      else if (dy < 0) floorRow(y, (K * (CEILING_Z - eye)) / -dy, this.ceilCells, this.ceil.plain);
-    }
+    // Floor and ceiling, one horizontal span per row. The floor is `eye` below the eye and the ceiling `CEILING_Z - eye` above it,
+    // so each half has its own row distances.
+    fillFloorCeiling({
+      pix, w, h, px, py, dirX, dirY, planeX, planeY, K, horizon, eye, ceilingZ: CEILING_Z, mapW: MAP_W, mapH: MAP_H,
+      floorCells: this.floorCells, ceilCells: this.ceilCells, floorFallback: this.floorCells[0], ceilFallback: this.ceil.plain, light,
+    });
 
     // Walls: one DDA ray per column.
     for (let x = 0; x < w; x++) {
@@ -287,13 +272,16 @@ export class Raycaster {
     // Furniture: solid boxes, drawn face by face into the same depth buffer as the walls.
     const cam = makeCam(px, py, me.a, PLANE);
     const target = { pix, depth, w, h };
-    for (const [mi, m] of this.meshes.entries()) {
-      const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
+    for (let mi = 0; mi < this.meshes.length; mi++) {
+      const m = this.meshes[mi];
       const dx = m.cx - px, dy = m.cy - py;
       const range = m.minor ? MINOR_RANGE : FURNITURE_RANGE;
       if (dx * dx + dy * dy > range * range) continue;
       if (cam.invDet * (-cam.planeY * dx + cam.planeX * dy) < -2) continue; // well behind us
-      for (const face of visibleFaces(m.faces, px, py, eye)) {
+      if (outsideView(cam, m.cx, m.cy, this.meshRadii[mi])) continue; // wholly outside the field of view: nothing of it can be on screen
+      const mats = this.matsFor(this.meshTheme[mi] ?? 'warm-studio');
+      for (const face of m.faces) {
+        if (!faceVisible(face, px, py, eye)) continue;
         const tex = mats[face.mat] ?? viewTexture(face.mat, now) ?? (isStyleMat(face.mat) ? materialFor(face.mat) : null);
         if (tex) fillFace(target, face, cam, K, horizon, tex, eye, light); // a custom sheet that is still loading has no texture yet
       }

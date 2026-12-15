@@ -518,3 +518,33 @@ export function centreZone(i: CentreZoneInput): CentreZone {
     : pos(i.viewH - HUD_INSET - bottomBandH(i) - HUD_GAP - LOCK_HINT_LINE_H);
   return { top, left: b.left, right, width: right - b.left, height: pos(floor - top), over, hintIn, hintTop };
 }
+
+/**
+ * Says whether the overlay must be measured again. Measuring (getBoundingClientRect) forces the page to lay itself out, so it
+ * runs only when the cheap `key` (text, what is shown, window size, mode, camera) differs from the last measured one, or after
+ * `invalidate()` (a box changed size). The first call always measures.
+ */
+export function createMeasureGate(): { shouldMeasure(key: string): boolean; invalidate(): void } {
+  let last: string | null = null;
+  let dirty = false;
+  return {
+    shouldMeasure(key) {
+      if (!dirty && key === last) return false;
+      dirty = false;
+      last = key;
+      return true;
+    },
+    invalidate() {
+      dirty = true;
+    },
+  };
+}
+
+/**
+ * The map camera's part of the overlay layout key. Only the music card's desk check reads the camera, so it counts only while
+ * the card is shown in top-down; otherwise walking would change the key every frame and force a measure.
+ */
+export function cameraKey(mode: '2d' | '3d', jamHidden: boolean, cam: { x: number; y: number } | null, zoom: number): string {
+  if (mode !== '2d' || jamHidden || !cam) return '';
+  return `${Math.round(cam.x * 2)},${Math.round(cam.y * 2)},${Math.round(zoom * 100)}`;
+}

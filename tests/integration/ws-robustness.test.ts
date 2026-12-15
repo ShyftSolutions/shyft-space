@@ -24,7 +24,7 @@ const TYPES: Record<ClientMsg['t'], true> = {
   join: true, state: true, chat: true, media: true, rtc: true, status: true, statusPrefs: true, avatar: true,
   desk: true, deskInvite: true, walkToDesk: true, knock: true, admit: true, ring: true, ringReply: true, wave: true,
   jump: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
-  jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true,
+  jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true, pointing: true,
 };
 const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   name: true, look: true, memberId: true, avatar: true, admin: true, x: true, y: true, a: true, mode: true,
@@ -33,6 +33,9 @@ const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   allow: true, from: true, accept: true, reply: true, seq: true, item: true, on: true, audio: true, w: true, h: true,
   shareId: true, strokeId: true, pts: true, end: true, keep: true, scope: true, url: true, id: true, len: true,
   color: true, target: true, action: true, podId: true, memberIds: true, enabled: true,
+  // Pointing Room ops
+  key: true, p: true, title: true, description: true, scale: true, tag: true, column: true, skipped: true, session: true,
+  points: true, task: true,
 };
 
 /** Opens a bare socket (no join) and sends raw frames. */
