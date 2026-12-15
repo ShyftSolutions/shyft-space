@@ -295,9 +295,12 @@ describe('the slim match bar wiring', () => {
     const body = main.slice(at, main.indexOf('break;', at));
     expect(body.indexOf('builder.buildingOff()')).toBeGreaterThan(-1);
     expect(body.indexOf('builder.buildingOff()')).toBeLessThan(body.indexOf('applyBar()'));
-    expect(main).toMatch(/if \(locked && builder\.active\) toggleBuild\(\)/);
-    const locks = main.slice(main.indexOf('function refreshArenaLocks'));
-    expect(locks.indexOf('toggleBuild()')).toBeLessThan(locks.indexOf('applyBar()'));
+    // toggleBuild() refuses while arena.inMatch() (it only says "Not during a match"), so the match leaves build mode through the builder's own exit.
+    expect(main).toMatch(/if \(locked && builder\.active\) builder\.exit\(\)/);
+    const locks = main.slice(main.indexOf('function refreshArenaLocks'), main.indexOf('/** What is drawn for a shot'));
+    expect(locks).not.toContain('toggleBuild');
+    expect(locks.indexOf('builder.exit()')).toBeGreaterThan(-1);
+    expect(locks.indexOf('builder.exit()')).toBeLessThan(locks.indexOf('applyBar()'));
   });
   it('Leave match uses the arena panel\'s own leave path, and the panel exposes it', () => {
     expect(main).toMatch(/leaveMatchBtn[\s\S]{0,120}arenaPanel\.leave\(\)/);

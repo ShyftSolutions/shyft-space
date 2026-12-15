@@ -299,7 +299,7 @@ function applyBar(force = false) {
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
   const locked = arena.inMatch();
-  if (locked && builder.active) toggleBuild(); // before the bar changes: build mode leaves through its own exit
+  if (locked && builder.active) builder.exit(); // before the bar changes; the Build button's own handler refuses during a match, so build mode leaves through the builder's exit
   applyBar();
   const why = locked ? 'Not during a match' : '';
   buildBtn.disabled = locked;
