@@ -394,6 +394,15 @@ export interface TopBand {
   bottomReserve: number;
 }
 
+/**
+ * Where the call panel's left edge goes for a panel `width` wide, inside the bounds a pass found (callBoundLeft, callBoundRight) on a page
+ * `viewW` wide: the same answer topBand gives for that width. The panel's own resize observer uses it to centre the panel in the first
+ * frame its width changes, without waiting for a whole pass.
+ */
+export function callLeftNow(width: number, bounds: { left: number; right: number }, viewW: number): number {
+  return centreWithin(Math.min(Math.max(0, width), bounds.right - bounds.left), viewW, bounds.left, bounds.right);
+}
+
 /** Row 2 of the top band and everything that hangs from it: the pills, the call panel's room, the shared bottom reserve. Pure; no measurement here. */
 export function topBand(i: TopBandInput): TopBand {
   const pos = (n: number) => Math.max(0, n);
@@ -419,7 +428,7 @@ export function topBand(i: TopBandInput): TopBand {
     pillsLeft, pillsW, row2Top,
     callBoundLeft: b.left, callBoundRight: b.right, callMaxW,
     callMaxH: pos(i.viewH - row2Top - bottomReserve - HUD_GAP),
-    callLeft: centreWithin(callW, i.viewW, b.left, b.right),
+    callLeft: callLeftNow(callW, b, i.viewW),
     shareStageW: pos(Math.min(960, callMaxW - 20)),
     bottomReserve,
   };

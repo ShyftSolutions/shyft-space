@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BAR_H, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
+import { BAR_H, callLeftNow, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
 import { changedEntries } from '../../src/hudZones';
 import { HINT_ORDER, hintPriority, type HintId } from '../../src/hudText';
 
@@ -55,6 +55,50 @@ describe('the 2b pass settles in one step (topBand then centreZone, outputs fed 
       expect(first.row2Top).toBeGreaterThan(0);
     });
   }
+});
+
+describe('callLeftNow (the call panel is centred in the first frame its width changes)', () => {
+  for (const [w, people] of [[1024, 261], [1280, 206], [1440, 240]] as const) {
+    for (const callW of [0, 220, 466, 900, 5000]) {
+      it(`${w} px wide, panel ${callW} px: same left as the last pass would write`, () => {
+        const sides = { viewW: w, peopleW: people, peopleH: 200, card: { side: 'left' as const, w: 300, h: 160 }, sidePanelLeft: w - 16 - 340 };
+        const input = {
+          ...sides, viewH: 768, view: '3d' as const, mapW: 40, mapH: 30, switchW: 190, barH: BAR_H,
+          pillsW: 260, pillsH: 28, callW: 466, chatH: 130, bottomRightH: 120, bottomCentreH: 40,
+        };
+        const last = topBand(input); // the last pass: its bounds and the page width are what the observer keeps
+        const now = topBand({ ...input, callW }); // the next pass, were the panel this wide
+        expect(callLeftNow(callW, { left: last.callBoundLeft, right: last.callBoundRight }, w)).toBe(now.callLeft);
+      });
+    }
+  }
+});
+
+describe('the #callPanel observer in src/hudZones.ts', () => {
+  const zones = fs.readFileSync(path.resolve(__dirname, '../..', 'src/hudZones.ts'), 'utf8');
+  const start = zones.indexOf('function callPanelNow');
+  const body = start < 0 ? '' : zones.slice(start, zones.indexOf('\n}\n', start));
+  it('has its own function that writes only --hud-call-left, through written, then asks for a pass', () => {
+    expect(body).not.toBe('');
+    expect(body).toMatch(/callLeftNow\(/);
+    expect(body).toMatch(/changedEntries\(written, \{ '--hud-call-left': px\(/);
+    expect(body).toMatch(/scheduleHudLayout\(\)/);
+    expect(body).not.toMatch(/--hud-centre-top/);
+    expect(body.match(/--hud-[a-z-]+/g)).toEqual(['--hud-call-left']);
+  });
+  it('reads the width as the pass does, and does nothing without a last pass, a hidden panel or a hidden #hud', () => {
+    expect(body).toMatch(/getBoundingClientRect\(\)\.width/);
+    expect(body).toMatch(/!callBounds/);
+    expect(body).toMatch(/hud\.hidden|hud\?\.hidden|!hud/);
+    expect(body).toMatch(/panel\.hidden|!panel/);
+    expect(body).toMatch(/width <= 0|!\(width > 0\)|width === 0/);
+  });
+  it('is hooked to a ResizeObserver of its own on #callPanel', () => {
+    expect(zones).toMatch(/new ResizeObserver\(callPanelNow\)/);
+  });
+  it('the pass keeps the bounds it computed for that observer', () => {
+    expect(zones).toMatch(/callBounds = \{ left: band\.callBoundLeft, right: band\.callBoundRight, viewW \}/);
+  });
 });
 
 describe('hintPriority (one hint at a time on the hint line)', () => {

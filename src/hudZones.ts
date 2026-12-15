@@ -21,11 +21,14 @@
 //   pills zone       its height (the pills are single-line, so it does not follow the width written to it) sets where row 2 starts;
 //                    what the pills say is watched by a mutation observer that only asks for a pass when their text or visibility changed
 //   #callPanel       its size follows --hud-call-max-w / --hud-call-max-h, which never come from its own size; its own size only
-//                    moves --hud-call-left and --hud-centre-top
+//                    moves --hud-call-left and --hud-centre-top. Its width changes (a share starts, a tile joins) are also seen by an
+//                    observer of its own (callPanelNow), which writes --hud-call-left alone, from the bounds the last pass found, in the
+//                    same frame as the change, so the panel is never drawn one frame off centre; it then asks for the full pass, which
+//                    finds the same value and writes nothing more (--hud-centre-top still comes only from the pass)
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
 // Not watched, because its size follows what this file writes: the side slot. (The view switch is watched for its width; the small map's size comes from the world's size, which schedules a pass.) The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { BAR_H, HUD_GAP, centreZone, hudReserves, jamMaxH, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
+import { BAR_H, HUD_GAP, callLeftNow, centreZone, hudReserves, jamMaxH, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -69,6 +72,25 @@ function pillNatural(e: HTMLElement): number {
     scrollWidth: e.scrollWidth, border, parts,
     gap: parseFloat(style.columnGap) || 0, padding: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0),
   });
+}
+
+/** The call panel's bounds and the page width from the last pass (null until one has run): what its own observer centres within. */
+let callBounds: { left: number; right: number; viewW: number } | null = null;
+
+/**
+ * The call panel's own observer. The panel's left is written here, in the frame its width changed, from the last pass's bounds, so it
+ * is not drawn off centre until the next pass; the pass then writes the same value (same width read, same rounding) and nothing more.
+ * Does nothing before a first pass (the observer fires when it starts watching), for a hidden or 0-wide panel, or while the overlay is hidden.
+ */
+function callPanelNow() {
+  const hud = byId('hud');
+  const panel = byId('callPanel');
+  if (!callBounds || !hud || hud.hidden || !panel || panel.hidden) return;
+  const width = panel.getBoundingClientRect().width;
+  if (!(width > 0)) return;
+  const left = callLeftNow(width, callBounds, callBounds.viewW);
+  for (const [k, v] of changedEntries(written, { '--hud-call-left': px(left) })) document.documentElement.style.setProperty(k, v);
+  scheduleHudLayout();
 }
 
 /** The shift last written to each centre dialog (its left edge now minus this is where the style sheet's centring puts it). */
@@ -132,6 +154,7 @@ function pass() {
     pillsW: pillsNatural, pillsH: size(pillsZone).height, callW: size(byId('callPanel')).width,
     chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH,
   });
+  callBounds = { left: band.callBoundLeft, right: band.callBoundRight, viewW };
   const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, callH });
 
   // 3. Write, each value only when it changed.
@@ -187,6 +210,8 @@ export function initHudZones(d: HudZonesDeps) {
   for (const e of [zone('pills'), byId('callPanel')]) {
     if (e) ro.observe(e);
   }
+  const callEl = byId('callPanel');
+  if (callEl) new ResizeObserver(callPanelNow).observe(callEl);
   // What the pills say and which of them show change their natural width without changing the zone's size (it is given a width).
   // The observer asks for a pass only when that signature differs, so text written again with the same words costs nothing.
   const pills = zone('pills');
