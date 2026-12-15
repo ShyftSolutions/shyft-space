@@ -15,10 +15,11 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
+import { createStatusDevices } from './status-devices';
 import { session } from './session';
 import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
@@ -936,9 +937,27 @@ let devicesQueue: Promise<void> = Promise.resolve();
 
 /** The status we chose (not an automatic In a meeting): what a reconnect says again. */
 let myChosen: PlayerStatus = { kind: 'available' };
-/** The devices we had on when a status turned them off, so choosing a new status can bring them back. */
-let savedMic = false;
-let savedCam = false;
+const statusDevices = createStatusDevices({
+  wanted: () => ({ mic: wantMic, cam: wantCam }),
+  setWanted: (mic, cam) => {
+    wantMic = mic;
+    wantCam = cam;
+    devicesQueue = devicesQueue.then(applyDevices);
+  },
+  status: () => me.status,
+  reallyOn: () => media.local(),
+  announce: () => {
+    devicesQueue = devicesQueue.then(publishDevices); // after the status message, which the server needs first
+  },
+  closeAsk: () => dropNotice('status-devices'),
+  ask: (restore) =>
+    notice('Your status ended. Turn your mic and camera back on?', {
+      key: 'status-devices',
+      ttlMs: 15_000,
+      buttons: [{ label: 'Turn back on', onClick: restore }, { label: 'Dismiss', onClick: () => {} }],
+    }),
+  awayNotice: () => notice("Your mic and camera are off while you're away.", { key: 'status-devices', ttlMs: 4500 }),
+});
 
 /**
  * Takes a new status of ours into effect. A status that turns devices off (Do Not Disturb, the away ones) switches the mic and
@@ -951,34 +970,7 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   me.status = status;
   if (!status.auto) myChosen = status;
   micBtn.disabled = camBtn.disabled = isOff;
-  if (isOff && !wasOff) {
-    savedMic = wantMic;
-    savedCam = wantCam;
-    if (wantMic || wantCam) {
-      wantMic = false;
-      wantCam = false;
-      devicesQueue = devicesQueue.then(applyDevices);
-    }
-    if (status.kind !== 'dnd') notice("Your mic and camera are off while you're away.", { key: 'status-devices', ttlMs: 4500 });
-  } else if (!isOff && wasOff && (savedMic || savedCam)) {
-    const [mic, cam] = [savedMic, savedCam];
-    savedMic = savedCam = false;
-    const restore = () => {
-      wantMic = mic;
-      wantCam = cam;
-      devicesQueue = devicesQueue.then(applyDevices);
-    };
-    if (opts.byMe) restore();
-    else {
-      notice('Your status ended. Turn your mic and camera back on?', {
-        key: 'status-devices',
-        ttlMs: 15_000,
-        buttons: [{ label: 'Turn back on', onClick: restore }, { label: 'Dismiss', onClick: () => {} }],
-      });
-    }
-  } else if (!isOff && wasOff) {
-    savedMic = savedCam = false;
-  }
+  statusDevices(wasOff, status, opts);
   refreshStatusUi();
   lastPeopleKey = ''; // redraw the list with the new dot
   renderPeople();

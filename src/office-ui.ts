@@ -315,6 +315,11 @@ export function notice(text: string, opts: NoticeOpts = {}) {
   window.setTimeout(() => el.remove(), opts.ttlMs ?? 4000);
 }
 
+/** Remove the notices with this key (a lasting notice whose reason is gone). */
+export function dropNotice(key: string) {
+  $('notices').querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach((el) => el.remove());
+}
+
 // ------------------------------------------------------------------ desks
 
 /** A desk's label and highlight, as the top-down renderer draws it. */
