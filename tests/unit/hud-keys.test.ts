@@ -214,3 +214,15 @@ describe('src/main.ts and index.html: the Keys card in the side slot', () => {
     expect(fn).toMatch(/!== 'show'\) return;/);
   });
 });
+
+describe('FC1.4: Esc with the board open closes the side panel before the board', () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
+  it('closeTopRightPanel asks the panel manager, not the Admin and Status panels by name', () => {
+    const fn = main.slice(main.indexOf('function closeTopRightPanel'), main.indexOf('function closeTopRightPanel') + 200);
+    expect(fn).toMatch(/hudPanels\.closeOwner\(\)/);
+    expect(fn).not.toMatch(/adminPanel|statusPanel|\.click\(\)/);
+  });
+  it('the board\'s Esc runs it first and closes the board only when no panel closed', () => {
+    expect(main).toMatch(/!\(e\.key === 'Escape' && closeTopRightPanel\(\)\)\) pointingBoard\.escape\(\)/);
+  });
+});

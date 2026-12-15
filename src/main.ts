@@ -391,16 +391,9 @@ function hudOverlayOpen(): boolean {
   return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
 }
 
-/** Closes the Admin or Status panel when one is open (their own buttons toggle them; the first click on a hover-opened Status panel only pins it). */
+/** Closes the open side panel (Status, Admin, Pets, Arena, Keys; never build mode or Customize desk): it lies over the board, so it goes first. */
 function closeTopRightPanel(): boolean {
-  let closed = false;
-  for (const [panelId, btnId] of [['adminPanel', 'adminBtn'], ['statusPanel', 'statusBtn']] as const) {
-    for (let i = 0; i < 2 && !$(panelId).hidden; i++) {
-      $(btnId).click();
-      closed = true;
-    }
-  }
-  return closed;
+  return hudPanels.closeOwner();
 }
 
 window.addEventListener('keydown', (e) => {
@@ -422,7 +415,7 @@ window.addEventListener('keydown', (e) => {
     // While the board is open: Esc and P close it, M, C and V work as usual, and every other key is the board's (no walking, Tab moves focus inside it).
     const action = boardKey(e);
     if (action === 'close') {
-      // Esc closes the top-most thing first: a Status or Admin panel opened from the top right sits above the board.
+      // Esc closes the top-most thing first: a side panel (Status, Admin, Pets, Arena, Keys) sits above the board.
       if (!e.repeat && !(e.key === 'Escape' && closeTopRightPanel())) pointingBoard.escape();
       e.preventDefault();
       return;

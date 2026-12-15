@@ -174,6 +174,17 @@ export class HudPanels {
     return true;
   }
 
+  /**
+   * Esc while the Pointing board is open: closes whichever side panel is open (never build mode or Customize desk) and says so, so the first Esc
+   * closes the panel and only the next one the board. Focus is not moved (the board's own focus rules apply). False when none was closed.
+   */
+  closeOwner() {
+    const owner = this.state.side;
+    if (!owner || owner === 'builder' || owner === 'deskLook') return false;
+    this.close(owner);
+    return true;
+  }
+
   private sideChanged() {
     const owner = this.state.side;
     if (owner === this.lastOwner) return;

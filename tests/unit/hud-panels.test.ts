@@ -80,6 +80,27 @@ describe('the panel manager on the page', () => {
     expect(log).toEqual(['open builder', 'close builder', 'open keys', 'close keys']);
   });
 
+  it('FC1.4: Esc with the board open closes the open side panel first (Pets, Arena, Keys, Status, Admin) and only the panel; the next Esc finds none left', () => {
+    for (const id of ['pets', 'arena', 'keys', 'status', 'admin'] as const) {
+      const { p, log } = setup();
+      p.open(id);
+      expect(p.closeOwner(), id).toBe(true); // the first Esc: the panel closes, the caller leaves the board alone
+      expect(p.sideOwner(), id).toBeNull();
+      expect(log, id).toEqual([`open ${id}`, `close ${id}`]);
+      expect(p.closeOwner(), id).toBe(false); // the second Esc: nothing at the side, the board closes
+    }
+  });
+
+  it('FC1.4: build mode and Customize desk are never closed by that Esc (they hold the slot with unsaved changes)', () => {
+    for (const id of ['builder', 'deskLook'] as const) {
+      const { p, log } = setup();
+      p.open(id);
+      expect(p.closeOwner(), id).toBe(false);
+      expect(p.sideOwner(), id).toBe(id);
+      expect(log).toEqual([`open ${id}`]);
+    }
+  });
+
   it('a held Customize desk refuses another panel and a match, with a note', () => {
     const { p, log, notes } = setup();
     p.open('deskLook');
