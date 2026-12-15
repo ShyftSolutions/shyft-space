@@ -6,9 +6,9 @@
 
 ## Summary
 
-With one setting switched on, only people signed in with their Shyft (Authentik) account can open the office, and the server takes who they are from that sign-in, never from a message. Switched off (the default), the office is exactly today's.
+With one setting switched on, only people signed in with their Shyft account can open the office, and the server takes who they are from that sign-in, never from a message. Switched off (the default), the office is exactly today's.
 
-- One identity seam on the server: `SIGN_IN` unset or `off` creates nothing; `oidc` runs an OpenID Connect authorization-code flow with PKCE against Authentik (research R1, R2).
+- One identity seam on the server: `SIGN_IN` unset or `off` creates nothing; `oidc` runs an OpenID Connect authorization-code flow with PKCE against the company's provider (research R1, R2).
 - The sign-in is a signed cookie, not a server-side record, so restarts do not sign anyone out and no file is added to `data/` (R3).
 - The gates are in one place: the socket upgrade, and `/api/*`, `/sprites/*`, `/objects/*` (R5).
 - Shipped in two parts: **part 1 (server)** is built and is invisible with sign-in off; **part 2 (the page)** is the signed-out card, **Sign out**, the account-name default and the 401 and 4401 handling, and is not started.
@@ -17,7 +17,7 @@ With one setting switched on, only people signed in with their Shyft (Authentik)
 - **Pure rules**: `server/sign-in.ts` holds the settings parser, cookie sealing and opening, cookie names and `Set-Cookie` text, which paths are open, the `/api/me` answer, the account name and the one-day rule. No I/O, no clock of its own.
 - **Runtime**: `server/oidc.ts` is the only importer of `openid-client`; the server loads it with a dynamic import only when sign-in is on.
 - **Wiring**: `server/app.ts` (the gates, the identity at join, the sweep), `server/api.ts` (`/api/character`), `server/config.ts`, `server/index.ts`, `server/log-format.ts` (small, listed in Project Structure).
-- **Try it without Authentik**: `tools/fake-oidc.ts`, a pretend provider bound to `127.0.0.1`, used by the tests and by `npm run fake-issuer`.
+- **Try it without the company's provider**: `tools/fake-oidc.ts`, a pretend provider bound to `127.0.0.1`, used by the tests and by `npm run fake-issuer`.
 - **Part 2** (`src/sign-in.ts` and small edits to `src/main.ts`, `src/join.ts`, `src/net.ts`, `index.html`, `src/style.css`) only reads `/api/me` and the close code; it adds no message.
 
 ## Technical Context
@@ -26,7 +26,7 @@ With one setting switched on, only people signed in with their Shyft (Authentik)
 
 **Primary Dependencies**: existing (`ws`, Vite, Vitest) plus **`openid-client` 6.9.1**, pinned exactly, under `dependencies` (the image installs without dev packages). It brings `jose` and `oauth4webapi` by the same author. See Complexity Tracking. Cookie signing uses `node:crypto`.
 
-**Storage**: none new. No file or field in `data/`; `office-state.json` and every other format keep their shape (an Authentik user UUID passes the existing `isUuid`). Rollback is unsetting `SIGN_IN` or shipping the previous image.
+**Storage**: none new. No file or field in `data/`; `office-state.json` and every other format keep their shape (a user UUID from the provider passes the existing `isUuid`). Rollback is unsetting `SIGN_IN` or shipping the previous image.
 
 **Testing**:
 - Vitest unit, new: `tests/unit/sign-in.test.ts` (cookies, settings, paths, `/api/me`, names, the one-day rule) and `tests/unit/sign-in-config.test.ts` (settings, start line).
@@ -53,7 +53,7 @@ With one setting switched on, only people signed in with their Shyft (Authentik)
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-**Scope line.** The constitution lists "accounts and auth beyond a simple admin token" as out of scope until specified. **This spec is that specification.** It adds optional sign-in and no billing, roles or accounts of its own (the accounts live in Authentik). Paul's OK is pending, and the pull request stays a draft until then; nothing is switched on anywhere by this change.
+**Scope line.** The constitution lists "accounts and auth beyond a simple admin token" as out of scope until specified. **This spec is that specification.** It adds optional sign-in and no billing, roles or accounts of its own (the accounts live with the provider). Paul's OK is pending, and the pull request stays a draft until then; nothing is switched on anywhere by this change.
 
 | Principle | Check | Result |
 |---|---|---|
@@ -61,7 +61,7 @@ With one setting switched on, only people signed in with their Shyft (Authentik)
 | II. One world, many views | No change to the world model or either renderer. Sign-in happens before either view loads; once in, the top-down and first-person views behave as today. The card (part 2) shows before the views, so neither needs anything of its own. | Pass |
 | III. Server-authoritative presence and privacy | Strengthened. The server decides who a connection is, from a signed cookie, and ignores the page's id; a socket without an identity is closed. Every route that reaches data is behind the cookie; the origin check still runs first. Claims, emails and cookie values are never sent to another page or logged (scope has no `email`); inputs (names, cookies, settings) are clamped; sign-in routes are rate-limited per address; `sign-in-privacy.test.ts` covers no cookie / tampered / expired / signed-out cookie, a message that tries to change who you are, the route walk, and what is sent and logged. Camera and microphone are untouched. Residual, out of scope: colleagues see each other's account id (not a secret); hiding ids is its own follow-up. | Pass |
 | IV. Open sprite pipeline | No sprite, object or item format is added or changed. | N/A |
-| V. Simple to run, tested at the core | Off by default: `npm install && npm run dev` is unchanged, the library is never loaded and no timer runs while off; Authentik is optional configuration behind a seam. Rules are pure and unit-tested; each story has a quickstart scenario. One new dependency, justified below. | Pass, with one justified dependency |
+| V. Simple to run, tested at the core | Off by default: `npm install && npm run dev` is unchanged, the library is never loaded and no timer runs while off; the provider is optional configuration behind a seam. Rules are pure and unit-tested; each story has a quickstart scenario. One new dependency, justified below. | Pass, with one justified dependency |
 
 **Post-design re-check**: Pass. The design adds one HTTP route family (`/auth/*`), one answer (`/api/me`), one close code (4401) and one runtime dependency; no message, saved file or format changes.
 
@@ -114,7 +114,7 @@ tests/
 
 | Item | Why needed | Simpler alternative rejected because |
 |---|---|---|
-| New dependency `openid-client` 6.9.1 (MIT; `jose`, `oauth4webapi`) | One call checks state, nonce, PKCE, issuer, audience, expiry and signature; the company's own ExcaliDash uses it | Hand-written sign-in is about 150 lines of security code to own and review; `oauth4webapi` alone is lower level and easier to misuse. Pinned exactly, loaded only when sign-in is on (Principle V) |
+| New dependency `openid-client` 6.9.1 (MIT; `jose`, `oauth4webapi`) | One call checks state, nonce, PKCE, issuer, audience, expiry and signature; already used in another company app | Hand-written sign-in is about 150 lines of security code to own and review; `oauth4webapi` alone is lower level and easier to misuse. Pinned exactly, loaded only when sign-in is on (Principle V) |
 | A signed cookie instead of a stored session | A restart or release must not bounce every page through the provider and cut calls; no new file in `data/` | A memory store signs everyone out on each release; a file in `data/` is a new saved format. Cost: one person's sign-in cannot be cancelled early across a restart (see the spec's edge cases) |
 | A pretend provider in `tools/` | Tests and try ports need a provider without waiting for the real one | Mocking the library would not test the real flow; the tool binds `127.0.0.1`, is imported only by tests and is outside the image |
 | `http` issuer allowed on a loopback host only | The pretend provider is plain http | A test-only setting could be left on by mistake; deciding from the URL means the same rule serves tests and try ports and is useless in production |

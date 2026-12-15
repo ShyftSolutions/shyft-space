@@ -285,7 +285,7 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 Sign-in is **off** by default: anyone who can open the office's address walks in, and a "member" is a browser, as
 described under Admin. Nothing below changes that until you set `SIGN_IN=oidc`.
 
-With sign-in on, people sign in with their company account through an OpenID Connect provider (Authentik) before they
+With sign-in on, people sign in with their company account through an OpenID Connect provider before they
 can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
 `OIDC_CLIENT_SECRET` and `SESSION_SECRET`, plus `PUBLIC_URL`, which is required then.
 
@@ -308,7 +308,7 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
 - **Starting fresh.** Ids change when sign-in is switched on, so desks claimed before belong to the old browser ids. Use a
   fresh data volume when you switch it on.
 
-**Setting up the provider (Authentik).** Create an OAuth2/OpenID provider with a confidential client and:
+**Setting up the provider.** Create an OAuth2/OpenID provider with a confidential client and:
 
 - redirect URI `<PUBLIC_URL>/auth/callback`, matched strictly;
 - subject mode **based on the user's UUID** (any other mode is refused with a page saying so, and one log line);

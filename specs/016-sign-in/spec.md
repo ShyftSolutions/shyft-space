@@ -6,7 +6,7 @@
 
 **Status**: Part 1 (server) implemented as a draft PR, off by default; part 2 (the page) not started
 
-**Input**: "for the office we're gonna have to set it up so users sign in with Authentik" (the team's own identity provider). Today anyone who can open the office's address gets in, and a member is whatever id the browser says it is, so anyone who copies another member's id can act as them (desks, characters, pets).
+**Input**: the office has to be set up so people sign in with the team's own identity provider. Today anyone who can open the office's address gets in, and a member is whatever id the browser says it is, so anyone who copies another member's id can act as them (desks, characters, pets).
 
 ## Scope note: this is the specification the constitution asks for
 
@@ -24,13 +24,13 @@ The constitution lists "accounts and auth beyond a simple admin token" as **out 
 
 ### Session 2026-12-12
 
-- Q: How is the impersonation problem fixed? → A: By real sign-in through Authentik, not by a stop-gap.
+- Q: How is the impersonation problem fixed? → A: By real sign-in through the company's provider, not by a stop-gap.
 
 ### Session 2026-12-14
 
-- Q: Which way? → A: Authentik directly, now, with the office's own sign-in at its own address, behind a seam so the company portal's way can be added later (same Authentik user id).
+- Q: Which way? → A: The company's provider directly, now, with the office's own sign-in at its own address, behind a seam so the company portal's way can be added later (same provider user id).
 - Q: What happens to today's desks, characters and pets? → A: "all of it gets unassigned ... just been testing if it works right. so start fresh once we push to prod". No migration of test data.
-- Q: Who may sign in? → A: Anyone at Shyft: every Authentik user, no group check. No guests while sign-in is on. The shown name defaults to the account name and can be changed.
+- Q: Who may sign in? → A: Anyone at Shyft: every user the provider knows, no group check. No guests while sign-in is on. The shown name defaults to the account name and can be changed.
 
 ### Session 2026-12-15
 
@@ -145,7 +145,7 @@ When the connection closes because the sign-in ended, the page asks the server w
 
 ### Edge Cases
 
-- **Authentik is down** when the office starts: the office starts anyway; the first sign-in answers 503 "can't be reached" and the next tries again.
+- **The provider is down** when the office starts: the office starts anyway; the first sign-in answers 503 "can't be reached" and the next tries again.
 - **A person signs in as someone with no name claim**: they sign in as "Shyft colleague" and the log says once a minute to turn on "Include claims in id_token".
 - **A removed colleague**: disabling the account stops new sign-ins; to cut a connected page now, restart the office (every page must sign in again). The one-day rule bounds the rest.
 - **Two tabs of one person** share one member, as today.
@@ -207,9 +207,9 @@ When the connection closes because the sign-in ended, the page asks the server w
 ## Assumptions
 
 - **Gather parity (Principle I)**: Gather asks for an account to enter a space and fills the display name from it (inferred, not captured). Differences on purpose: no guests while sign-in is on, and admin stays the admin key rather than per-person roles. No Gather asset is used.
-- Anyone with a Shyft Authentik account may sign in; if outsiders ever exist in Authentik, a policy binding there fixes it with no code.
+- Anyone with a Shyft account may sign in; if outsiders ever get accounts at the provider, a policy there fixes it with no code.
 - The provider's subject mode is set to the user's UUID and it puts the claims in the id_token (the README says how).
 - The shown name is kept on the device as today; the account name is only the default on a new device.
 - Sign-out leaves the office only; it does not end the company account's session (that would also sign the person out of the company's other apps).
 - A close with the connection's own sign-in ending uses code 4401.
-- **Out of scope** (separate follow-ups): hiding other members' ids from pages (they are an account id, not a secret, and a copied id is useless while sign-in is on; changing the messages would break "off is today"); admins from a Shyft group or per-person roles; signing out of Authentik itself; a server-side session store or earlier revocation across restarts; refresh tokens; the company portal as a second identity source (the seam allows it); a hard limit during calls (asked: two pages left side by side count as a call; a suggested limit of 7 days awaits an answer); safety headers, socket limits and the admin key in the address fragment (day-one hardening).
+- **Out of scope** (separate follow-ups): hiding other members' ids from pages (they are an account id, not a secret, and a copied id is useless while sign-in is on; changing the messages would break "off is today"); admins from a Shyft group or per-person roles; signing out of the provider itself; a server-side session store or earlier revocation across restarts; refresh tokens; the company portal as a second identity source (the seam allows it); a hard limit during calls (asked: two pages left side by side count as a call; a suggested limit of 7 days awaits an answer); safety headers, socket limits and the admin key in the address fragment (day-one hardening).
