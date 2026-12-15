@@ -163,6 +163,14 @@ describe('src/main.ts asks keyTarget first', () => {
     expect(handler).toMatch(/viewSwitchKey\(e\.code\)/);
     expect(handler).not.toMatch(/e\.code === 'Tab' \|\| e\.code === 'KeyV'/);
   });
+  it('Tab never reaches setMode, and the view switch buttons name V as their key', () => {
+    const lines = handler.split('\n');
+    const at = lines.findIndex((l) => /setMode\(mode === '2d' \? '3d' : '2d'\)/.test(l));
+    expect(at).toBeGreaterThan(-1);
+    expect(lines.slice(Math.max(0, at - 2), at + 1).join('\n')).not.toMatch(/'Tab'/); // the condition above it is viewSwitchKey only
+    const html = fs.readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+    expect(html.match(/<button data-mode="[23]d"[^>]*aria-keyshortcuts="V"/g)).toHaveLength(2);
+  });
   it('drops the focus of an overlay control when the mouse gets locked', () => {
     expect(main).toMatch(/pointerlockchange[\s\S]{0,200}dropHudFocus/);
   });

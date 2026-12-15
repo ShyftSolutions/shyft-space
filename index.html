@@ -63,7 +63,10 @@
           <div id="deskHint" class="panel" hidden></div>
         </div>
         <div data-hud-zone="bottom-right">
-          <div id="keysCard" class="panel" role="region" aria-label="Keys" hidden></div>
+          <div id="keysCard" class="panel" role="region" aria-label="Keys" hidden>
+            <div class="kcHead"><b>Keys</b><button id="keysClose" type="button" aria-label="Close keys">&times;</button></div>
+            <dl id="keysRows"></dl>
+          </div>
         </div>
       </div>
       <!-- The dialogs (desk card, shop, board) and the lock hint share the free middle; only one shows at a time. -->
@@ -101,7 +104,7 @@
           <div class="grp">
             <button id="buildBtn" type="button" aria-expanded="false" aria-label="Build" aria-keyshortcuts="B" aria-controls="builderPanel" hidden></button>
             <button id="adminBtn" type="button" aria-expanded="false" aria-label="Office admin" aria-controls="adminPanel" hidden></button>
-            <button id="keysBtn" type="button" aria-expanded="false" aria-label="Keys" aria-controls="keysCard"></button>
+            <button id="keysBtn" type="button" aria-expanded="false" aria-label="Keys" aria-keyshortcuts="?" aria-controls="keysCard"></button>
           </div>
         </div>
       </div>

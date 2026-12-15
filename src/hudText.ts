@@ -88,6 +88,50 @@ export function keysCardFirstTime(stored: string | null): boolean {
   return stored !== KEYS_SEEN_VALUE;
 }
 
+/** One line of the keys card: the key or keys, and what they do. */
+export interface KeyRow {
+  keys: string[];
+  what: string;
+}
+
+/**
+ * The keys card's rows for the view you are in (`view` is the ViewMode: '2d' = the map) and, in an arena match, the match's own list. Tab is
+ * listed as moving between the buttons (it no longer switches the view; V does).
+ */
+export function keysCardRows(view: '2d' | '3d', inMatch: boolean): KeyRow[] {
+  const tail: KeyRow[] = [
+    { keys: ['Enter'], what: 'Chat' },
+    { keys: ['Tab'], what: 'Move between the buttons' },
+    { keys: ['Esc'], what: 'Close what is open' },
+  ];
+  if (inMatch) {
+    return [
+      { keys: ['WASD'], what: 'Move' },
+      { keys: ['Mouse'], what: 'Look' },
+      { keys: ['Click'], what: 'Fire' },
+      { keys: ['B'], what: 'Shop (buy phase)' },
+      { keys: ['K'], what: 'Hold for the scoreboard' },
+      { keys: ['V'], what: 'Overview' },
+      ...tail,
+      { keys: ['Leave match'], what: 'The red button in the bar leaves' },
+    ];
+  }
+  return [
+    { keys: ['WASD', 'Arrows'], what: 'Move' },
+    ...(view === '3d' ? [{ keys: ['Mouse'], what: 'Look around' }, { keys: ['←', '→'], what: 'Turn' }] : []),
+    { keys: ['Shift'], what: 'Run' },
+    { keys: ['Space'], what: 'Jump' },
+    { keys: ['V'], what: view === '2d' ? 'First person' : 'Map' },
+    ...(view === '2d' ? [{ keys: ['+', '-'], what: 'Zoom' }] : []),
+    { keys: ['M'], what: 'Microphone' },
+    { keys: ['C'], what: 'Camera' },
+    { keys: ['G'], what: 'Go to your desk' },
+    ...(view === '3d' ? [{ keys: ['F'], what: 'Desk menu' }] : [{ keys: ['Click'], what: 'A desk' }]),
+    { keys: ['X'], what: 'Pet or plant' },
+    ...tail,
+  ];
+}
+
 /** The three things that can stand on the hint line (one line over the middle of the bar). */
 export type HintId = 'deskHint' | 'deskCue' | 'lockHint';
 

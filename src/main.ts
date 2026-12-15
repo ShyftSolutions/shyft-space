@@ -47,7 +47,9 @@ import { hudPanels } from './hudPanels';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
-import { chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, type ChatLineKind } from './hudText';
+import {
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, keysCardFirstTime, keysCardRows, type ChatLineKind,
+} from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -396,6 +398,11 @@ window.addEventListener('keydown', (e) => {
     setChatOpen(true);
     return;
   }
+  if (e.key === '?' && !e.repeat) {
+    e.preventDefault();
+    setKeysCard(keysCard.hidden);
+    return;
+  }
   if ((e.code === 'KeyM' || e.code === 'KeyC') && !e.repeat) {
     toggleDevice(e.code === 'KeyM' ? 'mic' : 'cam');
     return;
@@ -715,7 +722,7 @@ camBtn.onclick = (e) => {
   toggleDevice('cam');
   blurAfterMouse(e);
 };
-// The Keys button opens the keys card above the bar (4.6 makes it the Keys card of the redesign: first-time, P, per-view text).
+// The Keys button (or ?) opens the keys card above the bar: the keys for the view you are in, shown by itself once per browser.
 const keysBtn = $<HTMLButtonElement>('keysBtn');
 const keysCard = $('keysCard');
 function setKeysCard(open: boolean) {
@@ -728,6 +735,19 @@ keysBtn.onclick = (e) => {
   setKeysCard(keysCard.hidden);
   blurAfterMouse(e);
 };
+$('keysClose').onclick = () => {
+  setKeysCard(false);
+  keysBtn.focus({ preventScroll: true }); // the card is gone, so the button that opens it is where focus belongs
+};
+/** The card opens by itself the first time this browser joins (Q9); the flag is written once it has been shown, so a reload does not show it again. */
+let keysAutoShown = false;
+function showKeysCardFirstTime() {
+  if (keysAutoShown) return;
+  keysAutoShown = true;
+  if (!keysCardFirstTime(readLocal(KEYS_SEEN_KEY))) return;
+  setKeysCard(true);
+  writeLocal(KEYS_SEEN_KEY, KEYS_SEEN_VALUE); // storage blocked: nothing is kept, so it shows on each load until closed
+}
 chatScopeBtn.onclick = () => {
   chatTo = chatTo === 'nearby' ? 'office' : 'nearby';
   updateChatScope();
@@ -1123,12 +1143,23 @@ function setMode(next: ViewMode) {
   sendState(true);
 }
 
+/** What the keys card shows now (view and match); the card is rewritten only when this changes. */
+let keysKey = '';
+
 function updateHints() {
-  keysCard.innerHTML = arena.inMatch()
-    ? '<b>WASD</b> move · <b>mouse</b> look · <b>click</b> fire · <b>B</b> shop (buy phase) · hold <b>K</b> scoreboard · <b>V</b> overview · <b>Enter</b> chat · Arena button to leave'
-    : mode === '2d'
-      ? '<b>WASD</b>/arrows move · <b>Shift</b> run · <b>Space</b> jump · <b>V</b> first person · <b>Enter</b> chat · <b>+/-</b> zoom · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · click a desk · <b>X</b> pet or plant'
-      : '<b>WASD</b> move · <b>mouse</b> look around · <b>←→</b> turn · <b>Shift</b> run · <b>Space</b> jump · <b>V</b> top-down · <b>Enter</b> chat · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · <b>F</b> desk menu · <b>X</b> pet or plant';
+  const inMatch = arena.inMatch();
+  const key = `${mode}|${inMatch}`;
+  if (key !== keysKey) {
+    keysKey = key;
+    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch).flatMap((r) => {
+      const dt = document.createElement('dt');
+      r.keys.forEach((k, i) => {
+        if (i) dt.append(document.createTextNode(' '));
+        dt.append(Object.assign(document.createElement('kbd'), { textContent: k }));
+      });
+      return [dt, Object.assign(document.createElement('dd'), { textContent: r.what })];
+    }));
+  }
   updateLockHint();
 }
 
@@ -1181,6 +1212,7 @@ function onMessage(msg: ServerMsg) {
       }
       if (msg.office) setOffice(msg.office);
       onWelcome();
+      showKeysCardFirstTime();
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();
       for (const p of msg.players) others.set(p.id, toPlayer(p));
