@@ -17,6 +17,8 @@ import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validate
 import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-share';
 import { blocksConversations, cleanStatus, devicesOff, shownStatus, STATUS_PRESETS, statusId, timeLeftText } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
+import { clientAddress, type TrustProxy } from './client-address';
+import { who } from './log-format';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
 import { Helper, type Drafter } from './helper';
@@ -108,6 +110,16 @@ export interface ServerOptions {
    * has no switch. The shared test helper turns this off, since most tests stand people where they need them with a jump.
    */
   moveSpeedCheck?: boolean;
+  /** The office's version, shown by `/health` (package.json `version` in production). Default `0.0.0`. */
+  version?: string;
+  /** The build's commit, shown by `/health` as `commit` (APP_REVISION). Default `unknown`. */
+  revision?: string;
+  /** TRUST_PROXY: the proxies whose X-Forwarded-For counts for the per-address limit. Default off (the peer address). */
+  trustProxy?: TrustProxy;
+  /** Character lookups per address and minute on the join screen. Default 300. */
+  characterIpPerMinute?: number;
+  /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
+  logNames?: boolean;
 }
 
 export interface RunningServer {
@@ -140,6 +152,8 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** On close, how long pages get to answer the goodbye before they are cut (well inside the 10 s the process allows). */
+const CLOSE_GRACE_MS = 2000;
 /** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
 const frameBytes = (raw: RawData) =>
   Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw instanceof ArrayBuffer ? raw.byteLength : raw.length;
@@ -275,6 +289,29 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const ice = opts.ice ?? [{ urls: 'stun:stun.l.google.com:19302' }];
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
+  const startedAt = Date.now();
+  const logNames = opts.logNames ?? true;
+  /** Set as the first step of close(): the office is stopping and takes no new work. */
+  let draining = false;
+
+  /**
+   * `/health` (the process answers) and `/ready` (it takes new people; 503 once it is stopping), for the container
+   * platform's probes. Read from memory only, never cached.
+   */
+  function serveProbe(name: 'health' | 'ready', req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD' }).end();
+      return;
+    }
+    const body =
+      name === 'health'
+        ? { ok: true, version: opts.version ?? '0.0.0', commit: opts.revision ?? 'unknown', uptime_s: Math.floor((Date.now() - startedAt) / 1000) }
+        : draining
+          ? { ok: false, draining: true }
+          : { ok: true };
+    res.writeHead(name === 'ready' && draining ? 503 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
+  }
 
   /** Serves the sprite index, valid sheets, the guide template and the format doc. Nothing else. */
   function serveSprites(name: string, res: http.ServerResponse) {
@@ -324,9 +361,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(400).end(); // malformed percent-encoding
       return;
     }
+    // Before every other route: the page fallback below answers any path.
+    if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
     if (urlPath.startsWith('/api/')) {
+      // While stopping, reads still answer; a change would come after the last save and be lost.
+      if (draining && req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: 'restarting' }));
+        return;
+      }
       void handleApi(req, res, new URL(req.url ?? '/', 'http://x'), apiContext);
       return;
     }
@@ -354,6 +398,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const allowedOrigins = opts.allowedOrigins ?? [];
   const refusedOrigins = new Set<string>();
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
+    if (draining) return done(false, 503); // the office is stopping: the page reconnects to the next process
     const origin = info.req.headers.origin;
     const host = info.req.headers.host;
     if (originAllowed(origin, host, allowedOrigins)) return done(true);
@@ -454,7 +499,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     id: `item:${i.id}`, name: i.def.name, group: i.def.group, ...(i.def.season ? { season: i.def.season } : {}), kind: i.def.kind, by: i.by.name, version: i.version,
   }));
   const canBuild = (c: Conn) => !c.p.memberId.startsWith('eph-') && (c.isAdmin || office.buildingEnabled);
+  const trustProxy = opts.trustProxy ?? null;
   const apiContext: ApiContext = {
+    clientAddress: (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy),
+    characterIpPerMinute: opts.characterIpPerMinute ?? 300,
     layouts,
     objects,
     objectsChanged: () => {
@@ -489,6 +537,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     publishCooldownMs: opts.publishCooldownMs ?? 2000,
     draftCooldownMs: opts.draftCooldownMs ?? 500,
     pointingImport: (playerId, rows) => pointing.importRows(playerId, rows),
+    stopping: () => draining,
   };
   const shares = new ShareRegistry();
   const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {
@@ -776,6 +825,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     ws.on('error', (err) => console.warn('socket error:', err.message));
 
     ws.on('message', (raw) => {
+      if (draining) return; // after the last save nothing is applied or answered
       let msg: ClientMsg;
       try {
         msg = JSON.parse(String(raw));
@@ -936,7 +986,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       send(ws, arena.summary());
       syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
       syncPointing(c);
-      console.log(`+ ${p.name} (${conns.size} online)`);
+      console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
       return;
     }
     if (!conn) return;
@@ -945,7 +995,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     // Over its limit a message is dropped without a reply, as the limited kinds always were.
     const limit = typeof msg.t === 'string' && Object.hasOwn(FLOOD_LIMIT, msg.t) ? FLOOD_LIMIT[msg.t] : 'other';
     if (limit && !within(limit, me.id)) {
-      if (floodLog.ready(`${limit}:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "${limit}" messages; extra ones are dropped`);
+      if (floodLog.ready(`${limit}:${me.id}`)) console.log(`rate limit: ${who(me, logNames)} sent too many "${limit}" messages; extra ones are dropped`);
       return;
     }
 
@@ -1394,7 +1444,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // Call setup only travels between people who are currently linked.
       if (rawLength > MAX_RTC_BYTES) return;
       const rtcFlood = () => {
-        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${JSON.stringify(me.name)} (${me.id}) sent too many "rtc" messages; extra ones are dropped`);
+        if (floodLog.ready(`rtc:${me.id}`)) console.log(`rate limit: ${who(me, logNames)} sent too many "rtc" messages; extra ones are dropped`);
       };
       if (!within('rtc', me.id, rawLength)) return rtcFlood();
       if (typeof msg.to !== 'string' || !links.hasLink(me.id, msg.to)) return;
@@ -1472,7 +1522,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     broadcast({ t: 'leave', id: c.p.id });
     broadcastOffice();
     links.update();
-    console.log(`- ${c.p.name} (${conns.size} online)`);
+    console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
   }
 
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
@@ -1487,6 +1537,44 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }), opts.pingMs ?? 5000);
   pinger.unref();
+
+  /**
+   * Stops the office. From the first line it takes no new work: new sockets and API writes get 503, socket messages
+   * are dropped, so nothing is confirmed that the save below does not keep. Then the saves, in the order they always
+   * ran; then every page gets close code 1012 (it reconnects to the next process); after at most 2 s the pages that did
+   * not answer are cut, and so is any HTTP request still open (an item-helper draft waiting on its service).
+   */
+  let closing: Promise<void> | undefined;
+  async function shutDown(): Promise<void> {
+    draining = true;
+    links.stop();
+    store?.flush(false); // the last attempt
+    clearInterval(pinger);
+    clearInterval(pruner);
+    clearInterval(arenaTimer);
+    clearInterval(jamTimer);
+    pointing.close(); // the last saves (later ones are ignored), then the clock stops
+    clearInterval(pointingTimer);
+    clearInterval(seasonTimer);
+    clearInterval(moveLogTimer);
+    logMoveRefused(true);
+    const open = [...wss.clients];
+    for (const ws of open) ws.close(1012, 'office restarting');
+    await new Promise<void>((resolve) => {
+      const grace = setTimeout(resolve, CLOSE_GRACE_MS);
+      const check = () => {
+        if (open.every((ws) => ws.readyState === WebSocket.CLOSED)) {
+          clearTimeout(grace);
+          resolve();
+        }
+      };
+      for (const ws of open) ws.once('close', check);
+      check();
+    });
+    for (const ws of wss.clients) ws.terminate();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => wss.close(() => server.close(() => resolve())));
+  }
 
   return new Promise((resolve, reject) => {
     // The WebSocket server re-emits the HTTP server's errors (listen failures included) and would throw
@@ -1509,22 +1597,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         linkStats: () => links.stats(),
         moveStats: () => ({ ...moveRefused }),
         pointingStats: () => pointing.stats(),
-        close: () =>
-          new Promise<void>((done) => {
-            links.stop();
-            store?.flush(false); // the last attempt
-            clearInterval(pinger);
-            clearInterval(pruner);
-            clearInterval(arenaTimer);
-            clearInterval(jamTimer);
-            pointing.close(); // the last saves (later ones are ignored), then the clock stops
-            clearInterval(pointingTimer);
-            clearInterval(seasonTimer);
-            clearInterval(moveLogTimer);
-            logMoveRefused(true);
-            for (const ws of wss.clients) ws.terminate();
-            wss.close(() => server.close(() => done()));
-          }),
+        close: () => (closing ??= shutDown()),
       });
     });
   });

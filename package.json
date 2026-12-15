@@ -16,7 +16,8 @@
     "objects:check": "tsx tools/object-check.ts",
     "items:template": "tsx tools/item-template.ts",
     "items:check": "tsx tools/item-check.ts",
-    "finishes:sheet": "tsx tools/finishes-sheet.ts"
+    "finishes:sheet": "tsx tools/finishes-sheet.ts",
+    "docker:smoke": "tsx tools/docker-smoke.ts"
   },
   "dependencies": {
     "tsx": "^4.20.0",
