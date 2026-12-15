@@ -70,11 +70,13 @@ export class Net {
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return; // given up before it opened
       this.retryMs = 500;
       ws.send(JSON.stringify(this.join));
       this.onStatus(true);
     };
     ws.onmessage = (e) => {
+      if (this.ws !== ws) return; // a socket the page has given up delivers nothing more
       let msg: ServerMsg;
       try {
         msg = JSON.parse(e.data);

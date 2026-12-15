@@ -152,6 +152,29 @@ describe('Net.drop and Net.checkNow', () => {
     expect(FakeWebSocket.instances.length).toBe(count + 1);
   });
 
+  it('after drop, a message on the old socket does not reach onMessage', () => {
+    const net = new Net({ random: () => 1 });
+    const got: ServerMsg[] = [];
+    net.onMessage = (m) => got.push(m);
+    connected(net);
+    const first = last();
+    net.drop();
+    first.onmessage!(msg('late'));
+    expect(got).toHaveLength(0);
+  });
+
+  it('after drop, a late onopen on the old socket sends nothing and does not report online', () => {
+    const net = new Net({ random: () => 1 });
+    const status = connected(net);
+    const first = last();
+    net.drop();
+    status.length = 0;
+    const sentBefore = first.sent.length;
+    first.onopen!();
+    expect(first.sent.length).toBe(sentBefore);
+    expect(status).toEqual([]);
+  });
+
   it('drop with no socket does nothing', () => {
     const net = new Net();
     const status: boolean[] = [];

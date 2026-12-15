@@ -82,4 +82,15 @@ describe('RejoinQuiet', () => {
     expect(q.isReturning('A', 2000)).toBe(false);
     expect(q.isReturning('B', 2000)).toBe(true);
   });
+
+  it('a name from a loss long ago is dropped when a new loss comes after the window has passed', () => {
+    const q = new RejoinQuiet();
+    const h = 3 * 3600_000;
+    q.lost(['ben'], 0);
+    q.back(1000);
+    q.lost(['ana'], h);
+    q.back(h + 1000);
+    expect(q.isReturning('ben', h + 5000)).toBe(false);
+    expect(q.isReturning('ana', h + 5000)).toBe(true);
+  });
 });

@@ -10,7 +10,9 @@ export class RejoinQuiet {
   private until: number | null = null;
 
   /** The connection was lost with these people in the room. May be called again with nobody (failed retries). */
-  lost(ids: Iterable<string>, _now: number) {
+  lost(ids: Iterable<string>, now: number) {
+    // names from an earlier loss whose window has passed no longer count as returning
+    if (this.until !== null && now >= this.until) this.ids.clear();
     for (const id of ids) this.ids.add(id);
     this.until = null;
   }
