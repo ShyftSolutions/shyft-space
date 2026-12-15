@@ -1,9 +1,9 @@
 // Whether two drafts of the office mean the same thing. Used to skip an undo step for a stroke that changed nothing and to
-// tell a builder there is nothing to publish. Order and spelling that carry no meaning are ignored: the order of objects,
-// rooms, pods, rectangles and allowed members, where a paint sits in the paint table, how a region is cut into rectangles,
-// and a field that is absent versus set to its default. The server still decides what a publish really is.
+// tell a builder there is nothing to publish. Order and spelling that carry no meaning are ignored: the order of rooms, pods,
+// rectangles and allowed members, where a paint sits in the paint table, how a region is cut into rectangles,
+// and a field that is absent versus set to its default. The order of objects is kept: floor art is drawn in list order. The server still decides what a publish really is.
 import { paintIndex, UNPAINTED } from '../../shared/finishes';
-import type { Layout, Rect } from '../../shared/layout';
+import type { Layout, PlacedObject, Pod, Rect, Room } from '../../shared/layout';
 import { DEFAULT_THEME } from '../../shared/themes';
 
 const byId = <T extends { id: string }>(list: readonly T[]) => [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -27,6 +27,18 @@ function tilesOf(rects: readonly Rect[]): string {
   return [...set].sort().join(';');
 }
 
+// Every field of the four types, named once. A field added to one of them later makes these fail `npm run typecheck`, here,
+// so `canonical` below is taught about it instead of the new field being ignored (a change to it would then look like no change).
+export const LAYOUT_FIELDS: Record<keyof Required<Layout>, true> = {
+  w: true, h: true, floor: true, walls: true, objects: true, rooms: true, pods: true, spawn: true, theme: true,
+  paints: true, floorPaint: true, wallPaint: true, seasonal: true, daylight: true,
+};
+export const OBJECT_FIELDS: Record<keyof Required<PlacedObject>, true> = { id: true, kind: true, x: true, y: true, rot: true, v: true, on: true, at: true, wall: true };
+export const ROOM_FIELDS: Record<keyof Required<Room>, true> = {
+  id: true, name: true, private: true, rects: true, capacity: true, restricted: true, allowed: true, highlight: true, jam: true, pointing: true, style: true,
+};
+export const POD_FIELDS: Record<keyof Required<Pod>, true> = { id: true, name: true, rects: true, mode: true };
+
 /** A text that is the same for two layouts that mean the same thing. */
 function canonical(l: Layout): string {
   return JSON.stringify({
@@ -39,7 +51,7 @@ function canonical(l: Layout): string {
     theme: l.theme ?? DEFAULT_THEME,
     seasonal: l.seasonal === true,
     daylight: l.daylight === true,
-    objects: byId(l.objects).map((o) => [o.id, o.kind, o.x, o.y, o.rot, o.v ?? null, o.on ?? null, o.at ?? null, o.wall ?? null]),
+    objects: l.objects.map((o) => [o.id, o.kind, o.x, o.y, o.rot, o.v ?? null, o.on ?? null, o.at ?? null, o.wall ?? null]),
     rooms: byId(l.rooms).map((r) => [r.id, r.name, r.private, tilesOf(r.rects), r.capacity ?? null, r.restricted, [...r.allowed].sort(), r.highlight, r.jam === true, r.pointing === true, r.style?.theme ?? null]),
     pods: byId(l.pods).map((p) => [p.id, p.name, p.mode, tilesOf(p.rects)]),
   });

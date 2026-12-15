@@ -113,10 +113,17 @@ describe('publishing with nothing changed', () => {
     expect(nothingToPublish(office(7), 7, o.layout, true)).toBe(false);
   });
 
+  it('counts objects in another order as a change, because floor art is drawn in list order', () => {
+    const o = office(3);
+    const draft = cloneLayout(o.layout);
+    draft.objects.reverse();
+    expect(sameLayout(o.layout, draft)).toBe(false);
+    expect(nothingToPublish(o, 3, draft, false)).toBe(false);
+  });
+
   it('ignores order and fields that mean the same', () => {
     const o = office(3, withPaint(withPaint(withObject(withObject(emptyLayout(), { id: 'a', kind: 'desk', x: 4, y: 4, rot: 0 }), { id: 'b', kind: 'desk', x: 6, y: 6, rot: 0 }), [[2, 2]], 'grass', 'floor'), [[3, 3]], 'sand', 'floor'));
     const draft = cloneLayout(o.layout);
-    draft.objects.reverse();
     draft.paints = [...draft.paints!].reverse();
     draft.floorPaint = [...draft.floorPaint!].map((ch) => (ch === ' ' ? ch : ch === '!' ? '"' : '!')).join('');
     draft.theme = 'warm-studio';
