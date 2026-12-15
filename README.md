@@ -369,7 +369,8 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
 
 Everything the office saves is in its data folder (`DATA_DIR`; `data/` in the repository, `/data` in the image): desk
 claims, rooms and settings (`office-state.json`), the published office and its drafts (`layout.json`), custom objects
-(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`).
+(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`). Saved characters
+are inside `office-state.json`.
 
 **Make a copy.** It is safe while the office runs: every file is written beside itself and renamed into place, so each
 file copied is whole.
@@ -382,9 +383,10 @@ npm run backup -- --to /path/to/backups --keep 7
 This makes `/path/to/backups/office-<YYYYMMDDTHHMMSSZ>/` with the data folder's files and a `MANIFEST.json` (the time,
 the version, the commit, and each file's size and sha256). The manifest is written last: a folder without one is an
 unfinished copy. `--keep 7` then removes the oldest finished copies beyond the newest 7 and nothing else. `--from <folder>`
-copies another data folder than `DATA_DIR`. The copy leaves out a save that is half-way (`*.tmp`) and files the office set
-aside as unreadable. A `--to` inside the data folder is refused, except `<data folder>/backups`, which is then left out
-of the copy. Each step prints one line; the command ends 0, or 1 with one line saying what went wrong.
+copies another data folder than `DATA_DIR`. The copy leaves out a save that is half-way (`*.tmp`), a top-level
+`lost+found`, and files the office set aside as unreadable, so those are not in a copy. `<data folder>/backups` is always
+left out of the copy; it is also the only `--to` inside the data folder that is allowed (folders are compared as they
+really are, symlinks followed). Each step prints one line; the command ends 0, or 1 with one line saying what went wrong.
 
 **Check a copy.** This proves a copy can be started from:
 
@@ -394,7 +396,10 @@ npm run backup -- --check /path/to/backups/office-20261215T015500Z
 
 It checks every file against the manifest, starts the office from a throwaway copy in the temp folder on a free port, asks
 `/health`, looks for a file the office could not read or set aside while starting, then stops it and removes the
-throwaway copy. The copy itself is only read. It prints `PASS` or `FAIL` lines naming the file, and ends 0 or 1.
+throwaway copy, also when it is stopped with Ctrl+C. The copy itself is only read. It prints `PASS` or `FAIL` lines
+naming the file, and ends 0 or 1. It needs a writable temp folder (`TMPDIR`): in a read-only container give it one
+(`--tmpfs /tmp` on `docker run`) or check a copy of the copy outside the container. A copy made at the very moment a
+custom object was removed can fail the check on that object; make a new copy.
 
 **Go back to a copy.**
 
@@ -413,7 +418,26 @@ throwaway copy. The copy itself is only read. It prints `PASS` or `FAIL` lines n
 
 **In a container.** `docker exec office npm run backup -- --to /data/backups --keep 7` keeps copies on the data volume
 itself. That protects against a bad change (a broken office published, desks lost), not against losing the disk: also
-snapshot or copy the volume somewhere else, as for any other disk.
+snapshot or copy the volume somewhere else, as for any other disk. Copies on the data volume use up to (keep + 1) times
+the data, since a new copy is made before the oldest is removed: size the volume for it, or point `--to` at another disk.
+
+To go back to a copy kept on the named volume (`-v office-data:/data`), stop the office and run a one-off container on
+the same volume. It moves everything except `backups` into a dated `before-restore-<time>` folder, copies the chosen copy
+in and removes its manifest; the copies in `/data/backups` stay where they are:
+
+```sh
+docker stop office
+docker run --rm -v office-data:/data -e COPY=office-20261215T015500Z --entrypoint sh shyft-office -c '
+  set -e; cd /data
+  aside=before-restore-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$aside"
+  for f in *; do case "$f" in backups|before-restore-*) ;; *) mv "$f" "$aside/" ;; esac; done
+  cp -a "backups/$COPY/." .
+  rm MANIFEST.json'
+docker start office
+```
+
+Read the start line, and once the office runs well remove the `before-restore-<time>` folder (otherwise the next copies
+carry it too).
 
 ## How it's put together
 
