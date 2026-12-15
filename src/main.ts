@@ -1725,6 +1725,8 @@ async function start() {
   const perfChoice = perfDecision(location.search, location.hash, readLocal(PERF_KEY));
   if (perfChoice.store !== 'keep') writeLocal(PERF_KEY, perfChoice.store === 'on' ? '1' : null);
   const perf = perfChoice.on ? createPerfHud() : null;
+  // Before the join card: the admin key is out of the address (and its history entry) from page load.
+  const admin = takeAdminKey();
   await loadUiFont();
   resize();
   window.addEventListener('resize', resize);
@@ -1763,7 +1765,6 @@ async function start() {
     }
     renderPeople();
   };
-  const admin = takeAdminKey();
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {
