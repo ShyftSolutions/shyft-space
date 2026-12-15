@@ -19,6 +19,7 @@
     "finishes:sheet": "tsx tools/finishes-sheet.ts",
     "docker:smoke": "tsx tools/docker-smoke.ts",
     "fake-issuer": "tsx tools/fake-oidc.ts",
+    "fake-portal": "tsx tools/fake-portal.ts",
     "backup": "node --import tsx server/backup.ts"
   },
   "dependencies": {
