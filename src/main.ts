@@ -377,10 +377,16 @@ function hudFocusKind(): HudFocus {
   if (el.closest('#people')) return 'people';
   return 'none';
 }
+/** A control this code focused on a key press (the Map button after the small map's Enter or Space): it counts as keyboard focus even where focus() leaves no :focus-visible. */
+let keyboardFocused: HTMLElement | null = null;
+window.addEventListener('pointerdown', () => {
+  keyboardFocused = null; // a click puts focus where the mouse is: that is no keyboard focus
+}, true);
 /** The focus got there by the keyboard (Tab...): the browser calls that :focus-visible; a click that left focus on a button does not. */
 function hudFocusFromKeyboard(): boolean {
   const el = document.activeElement;
-  return el instanceof HTMLElement && el.matches(':focus-visible');
+  if (keyboardFocused && el !== keyboardFocused) keyboardFocused = null; // focus moved on
+  return el instanceof HTMLElement && (el === keyboardFocused || el.matches(':focus-visible'));
 }
 /** Takes the focus off an overlay control, so the keys are the game's again. */
 function dropHudFocus() {
@@ -802,8 +808,17 @@ minimapEl.addEventListener('click', () => setMode('2d'));
 minimapEl.addEventListener('keydown', (e) => {
   if (e.code !== 'Enter' && e.code !== 'Space' && e.code !== 'NumpadEnter') return;
   e.preventDefault();
+  e.stopPropagation(); // used up here, not the game's (chat, jump)
   setMode('2d');
+  focusMapButton();
 });
+/** The small map has gone: keyboard focus goes to the Map button of the view switch, so a held key or the next Tab goes on from there. */
+function focusMapButton() {
+  const btn = document.querySelector<HTMLButtonElement>('#viewToggle [data-mode="2d"]');
+  if (!btn) return;
+  btn.focus();
+  keyboardFocused = btn; // counted as keyboard focus: Enter and Space stay the button's
+}
 micBtn.onclick = (e) => {
   toggleDevice('mic');
   blurAfterMouse(e);

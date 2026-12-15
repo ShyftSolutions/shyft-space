@@ -177,6 +177,38 @@ describe('src/main.ts asks keyTarget first', () => {
   });
 });
 
+// FC3.7 (quickstart K2): Enter or Space on the small map opens the map view and does nothing else.
+describe('src/main.ts: the small map uses up its Enter and Space and hands the focus to the Map button', () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
+  const start = main.indexOf("minimapEl.addEventListener('keydown'");
+  const handler = main.slice(start, main.indexOf('\n});', start));
+  const focusFn = main.slice(main.indexOf('function hudFocusFromKeyboard'), main.indexOf('/** Takes the focus off an overlay control'));
+
+  it('stops the key there, so the window handler never sees it as the game\'s (no chat, no jump)', () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(handler).toMatch(/preventDefault\(\)/);
+    expect(handler).toMatch(/stopPropagation\(\)/);
+  });
+  it('opens the map view, then focuses the Map button of the view switch', () => {
+    expect(handler.indexOf("setMode('2d')")).toBeGreaterThan(-1);
+    expect(handler).toMatch(/setMode\('2d'\);[\s\S]*focusMapButton\(\)/);
+    expect(main).toMatch(/function focusMapButton\(\)[\s\S]{0,300}#viewToggle \[data-mode="2d"\][\s\S]{0,200}\.focus\(\)/);
+  });
+  it('counts that focus as keyboard focus, so Enter and Space stay the button\'s; a mouse press clears it', () => {
+    expect(main).toMatch(/function focusMapButton\(\)[\s\S]{0,500}keyboardFocused = /);
+    expect(focusFn).toMatch(/el === keyboardFocused/);
+    expect(focusFn).toMatch(/:focus-visible/);
+    expect(main).toMatch(/addEventListener\('pointerdown', \(\) => \{\s*keyboardFocused = null/);
+  });
+  it('a click on the small map stays as it is: it opens the map view and leaves the focus to the game', () => {
+    expect(main).toMatch(/minimapEl\.addEventListener\('click', \(\) => setMode\('2d'\)\);/);
+  });
+  it('with the Map button focused, Enter and Space are the control\'s and walking keys are still the game\'s', () => {
+    for (const key of ['Space', 'Enter', 'NumpadEnter']) expect(target({ key, focus: 'switch', focusFromKeyboard: true })).toBe('control');
+    for (const key of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'KeyM', 'KeyV']) expect(target({ key, focus: 'switch', focusFromKeyboard: true })).toBe('game');
+  });
+});
+
 // FC1.1: the Keys card is a side panel (src/hudSlots.ts `keys`), so its automatic first show goes through the panel manager (N1).
 describe('keysCardFirstShow: the automatic first show of the Keys card (Q9) in the side slot', () => {
   it('shows it the first time in this browser (nothing stored, or storage blocked)', () => {
