@@ -1152,3 +1152,6 @@ body.building #pointingCue { display: none; }
 /* The card for a sign-in that has ended (src/signed-out.ts): over everything, in both views. It uses the join card's look. */
 #signedOut { position: fixed; inset: 0; z-index: var(--z-full); display: grid; place-items: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
 #signedOut p { margin: 0; text-align: center; color: var(--text); }
+
+/* Behind a portal the account gives the name: no name field, from the first frame on (before the page's script has run). */
+html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display: none; }

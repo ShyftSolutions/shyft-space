@@ -324,6 +324,19 @@ describe('the notice before the sign-in ends', () => {
 });
 
 describe('page start', () => {
+  it('keeps Enter from loading the page again until the join card is ready', async () => {
+    const form: { onsubmit: ((e: { preventDefault(): void }) => void) | null } = { onsubmit: null };
+    vi.spyOn(document, 'getElementById').mockImplementation((id) => (id === 'joinForm' ? (form as unknown as HTMLElement) : null));
+    const { s } = session([IN()]);
+    const started = s.start();
+    const preventDefault = vi.fn();
+    form.onsubmit!({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    await started;
+    form.onsubmit!({ preventDefault }); // the card still loads its pictures: it puts its own handler in when it is done
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
   it('resolves with the person once signed in', async () => {
     const { s } = session([IN(MIN)]);
     await expect(s.start()).resolves.toEqual({ memberId: 'm-1', name: 'Alex', endsInMs: MIN });

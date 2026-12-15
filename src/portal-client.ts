@@ -73,6 +73,9 @@ export class PortalSession {
    * never resolves. While the office cannot be reached it says "Connecting…" and asks again with the socket's backoff.
    */
   async start(random: () => number = Math.random): Promise<Me> {
+    // Until the join card is ready (it sets its own handler), Enter or its button would load the page again.
+    const form = document.getElementById('joinForm') as HTMLFormElement | null;
+    if (form) form.onsubmit = (e) => e.preventDefault();
     let step = 500;
     for (;;) {
       const probe = await this.ask();
