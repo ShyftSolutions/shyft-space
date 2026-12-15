@@ -298,7 +298,7 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
 | `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
 | `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
-| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
+| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`, and an open page is sent a new one every half of that time; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
 | `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
@@ -358,9 +358,14 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   ```
 
   Every page that connects then gets its own login (a name made of its expiry and a random tag, never a person's name or
-  id) that stops working `TURN_TTL_S` after the page connected (24 hours by default). A page left open longer needs a
-  reload before it can start a new call through the relay; a restart of the office reconnects every page and renews them
-  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
+  id) that stops working `TURN_TTL_S` after it was made (24 hours by default). Every half of that time the office sends
+  each open page a new one, so a page left open can still start calls through the relay without a reload. A running call
+  is not restarted for this; if it has to reconnect later, it uses the new login. coturn's code checks the expiry when a
+  relay session starts, so a running call should outlive the login it began with (read in the code of 4.6.1, not tried
+  on a running relay). Another relay may check again during a call: a call running through it then drops when the login
+  it is using runs out, and should reconnect by itself with the new one (some seconds, up to about half a minute).
+  Whenever a page reconnects (the office restarted, the computer slept, the network changed) it also gets a new login.
+  Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
