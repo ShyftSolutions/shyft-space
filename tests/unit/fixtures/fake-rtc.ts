@@ -19,6 +19,11 @@
  * - An answer from a connection that no longer exists is applied like any other, and counted (`stats.staleAnswers`): the
  *   fake heals most stale traffic by itself (its renegotiation after an answer repairs a wrong remote description), so
  *   the count is what pins "an old connection's answer must not reach a new one".
+ * - `setConfiguration(c)` throws `InvalidStateError` once closed, else stores `c` and fires nothing by itself (no
+ *   `negotiationneeded`, no state change), as measured in Chrome 156. When the ICE servers changed after a first local
+ *   description, the next offer carries new creds, as if `restartIce()` had been called (`restartRequested`, not counted in
+ *   `stats.restartIce`). `gatherings` records the servers in force each time a description starts gathering for creds not
+ *   gathered before: a gathering already begun keeps the login it began with.
  * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
  *
  * What it cannot show: Chrome's slot matching (`slotOf`), real ICE, SDP. Quickstart scenarios 2 to 5 (a share that the other
@@ -179,6 +184,8 @@ export class FakePc {
   /** Candidates that arrived, as `<pcId>:<creds>` of the sender. */
   received = new Set<string>();
   readonly transceivers: FakeTransceiver[] = [];
+  /** The ICE servers in force at the start of each gathering for creds not gathered before. */
+  readonly gatherings: { creds: number; iceServers: RTCIceServer[] }[] = [];
 
   onnegotiationneeded: (() => void) | null = null;
   onicecandidate: ((e: { candidate: RTCIceCandidateInit }) => void) | null = null;
@@ -193,8 +200,12 @@ export class FakePc {
   private ownSlotsNegotiated = false;
   private remoteRestarted = false;
   private gotTracks = false;
+  private config: { iceServers: RTCIceServer[] };
+  private hadLocal = false;
+  private gathered = new Set<number>();
 
-  constructor(_config?: unknown) {
+  constructor(config?: { iceServers?: RTCIceServer[] }) {
+    this.config = { iceServers: config?.iceServers ?? [] };
     FakePc.stats.created++;
     FakePc.net.pcs.push(this);
   }
@@ -209,6 +220,19 @@ export class FakePc {
 
   getTransceivers() {
     return this.transceivers;
+  }
+
+  getConfiguration() {
+    return this.config;
+  }
+
+  setConfiguration(c: { iceServers?: RTCIceServer[] }) {
+    if (this.closed) throw invalidState('closed');
+    const iceServers = c.iceServers ?? [];
+    const changed = JSON.stringify(iceServers) !== JSON.stringify(this.config.iceServers);
+    this.config = { iceServers };
+    // After a first local description a change of servers makes the next offer restart ICE; nothing fires by itself.
+    if (changed && this.hadLocal) this.restartRequested = true;
   }
 
   /** Descriptions are applied one after the other, as the browser's operations chain does. */
@@ -336,6 +360,11 @@ export class FakePc {
   }
 
   private emitCandidates() {
+    this.hadLocal = true;
+    if (!this.gathered.has(this.creds)) {
+      this.gathered.add(this.creds);
+      this.gatherings.push({ creds: this.creds, iceServers: this.config.iceServers });
+    }
     const frag = `${this.id}:${this.creds}`;
     setTimeout(() => {
       if (this.closed) return;
