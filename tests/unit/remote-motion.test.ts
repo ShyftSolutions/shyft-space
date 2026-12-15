@@ -9,6 +9,7 @@ import {
   hysteresisDir,
   pushSample,
   sampleAt,
+  steadyClock,
   type Motion,
   type MotionOut,
 } from '../../src/remote-motion';
@@ -160,6 +161,45 @@ describe('remote-motion: smooth shown positions', () => {
     expect(o.x).toBeGreaterThan(1);
     expect(o.x).toBeLessThan(3.5);
     expect(o.speed).toBeCloseTo(WALK_SPEED * RUN_MULT);
+  });
+});
+
+describe('steadyClock', () => {
+  const frameMs = 1000 / 60;
+
+  it('frames that start 0-6 ms late still show an even walk', () => {
+    const rand = rng(9);
+    const arrivals = walkArrivals(WALK_SPEED, 8, 1000 / 15, 7, 15, rand);
+    const run = (steady: boolean) => {
+      const late = rng(5);
+      const m = createMotion();
+      const o = out();
+      const xs: number[] = [];
+      let next = 0, clock = 0;
+      for (let f = 0; f < 440; f++) {
+        const now = f * frameMs + late() * 6; // the moment the frame's code runs, not the moment it is shown
+        while (next < arrivals.length && arrivals[next].at <= now) {
+          const s = arrivals[next++];
+          pushSample(m, s.at, s.x, s.y, 0, true);
+        }
+        clock = steadyClock(clock, frameMs, now);
+        if (sampleAt(m, (steady ? clock : now) - DELAY_MS, o)) xs.push(o.x);
+      }
+      return variance(frameSpeeds(xs, frameMs).slice(60));
+    };
+    expect(run(false)).toBeGreaterThan(0.1); // the plain clock: speeds swing by about a third
+    expect(run(true)).toBeLessThan(0.01);
+  });
+
+  it('follows the real time: at once after a pause or a long frame, slowly for a small difference', () => {
+    expect(steadyClock(1000, 16, 5000)).toBe(5000);
+    expect(steadyClock(1000, 50, 1066)).toBe(1066); // a frame of 50 ms is cut short by the game loop, so it says nothing
+    const near = steadyClock(1000, 16, 1026);
+    expect(near).toBeGreaterThan(1016);
+    expect(near).toBeLessThan(1018);
+    let clock = 0;
+    for (let f = 1; f <= 300; f++) clock = steadyClock(clock, frameMs, f * frameMs + 10);
+    expect(Math.abs(clock - (300 * frameMs + 10))).toBeLessThan(0.1);
   });
 });
 

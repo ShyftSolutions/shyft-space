@@ -64,6 +64,23 @@ export function createMotion(): Motion {
   };
 }
 
+/** A frame's time differs from the steady clock by more than this (ms) only after a pause. */
+const CLOCK_SNAP_MS = 50;
+const CLOCK_GAIN = 0.05;
+
+/**
+ * The time to show other people at, for a frame `dtMs` after the last one. Frames are shown at an even rhythm, but their
+ * code starts a few ms late, each time differently; reading the clock there (`now`) makes an even walk step unevenly.
+ * So the time moves on by the frame's length and only drifts towards `now`. After a pause it is `now` at once, and also
+ * for a frame of 50 ms or more, whose length the game loop cuts off.
+ */
+export function steadyClock(prev: number, dtMs: number, now: number): number {
+  const next = prev + dtMs;
+  const off = now - next;
+  if (dtMs >= CLOCK_SNAP_MS || Math.abs(off) > CLOCK_SNAP_MS) return now;
+  return next + off * CLOCK_GAIN;
+}
+
 const slot = (m: Motion, i: number) => (m.head + i) % RING_SIZE;
 
 /** When the movement towards sample `i + 1` starts: its own time, or one send interval before the next one if they stood still in between. */
