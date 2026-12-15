@@ -8,10 +8,17 @@
  * in-between files themselves, and files a store set aside as unreadable, are left out. `MANIFEST.json` is written
  * last: a folder without one is an unfinished copy, never counted or removed by `--keep`.
  *
+ *   npm run backup -- --check <folder>/office-<stamp>
+ *
+ * Checks a copy: every file against its manifest, then starts the office from a throwaway copy of it (the server's own
+ * start function, a free port), asks `/health`, looks at what it logged while starting for a file it could not read or
+ * set aside, stops it and removes the throwaway copy. The copy itself is only read.
+ *
  * Prints one plain line per step and ends 0, or one line saying what went wrong and ends 1. Never prints file contents.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readConfig } from './config';
@@ -241,6 +248,95 @@ export function verifyCopy(dir: string): Verified {
   return { ok: problems.length === 0, files: manifest.files.length, problems };
 }
 
+/** What the stores log when they cannot read a file, skip one, or set one aside while the office starts. */
+const SET_ASIDE_RE = /unreadable|could not be read|could not read|moved to|a copy is kept|skipped|newer version/i;
+
+export interface CheckOptions {
+  log: (line: string) => void;
+  version?: string;
+  revision?: string;
+}
+
+export interface CheckResult {
+  ok: boolean;
+  /** One plain line per failed step. */
+  failures: string[];
+}
+
+/** A log line fit to repeat: the first argument only, cut before any quoted text (a parse error quotes the file). */
+function plainLine(args: unknown[], throwaway: string): string {
+  const first = typeof args[0] === 'string' ? args[0] : String(args[0]);
+  return first.split('"')[0].split(throwaway).join('<copy>').trim().slice(0, 200);
+}
+
+/**
+ * Proves a copy can be started from. The office runs on a throwaway copy in the system's temp folder, on a free port,
+ * and is always stopped and the throwaway copy removed, also when a step fails.
+ */
+export async function checkCopy(dir: string, opts: CheckOptions): Promise<CheckResult> {
+  const { log } = opts;
+  const failures: string[] = [];
+  const fail = (step: string, why: string) => {
+    failures.push(`${step}: ${why}`);
+    log(`FAIL ${step}: ${why}`);
+  };
+
+  const copy = path.resolve(dir);
+  let verified: Verified;
+  try {
+    verified = verifyCopy(copy);
+  } catch (err) {
+    fail('files', (err as Error).message);
+    return { ok: false, failures };
+  }
+  if (!verified.ok) {
+    for (const p of verified.problems) fail('files', p);
+    log('SKIP start: the files do not match the manifest');
+    return { ok: false, failures };
+  }
+  log(`PASS files: ${verified.files} files match ${MANIFEST}`);
+
+  const throwaway = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-check-'));
+  const data = path.join(throwaway, 'data');
+  const heard: unknown[][] = [];
+  const { warn, error } = console;
+  let server: { port: number; close(): Promise<void> } | undefined;
+  try {
+    fs.cpSync(copy, data, { recursive: true, filter: (src) => src !== path.join(copy, MANIFEST) });
+    const { startServer } = await import('./app');
+    console.warn = (...args: unknown[]) => void heard.push(args);
+    console.error = (...args: unknown[]) => void heard.push(args);
+    try {
+      server = await startServer({ port: 0, dataDir: data, version: opts.version, revision: opts.revision });
+    } finally {
+      console.warn = warn;
+      console.error = error;
+    }
+    log(`PASS start: the office started from a throwaway copy on port ${server.port}`);
+
+    const res = await fetch(`http://127.0.0.1:${server.port}/health`);
+    const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
+    if (res.status === 200 && body?.ok === true) log('PASS health: /health answered ok');
+    else fail('health', `/health answered ${res.status}`);
+
+    const asides = heard.map((args) => plainLine(args, data)).filter((line) => SET_ASIDE_RE.test(line));
+    if (asides.length === 0) log('PASS start-up log: no file was unreadable or set aside');
+    else for (const line of asides) fail('start-up log', line);
+  } catch (err) {
+    fail('start', plainLine([(err as Error).message], data));
+  } finally {
+    console.warn = warn;
+    console.error = error;
+    try {
+      await server?.close();
+    } catch (err) {
+      fail('stop', plainLine([(err as Error).message], data));
+    }
+    fs.rmSync(throwaway, { recursive: true, force: true });
+  }
+  return { ok: failures.length === 0, failures };
+}
+
 /** The repository (or image) folder: package.json is here. */
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -258,7 +354,7 @@ export interface MainOptions {
   now?: () => Date;
 }
 
-const USAGE = 'usage: npm run backup -- --to <folder> [--from <data folder>] [--keep <n>]';
+const USAGE = 'usage: npm run backup -- --to <folder> [--from <data folder>] [--keep <n>], or --check <copy folder>';
 
 /** Reads `--name value` pairs; anything else is an error line. */
 function parseArgs(argv: string[], known: string[]): Record<string, string> {
@@ -278,7 +374,15 @@ function parseArgs(argv: string[], known: string[]): Record<string, string> {
 export async function main(argv: string[], opts: MainOptions): Promise<number> {
   const { log } = opts;
   try {
-    const args = parseArgs(argv, ['to', 'from', 'keep']);
+    const args = parseArgs(argv, ['to', 'from', 'keep', 'check']);
+    if (args.check !== undefined) {
+      if (Object.keys(args).length > 1) throw new BackupError(`--check takes no other option; ${USAGE}`);
+      const read = readConfig({ APP_REVISION: opts.env.APP_REVISION }, ROOT);
+      const revision = read.ok ? read.config.revision : undefined;
+      const result = await checkCopy(args.check, { log, version: appVersion(), revision });
+      log(result.ok ? `Check passed: ${path.resolve(args.check)} can be started from` : `Check failed: ${path.resolve(args.check)}`);
+      return result.ok ? 0 : 1;
+    }
     if (args.to === undefined) throw new BackupError(`--to is required; ${USAGE}`);
     let keep: number | undefined;
     if (args.keep !== undefined) {
