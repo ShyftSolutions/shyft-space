@@ -15,7 +15,7 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
@@ -687,6 +687,12 @@ const statusDevices = createStatusDevices({
     wantCam = cam;
     devicesQueue = devicesQueue.then(applyDevices);
   },
+  status: () => me.status,
+  reallyOn: () => media.local(),
+  announce: () => {
+    devicesQueue = devicesQueue.then(publishDevices); // after the status message, which the server needs first
+  },
+  closeAsk: () => dropNotice('status-devices'),
   ask: (restore) =>
     notice('Your status ended. Turn your mic and camera back on?', {
       key: 'status-devices',
