@@ -421,14 +421,21 @@ export function showDeskCue(text: string | null, customize: (() => void) | null 
   cueCustomize = customize;
 }
 
+/** What the "press F" hint says now ("" while it is hidden); the page is written only when this changes. */
+let hintShown = '';
+
 /** Shows or hides the "press F" hint. */
 export function showDeskHint(deskId: string | null) {
-  const el = $('deskHint');
-  el.hidden = !deskId;
+  let text = '';
   if (deskId) {
     const owner = office?.desks.find((d) => d.id === deskId)?.owner;
-    el.textContent = owner ? `Press F: ${owner.name}'s desk` : 'Press F: free desk';
+    text = owner ? `Press F: ${owner.name}'s desk` : 'Press F: free desk';
   }
+  if (text === hintShown) return;
+  hintShown = text;
+  const el = $('deskHint');
+  el.hidden = !text;
+  if (text) el.textContent = text;
 }
 
 /** The "Desk" button and G key: go to your desk, or claim one if you have none. */

@@ -48,7 +48,7 @@ import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMe
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import {
-  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, keysCardFirstTime, keysCardRows, type ChatLineKind,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstTime, keysCardRows, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -1163,9 +1163,25 @@ function updateHints() {
   updateLockHint();
 }
 
-/** "Click to look around" shows in first person until the mouse is captured, but never under a centre dialog. */
+// The hint line holds one hint at a time (src/hudText.ts hintPriority): the desk hint, the cue for your own desk, or "Click to look around".
+// Each caller says whether its hint wants to show; applyHints shows the winner and hides the others (each write only when it changed).
+let wantDeskId: string | null = null;
+let wantCue: { text: string | null; customize: (() => void) | null } = { text: null, customize: null };
+let wantLook = false;
+function applyHints() {
+  const winner = hintPriority({ deskHint: !!wantDeskId, deskCue: !!wantCue.text, lockHint: wantLook });
+  showDeskHint(winner === 'deskHint' ? wantDeskId : null);
+  if (winner === 'deskCue') showDeskCue(wantCue.text, wantCue.customize);
+  else showDeskCue(null);
+  const lock = $('lockHint');
+  const hide = winner !== 'lockHint';
+  if (lock.hidden !== hide) lock.hidden = hide;
+}
+
+/** "Click to look around" wants to show in first person until the mouse is captured, but never under a centre dialog. */
 function updateLockHint() {
-  $('lockHint').hidden = !(mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre());
+  wantLook = mode === '3d' && document.pointerLockElement !== canvas && !hudPanels.anyCentre();
+  applyHints();
 }
 hudPanels.notify = (text) => notice(text, { key: 'hud-hold', ttlMs: 3000 });
 hudPanels.onCentreChange = () => updateLockHint();
@@ -1559,7 +1575,7 @@ function renderZone() {
     renderer2d.labelAvoid = avoid;
   }
   updateArea(priv);
-  showDeskHint(mode === '3d' && !deskCardOpen() ? facedDesk() : null);
+  wantDeskId = mode === '3d' && !deskCardOpen() ? facedDesk() : null;
   updateLockHint();
   if (!measure) return;
   placeJamCard();
@@ -1757,7 +1773,12 @@ function render(now: number) {
   const { highlight, view } = deskPresenceNow(me, now);
   // Members decorate their own desk, also while building is off; guests have no desk to decorate.
   // A stable handler (not a new closure per frame), so the cue and the heading button are written only when something changed.
-  showDeskCue(view ? null : deskCueText(highlight), highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null); // once the desk view is open its heading says "Your desk"
+  const cueText = view ? null : deskCueText(highlight); // once the desk view is open its heading says "Your desk"
+  const cueCustomize = highlight?.mine && !me.memberId.startsWith('eph-') ? openDeskLook : null;
+  if (cueText !== wantCue.text || cueCustomize !== wantCue.customize) {
+    wantCue = { text: cueText, customize: cueCustomize };
+    applyHints();
+  }
   callPanel.setCustomize(view && view === myDeskId() && !me.memberId.startsWith('eph-') ? openDeskLook : null);
   const room = roomViewNow(me, now);
   if (view !== deskView || room !== roomView) {

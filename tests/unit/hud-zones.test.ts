@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BAR_H, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
 import { changedEntries } from '../../src/hudZones';
@@ -77,5 +79,30 @@ describe('hintPriority (one hint at a time on the hint line)', () => {
       if (m === 0) expect(r).toBeNull();
       else expect(wanted[r as HintId]).toBe(true); // r is not null here (m > 0)
     }
+  });
+});
+
+// The hint line in the page: src/main.ts asks hintPriority for the one hint to show; src/office-ui.ts writes the desk hint only when it changed.
+describe('the hint line in src/main.ts and src/office-ui.ts', () => {
+  const root = path.resolve(__dirname, '../..');
+  const main = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
+  const ui = fs.readFileSync(path.join(root, 'src/office-ui.ts'), 'utf8');
+
+  it('shows the hint hintPriority picks from the three that want to, and hides the other two', () => {
+    expect(main).toMatch(/hintPriority\(\{ deskHint: !!wantDeskId, deskCue: !!wantCue\.text, lockHint: wantLook \}\)/);
+    expect(main).toMatch(/showDeskHint\(winner === 'deskHint' \? wantDeskId : null\)/);
+    expect(main).toMatch(/winner === 'deskCue'/);
+    expect(main).toMatch(/hidden !== \(winner !== 'lockHint'\)|const hide = winner !== 'lockHint'/);
+  });
+  it('the three callers only say what they want; none of them shows or hides a hint itself', () => {
+    expect(main).not.toMatch(/showDeskHint\(mode === '3d'/);
+    expect(main).not.toMatch(/\$\('lockHint'\)\.hidden = !\(/);
+    expect(main).not.toMatch(/ showDeskCue\(view \?/);
+    expect(main).toMatch(/wantDeskId = mode === '3d' && !deskCardOpen\(\) \? facedDesk\(\) : null/);
+    expect(main).toMatch(/wantLook = mode === '3d'/);
+    expect(main).toMatch(/wantCue = /);
+  });
+  it('writes the desk hint to the page only when its words change', () => {
+    expect(ui).toMatch(/if \(text === hintShown\) return;/);
   });
 });
