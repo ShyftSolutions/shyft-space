@@ -7,6 +7,17 @@ export class Net {
   private ws: WebSocket | null = null;
   private join: ClientMsg | null = null;
   private retryMs = 500;
+  private handlerFailures = 0;
+  private readonly random: () => number;
+
+  constructor(opts: { random?: () => number } = {}) {
+    this.random = opts.random ?? Math.random;
+  }
+
+  /** How many message handler calls have thrown (the socket keeps going). */
+  get handlerErrors(): number {
+    return this.handlerFailures;
+  }
 
   connect(join: ClientMsg) {
     this.join = join;
@@ -27,17 +38,25 @@ export class Net {
       this.onStatus(true);
     };
     ws.onmessage = (e) => {
+      let msg: ServerMsg;
       try {
-        this.onMessage(JSON.parse(e.data));
+        msg = JSON.parse(e.data);
       } catch {
-        // ignore malformed frames
+        return; // ignore malformed frames
+      }
+      try {
+        this.onMessage(msg);
+      } catch (err) {
+        this.handlerFailures++;
+        console.error('net: handler failed for', msg?.t, err);
       }
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.onStatus(false);
-      setTimeout(() => this.open(), this.retryMs);
+      // wait a random part (half to all) of the step so many clients don't reconnect together
+      setTimeout(() => this.open(), this.retryMs * (0.5 + 0.5 * this.random()));
       this.retryMs = Math.min(this.retryMs * 2, 10000);
     };
   }
