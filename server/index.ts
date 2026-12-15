@@ -56,6 +56,8 @@ try {
     turn: config.turn,
     trustProxy: config.trustProxy,
     logNames: config.logNames,
+    publicUrl: config.publicUrl,
+    frameAncestors: config.frameAncestors,
     version,
     revision: config.revision,
     // The item helper is only available when an admin has set ITEM_AI_KEY (see README, Furnishing the office).

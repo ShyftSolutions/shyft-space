@@ -41,6 +41,7 @@ import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
 import { StateStore, loadState, refuseNewerState } from './store';
 import { loadCharacter } from './characters';
 import { Cooldown, RateWindow, type Limit } from './rate';
+import { safetyHeaders } from './safety-headers';
 import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
 import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
@@ -126,6 +127,10 @@ export interface ServerOptions {
   characterIpPerMinute?: number;
   /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
   logNames?: boolean;
+  /** PUBLIC_URL: when it is https, every answer also carries HSTS (server/safety-headers.ts). */
+  publicUrl?: string;
+  /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame. Default none. */
+  frameAncestors?: string[];
 }
 
 export interface RunningServer {
@@ -363,8 +368,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' }).end(bytes);
   }
 
+  const safety = Object.entries(safetyHeaders({ publicUrl: opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
+
   // Serves the built client in production; during development Vite serves it.
   const server = http.createServer((req, res) => {
+    // First, so every answer has them: files, the API, the probes and errors alike.
+    for (const [name, value] of safety) res.setHeader(name, value);
     // One bad request must never take the office down for everyone.
     try {
       serveHttp(req, res);
