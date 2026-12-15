@@ -51,6 +51,42 @@ describe('placeMapLabel (the room label on the map)', () => {
     const r = placeMapLabel({ ...label, bottom: 330 }, page, [panel], 64);
     expect(r.bottom).toBeLessThanOrEqual(panel.y);
   });
+
+  describe('steps sideways around a side panel or the chat (the aside list)', () => {
+    const clear = (r: { cx: number; bottom: number }, l: { w: number; h: number }, boxes: readonly { x: number; y: number; w: number; h: number }[]) =>
+      boxes.every((b) => r.cx - l.w / 2 >= b.x + b.w || r.cx + l.w / 2 <= b.x || r.bottom <= b.y || r.bottom - l.h >= b.y + b.h);
+    it('(a) moves left of Keys, under the call panel, at 1280x720', () => {
+      const l = { cx: 832.5, bottom: 120, w: 215, h: 25 };
+      const call = { x: 511, y: 68, w: 258, h: 145.8 }, keys = { x: 904.9, y: 68, w: 359.1, h: 375 };
+      const r = placeMapLabel(l, { w: 1280, h: 720 }, [call], 64, 8, [keys]);
+      expect(r.bottom).toBeCloseTo(242.8, 5);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(900.9 + 1e-9);
+      expect(clear(r, l, [call, keys])).toBe(true);
+    });
+    it('(b) moves left of Keys at 900x700', () => {
+      const l = { cx: 448, bottom: 120, w: 216, h: 25 };
+      const call = { x: 258, y: 68, w: 259.3, h: 145.8 }, keys = { x: 524.9, y: 68, w: 359.1, h: 375 };
+      const r = placeMapLabel(l, { w: 900, h: 700 }, [call], 64, 8, [keys]);
+      expect(r.cx + l.w / 2).toBeLessThanOrEqual(520.9 + 1e-9);
+      expect(clear(r, l, [call, keys])).toBe(true);
+    });
+    it('(c) moves right of the chat at 1280x600', () => {
+      const l = { cx: 448.5, bottom: 120, w: 219, h: 25 };
+      const call = { x: 251, y: 68, w: 779.2, h: 218 }, chat = { x: 16, y: 301.8, w: 420, h: 218.3 };
+      const r = placeMapLabel(l, { w: 1280, h: 600 }, [call], 64, 8, [chat]);
+      expect(r.cx - l.w / 2).toBeGreaterThanOrEqual(chat.x + chat.w);
+      expect(clear(r, l, [call, chat])).toBe(true);
+    });
+    it('(d) keeps the up/down result when no sideways spot is free', () => {
+      const l = { cx: 448, bottom: 120, w: 216, h: 25 };
+      const call = { x: 258, y: 68, w: 259.3, h: 145.8 }, wall = { x: 0, y: 0, w: 900, h: 700 };
+      expect(placeMapLabel(l, { w: 900, h: 700 }, [call], 64, 8, [wall])).toEqual(placeMapLabel(l, { w: 900, h: 700 }, [call], 64));
+    });
+    it('leaves the result alone when the aside list is empty or not in the way', () => {
+      const away = { x: 1000, y: 500, w: 100, h: 100 };
+      expect(placeMapLabel(label, page, [], 64, 8, [away])).toEqual({ cx: 700, bottom: 90 });
+    });
+  });
 });
 
 describe('jamCardSide (the music card against desks)', () => {

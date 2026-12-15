@@ -400,6 +400,8 @@ export class Renderer2D {
   areaLabel: string | null = null;
   /** Page boxes (CSS pixels) the room label keeps clear of, such as the call panel. */
   labelAvoid: readonly Box[] = [];
+  /** Boxes the room label only steps sideways around: the side panel and the chat (main.ts measures them). */
+  labelAside: readonly Box[] = [];
   /** The box (CSS pixels) the room label was last drawn in, or null when none is drawn; read by `?uicheck`. */
   mapLabelBox: Box | null = null;
   /** Claimed desks to label and highlight. */
@@ -702,7 +704,7 @@ export class Renderer2D {
       const [x0, y0, x1] = zone.rects[0];
       // Kept on the page, under the top bar and out from under the call panel.
       const { w: lw, h: lh } = nameTagBox(ctx, this.areaLabel, 22, false);
-      const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64);
+      const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64, 8, this.labelAside);
       drawNameTag(ctx, this.areaLabel, at.cx, at.bottom, 22);
       this.mapLabelBox = { x: Math.round(at.cx - lw / 2), y: Math.round(at.bottom - lh), w: lw, h: lh };
     } else this.mapLabelBox = null;

@@ -1667,7 +1667,7 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle', 'minimap']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'placeChip', 'people', 'bar', 'viewToggle', 'minimap', 'chat']) observer.observe($(id));
   // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
   for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
 }
@@ -1683,6 +1683,9 @@ function layoutKey(): string {
     $('callPanel').hidden, jam.hidden, jam.hidden ? '' : jam.matches(':hover, :focus-within'),
     ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
     cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
+    // What the zones pass last wrote to place the pills and the call panel (inline values, read without a layout): a move that changes no size.
+    ['--hud-call-left', '--hud-call-max-w', '--hud-call-max-h', '--hud-row2-top', '--hud-pills-left', '--hud-pills-w']
+      .map((k) => document.documentElement.style.getPropertyValue(k)).join(),
   ].join('|');
 }
 
@@ -1710,6 +1713,13 @@ function renderZone() {
       if (b && b.width > 0 && b.height > 0) avoid.push({ x: b.left, y: b.top, w: b.width, h: b.height });
     }
     renderer2d.labelAvoid = avoid;
+    // The side panels' slot and the open chat: the label steps sideways around these instead of moving up or down.
+    const aside: { x: number; y: number; w: number; h: number }[] = [];
+    for (const el of [document.querySelector<HTMLElement>('[data-hud-zone="side"]'), document.getElementById('chat')]) {
+      const b = el && !el.hidden ? el.getBoundingClientRect() : null;
+      if (b && b.width > 0 && b.height > 0) aside.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+    }
+    renderer2d.labelAside = aside;
   }
   updateArea(priv);
   wantDeskId = mode === '3d' && !deskCardOpen() ? facedDesk() : null;
