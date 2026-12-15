@@ -35,6 +35,12 @@ export type FrameAncestorsResult = { ok: true; origins: string[] } | { ok: false
 const ORIGIN = /^https?:\/\/[^/?#@*\s,'"]+$/i;
 
 /**
+ * What may go into the header: the normalised origin holds host characters only (a name, an IPv4 or a bracketed IPv6
+ * address) and an optional port.
+ */
+const PLAIN_ORIGIN = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?$/;
+
+/**
  * The FRAME_ANCESTORS setting: web origins separated by spaces, each `http://` or `https://`, a host and an optional
  * port (no path, query, fragment, wildcard or user name). Unset or empty = none (the office itself only). An entry is
  * never repeated in the error, only its place in the list (it could hold a password).
@@ -51,7 +57,7 @@ export function parseFrameAncestors(value: string | undefined): FrameAncestorsRe
         url = undefined;
       }
     }
-    if (!url || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    if (!url || url.username || url.password || url.pathname !== '/' || url.search || url.hash || !PLAIN_ORIGIN.test(url.origin)) {
       return {
         ok: false,
         error: `FRAME_ANCESTORS entry ${i + 1} is not a plain web origin: each must be http:// or https://, a host and an optional port, such as https://portal.example (no path, query, wildcard or user name), separated by spaces`,

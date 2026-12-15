@@ -41,6 +41,13 @@ describe('FRAME_ANCESTORS', () => {
     });
   });
 
+  it('accepts an IPv6 origin and a non-ASCII host, normalised', () => {
+    expect(parseFrameAncestors('http://[::1]:8080 https://b\u00fccher.example')).toEqual({
+      ok: true,
+      origins: ['http://[::1]:8080', 'https://xn--bcher-kva.example'],
+    });
+  });
+
   const bad = [
     'portal.example',
     'ftp://portal.example',
@@ -55,6 +62,12 @@ describe('FRAME_ANCESTORS', () => {
     '*',
     'https://portal.example,https://other.example',
     'https://ok.example nonsense',
+    'https://portal.example;script-src',
+    'https://portal.example;',
+    'https://a;b.example',
+    'https://por_tal.example',
+    'https://portal.example$',
+    'https://portal.example!',
   ];
   for (const value of bad) {
     it(`refuses ${JSON.stringify(value)} with one line naming the setting and not repeating it`, () => {
