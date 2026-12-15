@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
 import type { TurnConfig } from './turn';
+import { parseSignIn, type SignInConfig } from './sign-in';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
@@ -40,6 +41,8 @@ export interface Config {
   fakeDate?: number;
   /** OFFICE_HEMISPHERE: `south`, anything else `north`. */
   hemisphere: 'north' | 'south';
+  /** SIGN_IN=oidc and its companions; undefined = sign-in off (the default). */
+  signIn?: SignInConfig;
 }
 
 export type ConfigResult = { ok: true; config: Config } | { ok: false; errors: string[] };
@@ -98,6 +101,9 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       }
     }
   }
+
+  const signInResult = parseSignIn(env, publicUrl);
+  errors.push(...signInResult.errors);
 
   const trust = parseTrustProxy(env.TRUST_PROXY);
   if (!trust.ok) errors.push(trust.error);
@@ -193,6 +199,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       turn,
       fakeDate,
       hemisphere,
+      signIn: signInResult.signIn,
     },
   };
 }
