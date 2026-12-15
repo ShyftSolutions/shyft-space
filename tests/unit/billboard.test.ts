@@ -3,11 +3,12 @@
 // pixel loop is under test. `referenceSpriteLoop` is a verbatim copy of the loop in `Raycaster.render` as it was before
 // it moved to `src/billboard.ts`; the hashes were recorded on that code.
 import { describe, expect, it } from 'vitest';
+import { DIM_ALPHA } from '../../shared/status';
 import type { Texture } from '../../src/art';
+import { drawBillboard } from '../../src/billboard';
 import { fog, shade, shadeRGB, type Light } from '../../src/raster';
 
 const W = 96, H = 72;
-const DIM_ALPHA = 0.5;
 
 /** A fixed 16x16 picture with transparent margins (bottom two rows empty, like an avatar frame). */
 function picture(seed: number): Texture {
@@ -61,6 +62,10 @@ function referenceSpriteLoop(
 
 type Loop = typeof referenceSpriteLoop;
 
+/** The same rect drawn by the extracted pass. */
+const extracted: Loop = (pix, depth, w, h, s, lit) =>
+  drawBillboard(pix, depth, w, h, s.left, s.bottom, s.sw, s.sh, s.tY, s.tex, fog(s.tY), s.faint, lit);
+
 /** The fixed scene: a background, a wall strip in front of half of the far picture, then three pictures far to near. */
 function scene(loop: Loop, light: Light | null) {
   const pix = new Uint32Array(W * H);
@@ -82,9 +87,14 @@ const TINTED: Light = { r: 1.08, g: 0.97, b: 0.86, fr: 40, fg: 34, fb: 30 };
 
 describe('billboard golden (today\'s sprite pass)', () => {
   it('neutral light', () => {
-    expect(scene(referenceSpriteLoop, null)).toEqual({ pix: '84fd068c', depth: '44de0445' });
+    expect(scene(referenceSpriteLoop, null)).toEqual({ pix: 'b6880f8e', depth: '44de0445' });
   });
   it('tinted light', () => {
-    expect(scene(referenceSpriteLoop, TINTED)).toEqual({ pix: 'b680361b', depth: '44de0445' });
+    expect(scene(referenceSpriteLoop, TINTED)).toEqual({ pix: '51ad9cf2', depth: '44de0445' });
+  });
+  it('the extracted drawBillboard (sinkRows 0) draws exactly what the reference loop drew', () => {
+    expect(scene(extracted, null)).toEqual(scene(referenceSpriteLoop, null));
+    expect(scene(extracted, TINTED)).toEqual(scene(referenceSpriteLoop, TINTED));
+    expect(scene(extracted, null)).toEqual({ pix: 'b6880f8e', depth: '44de0445' });
   });
 });
