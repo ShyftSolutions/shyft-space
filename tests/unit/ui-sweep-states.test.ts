@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, SIDE_PANELS, SLIM_BAR_BUTTONS, WHERES, deskUnder, inSameTalk, leaveBuild, refusedOpens, selectWheres, sizesFor, spotsNear, statesFor } from '../../tools/e2e/ui-states.mjs';
 import { isIntended } from '../../tools/e2e/ui-rules.mjs';
 
 describe('the UI sweep state table', () => {
@@ -100,7 +100,7 @@ describe('the UI sweep state table', () => {
   it('measures the Character screen at a phone size too, with --full only, and no other place', () => {
     expect(PHONE_SIZE).toEqual([390, 844]);
     expect(QUICK_SIZES).toEqual([[1280, 720], [1024, 768]]);
-    expect(FULL_SIZES).toEqual([[1280, 720], [1024, 768], [1440, 900], [1920, 1080]]);
+    expect(FULL_SIZES).toEqual([[1280, 720], [1024, 768], [1440, 900], [1920, 1080], [900, 700], [1280, 600]]);
     const character = WHERES.find((w) => w.id === 'character')!;
     expect(sizesFor(character, true)).toEqual([...FULL_SIZES, PHONE_SIZE]);
     expect(sizesFor(character, false)).toEqual(QUICK_SIZES);
@@ -114,6 +114,42 @@ describe('the UI sweep state table', () => {
   it('covers the places the sweep is for: top-down, first person, a match, the studio and the Character screen', () => {
     const ids = WHERES.map((w) => w.id);
     for (const id of ['office', 'desk', 'private', 'music', 'fp-office', 'fp-private', 'build', 'studio', 'character', 'match-lobby', 'match-buy', 'match-play', 'share-large']) expect(ids).toContain(id);
+  });
+});
+
+describe('the UI sweep and the new bar', () => {
+  const root = path.resolve(__dirname, '../..');
+  const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+
+  it('opens the place chip\'s people list and the Keys card, both as real opens', () => {
+    expect(OPEN_ORDER).toContain('people');
+    expect(OPEN_ORDER).toContain('keys');
+    expect(OPENS.people.probe.sel).toBe('#people');
+    expect(OPENS.keys.probe.sel).toBe('#keysCard');
+    for (const w of WHERES.filter((x) => !x.slim && x.id !== 'studio' && x.id !== 'character')) expect(w.opens, w.id).toContain('keys');
+  });
+
+  it('only names ids and buttons that the page has', () => {
+    const ids = new Set([...page.matchAll(/id="([A-Za-z][\w-]*)"/g)].map((m) => m[1]));
+    for (const id of ['bar', 'placeChip', 'people', 'minimap', 'keysCard', 'keysBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'viewToggle', 'hintLine']) expect(ids.has(id), id).toBe(true);
+    for (const b of SLIM_BAR_BUTTONS) expect(ids.has(b), b).toBe(true);
+    for (const o of Object.values(OPENS)) if (o.button) expect(ids.has(o.button.slice(1)), o.button).toBe(true);
+  });
+
+  it('offers no open in the slim match bar whose button is not in it', () => {
+    const slim = WHERES.filter((w) => w.slim);
+    expect(slim.map((w) => w.id)).toEqual(['match-lobby', 'match-buy', 'match-play']);
+    for (const w of slim) {
+      for (const id of w.opens) {
+        const button = OPENS[id].button;
+        if (button) expect(SLIM_BAR_BUTTONS, `${w.id} → ${id}`).toContain(button.slice(1));
+      }
+    }
+    expect(SLIM_BAR_BUTTONS).toEqual(['micBtn', 'camBtn', 'leaveMatchBtn', 'arenaBtn', 'keysBtn']);
+  });
+
+  it('has the Share open click the bar\'s Share screen button, not a button in the call panel', () => {
+    expect(OPENS.share.button).toBe('#shareBtn');
   });
 });
 

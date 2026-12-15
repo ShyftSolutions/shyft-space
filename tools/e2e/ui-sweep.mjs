@@ -27,7 +27,7 @@ const DEBUG = !!process.env.SWEEP_DEBUG;
 function usage(msg) {
   if (msg) console.error(msg);
   console.error('usage: node tools/e2e/ui-sweep.mjs --url http://localhost:33NN --admin <token> [--quick|--full] [--only a,b] [--out DIR] [--known FILE]');
-  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, four window sizes, plus 390x844 for the Character screen (long: run it as an e2e job).');
+  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, six window sizes (1280x720, 1024x768, 1440x900, 1920x1080, 900x700, 1280x600), plus 390x844 for the Character screen (long: run it as an e2e job).');
   console.error('  --only: place ids (office, desk, private, music, fp-office, fp-private, build, studio, character, match, share-large), or open ids (status, arena, call, ...).');
   console.error('  --known FILE: a JSON list of finding keys (or {key, level}) already on a card; only new or worse findings are reported.');
   process.exit(2);
@@ -105,8 +105,7 @@ const MEASURE = `(() => {
   if (hud && !hud.hidden) {
     // a full-screen flash layer of the arena is not a piece; zones are not pieces, their children are
     const flash = (k) => { const r = k.getBoundingClientRect(); return r.width * r.height >= 0.9 * vw * vh; };
-    const hasBox = (k) => cs(k).display !== 'contents';
-    for (const [el, id] of hudPieces(hud.children, flash, hasBox)) add(el, id);
+    for (const [el, id] of hudPieces(hud.children, flash)) add(el, id);
   }
   // #notices sits outside #hud in newer builds (shown even while the HUD is hidden); inside #hud, hudPieces already has it
   const notices = document.getElementById('notices');
@@ -171,7 +170,7 @@ const MEASURE = `(() => {
     }
   }
 
-  const known = new Set(['hud', 'topright', 'notices', 'arenaHud', 'game']);
+  const known = new Set(['hud', 'notices', 'arenaHud', 'game']);
   const unknownFixed = [];
   for (const e of document.querySelectorAll('body *')) {
     if (known.has(e.id) || e.tagName === 'SCRIPT' || e.tagName === 'CANVAS') continue;
@@ -281,7 +280,7 @@ async function main() {
     browsers.push(A);
     const B = await launch({ port: await freePort(), width: 1280, height: 720, args: ['--no-sandbox', ...FAKE_MEDIA_ARGS] });
     browsers.push(B);
-    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}&uicheck`); // ?uicheck: the page publishes its canvas boxes
+    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}&uicheck`); // ?uicheck: the page publishes the canvas's room label box
     const b = await B.page(`${opts.url}/`);
     a.dialogs = []; b.dialogs = [];
     await a.join('Sweep A');
@@ -446,14 +445,9 @@ async function main() {
     async function measure(whereId, stateId, size, mode) {
       const label = `${size[0]}x${size[1]}`;
       const state = await settled();
-      // What the canvas draws (the 3D minimap, the 2D room label) comes from the page with ?uicheck; older builds get the estimate.
+      // What the canvas draws (the 2D room label) comes from the page with ?uicheck. The first-person small map is the page's own #minimap, measured with the pieces.
       const boxes = await a.eval(`(() => { const u = window.__shyftUi; return u && typeof u.canvasBoxes === 'function' ? u.canvasBoxes() : null; })()`);
-      let estimate = null;
-      if (mode === '3d') {
-        const mw = world.w * 4 + 6, mh = world.h * 4 + 6;
-        estimate = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
-      }
-      addCanvasPieces(state, boxes, estimate);
+      addCanvasPieces(state, boxes);
       state.errors = a.consoleLines.slice(errorsSeen).filter((l) => l.startsWith('exception:')).map((l) => l.slice(11).trim().split('\n')[0]);
       errorsSeen = a.consoleLines.length;
       const matched = [];

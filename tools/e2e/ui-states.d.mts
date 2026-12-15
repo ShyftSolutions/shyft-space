@@ -1,6 +1,8 @@
 export class Unreachable extends Error {}
 export interface OpenDef {
   label: string;
+  /** The bar button that toggles it (a selector), when it has one. */
+  button?: string;
   probe: { sel: string; min?: number };
   needs?: string[];
   isOpen(g: any): Promise<boolean>;
@@ -19,6 +21,8 @@ export interface WhereDef {
   live?(g: any): Promise<boolean>;
   /** A `--full` run also measures this place at PHONE_SIZE. */
   phone?: boolean;
+  /** In a match: the bar is the slim one (SLIM_BAR_BUTTONS only). */
+  slim?: boolean;
 }
 export const OPEN_ORDER: string[];
 export const OPENS: Record<string, OpenDef>;
@@ -32,6 +36,8 @@ export const FULL_SIZES: [number, number][];
 export const PHONE_SIZE: [number, number];
 export function sizesFor(where: Pick<WhereDef, 'phone'>, full: boolean): [number, number][];
 export const SIDE_PANELS: string[];
+/** The bar's buttons (ids, no #) while you are in a match. */
+export const SLIM_BAR_BUTTONS: string[];
 export function leaveBuild(g: any): Promise<void>;
 export function refusedOpens(where: { refuses?: string[] }, ids: string[]): string[];
 export function deskUnder(world: any, p: { x: number; y: number }): any;

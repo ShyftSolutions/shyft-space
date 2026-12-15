@@ -203,24 +203,37 @@ describe('hud pieces (zones are not pieces)', () => {
   const zone = (name: string, children: N[]): N => el('', children, { dataset: { hudZone: name } });
   const ids = (kids: N[]) => hudPieces(kids, (k: N) => !!k.flash).map(([, id]) => id);
 
-  it('lists today\'s flat overlay with today\'s ids', () => {
+  it('lists a flat overlay with the ids the elements have', () => {
     const kids = [
-      el('people'),
-      el('topright', [el('modes'), el('viewToggle')]),
+      el('placeChip'),
+      el('viewToggle'),
+      el('minimap'),
       el('notices', [el(''), el('')]),
       el('arenaHud', [el('ahCross'), el('', [], { className: 'ahTop big' }), el('flash', [], { flash: true })]),
       el('', [], { tagName: 'SECTION' }),
     ];
-    expect(ids(kids)).toEqual(['#people', '#modes', '#viewToggle', 'notice#1', 'notice#2', '#arenaHud>#ahCross', '#arenaHud>.ahTop', 'section']);
+    expect(ids(kids)).toEqual(['#placeChip', '#viewToggle', '#minimap', 'notice#1', 'notice#2', '#arenaHud>#ahCross', '#arenaHud>.ahTop', 'section']);
   });
 
   it('looks inside zones, nested ones too, and keeps the same ids', () => {
     const kids = [
-      zone('top', [zone('top-left', [el('people')]), zone('top-right', [el('topright', [el('modes')]), el('statusPanel')])]),
-      zone('bottom', [zone('bottom-right', [el('notices', [el('')]), el('buildBtn')])]),
+      zone('top-left', [el('placeChip'), el('people')]),
+      zone('top-right', [el('viewToggle'), el('minimap'), zone('side', [el('statusPanel')])]),
+      zone('bar', [el('bar')]),
+      zone('bottom', [zone('bottom-right', [el('notices', [el('')]), el('keysCard')])]),
       el('arenaHud', [el('ahCross')]),
     ];
-    expect(ids(kids)).toEqual(['#people', '#modes', '#statusPanel', 'notice#1', '#buildBtn', '#arenaHud>#ahCross']);
+    expect(ids(kids)).toEqual(['#placeChip', '#people', '#viewToggle', '#minimap', '#statusPanel', '#bar', 'notice#1', '#keysCard', '#arenaHud>#ahCross']);
+  });
+
+  it('measures the hint line\'s hints, not the line (it is a wrapper like a zone)', () => {
+    const kids = [zone('bottom', [zone('bottom-centre', [el('hintLine', [el('deskHint'), el('deskCue'), el('lockHint')])])])];
+    expect(ids(kids)).toEqual(['#deskHint', '#deskCue', '#lockHint']);
+  });
+
+  it('leaves out the screen-reader-only live line', () => {
+    const kids = [zone('top-left', [el('placeChip'), el('placeLive', [], { className: 'sr' }), el('people')])];
+    expect(ids(kids)).toEqual(['#placeChip', '#people']);
   });
 });
 
@@ -230,28 +243,6 @@ describe('hud pieces without an id inside a zone', () => {
   it('names it by its first class, not its tag', () => {
     const zone = el('', [el('', [], { className: 'ahBottom wide' }), el('people')], { dataset: { hudZone: 'bottom' } });
     expect(hudPieces([zone, el('', [], { tagName: 'SECTION' })], () => false).map(([, id]) => id)).toEqual(['.ahBottom', '#people', 'section']);
-  });
-});
-
-describe('hud pieces: the minimap spacer', () => {
-  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[] };
-  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: 'DIV', className: '', dataset: {}, children, ...extra });
-  it('is not a piece, whether it sits in #topright or directly in a zone', () => {
-    const kids = [el('', [el('topright', [el('modes'), el('minimapRoom')]), el('minimapRoom')], { dataset: { hudZone: 'top-right' } })];
-    expect(hudPieces(kids, () => false).map(([, id]) => id)).toEqual(['#modes']);
-  });
-});
-
-describe('hud pieces: the bar on narrow windows', () => {
-  type N = { id: string; tagName: string; className?: string; dataset?: Record<string, string>; children: N[]; contents?: boolean };
-  const el = (id: string, children: N[] = [], extra: Partial<N> = {}): N => ({ id, tagName: id ? 'DIV' : 'SPAN', className: '', dataset: {}, children, ...extra });
-  const bar = (contents: boolean) => [el('', [el('topright', [el('minimapRoom'), el('modes', [el('meGroup'), el('', [], { className: 'sep' }), el('placesGroup')], { contents }), el('viewToggle')])], { dataset: { hudZone: 'top-right' } })];
-  const ids = (kids: N[]) => hudPieces(kids, () => false, (k: N) => !k.contents).map(([, id]) => id);
-  it('measures #modes as one piece while it has a box', () => {
-    expect(ids(bar(false))).toEqual(['#modes', '#viewToggle']);
-  });
-  it('measures #meGroup and #placesGroup instead when #modes has no box', () => {
-    expect(ids(bar(true))).toEqual(['#meGroup', '#placesGroup', '#viewToggle']);
   });
 });
 
@@ -276,35 +267,27 @@ describe('room targets', () => {
 });
 
 describe('canvas boxes', () => {
-  const page = () => state({ pieces: [{ id: '#modes', box: box(800, 10, 150, 40) }, { id: '#chat', box: box(10, 500, 300, 90) }], pairTop: {} });
+  const page = () => state({ pieces: [{ id: '#viewToggle', box: box(800, 10, 150, 40) }, { id: '#chat', box: box(10, 500, 300, 90) }], pairTop: {} });
 
-  it('uses the page\'s own boxes when it publishes them, always under the page', () => {
+  it('adds what the page publishes (the room label), always under the page', () => {
     const s = page();
-    addCanvasPieces(s, [{ id: 'minimap', x: 780, y: 13, w: 200, h: 120 }, { id: 'mapLabel', x: 400, y: 300, w: 80, h: 20 }], box(0, 0, 10, 10));
-    expect(s.pieces.slice(2)).toEqual([
-      { id: 'minimap', box: box(780, 13, 200, 120), fullScreen: false, beneath: false, source: 'uicheck' },
-      { id: 'mapLabel', box: box(400, 300, 80, 20), fullScreen: false, beneath: false, source: 'uicheck' },
-    ]);
-    expect(s.pairTop).toEqual({ '#modes|minimap': '#modes' });
+    s.pieces.push({ id: '#placeChip', box: box(380, 290, 200, 40) });
+    addCanvasPieces(s, [{ id: 'mapLabel', x: 400, y: 300, w: 80, h: 20 }]);
+    expect(s.pieces.slice(3)).toEqual([{ id: 'mapLabel', box: box(400, 300, 80, 20), fullScreen: false, beneath: false, source: 'uicheck' }]);
+    expect(s.pairTop).toEqual({ '#placeChip|mapLabel': '#placeChip' });
   });
 
-  it('falls back to its own minimap estimate without them', () => {
+  it('adds nothing without boxes (the small map is a page element now, measured as #minimap)', () => {
     const s = page();
-    addCanvasPieces(s, null, box(780, 13, 200, 120));
-    expect(s.pieces.slice(2)).toEqual([{ id: 'minimap', box: box(780, 13, 200, 120), fullScreen: false, beneath: false, source: 'estimate' }]);
-    expect(s.pairTop).toEqual({ '#modes|minimap': '#modes' });
-  });
-
-  it('adds nothing in 2D without boxes', () => {
-    const s = page();
-    addCanvasPieces(s, null, null);
+    addCanvasPieces(s, null);
+    addCanvasPieces(s, []);
     expect(s.pieces).toHaveLength(2);
     expect(s.pairTop).toEqual({});
   });
 
   it('ignores pieces under a full-screen screen', () => {
-    const s = state({ pieces: [{ id: '#modes', box: box(800, 10, 150, 40), beneath: true }], pairTop: {} });
-    addCanvasPieces(s, null, box(780, 13, 200, 120));
+    const s = state({ pieces: [{ id: '#bar', box: box(300, 500, 400, 56), beneath: true }], pairTop: {} });
+    addCanvasPieces(s, [{ id: 'mapLabel', x: 400, y: 510, w: 80, h: 20 }]);
     expect(s.pairTop).toEqual({});
   });
 });

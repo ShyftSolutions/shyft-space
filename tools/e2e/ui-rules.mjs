@@ -232,24 +232,19 @@ export function afterPhaseEnd(strikes, added, max = MAX_REENTRIES) {
 
 /**
  * The overlay's pieces as `[element, id]`, from `#hud`'s children. A `[data-hud-zone]` wrapper is not a piece: its children are
- * (zones may nest), with the same ids as before zones existed, so before/after keys compare one to one. `isFlash(el)` drops the
- * arena's full-screen flash layers; `hasBox(el)` (default: every element has one) says whether `#modes` is a box, else its children are the pieces. Self-contained on purpose: the sweep sends its source into the page (`hudPieces.toString()`).
+ * (zones may nest), and neither is `#hintLine` (the one-line wrapper of the hints: each hint is a piece with its own id). Pieces keep
+ * their element ids (`#bar`, `#placeChip`, `#people`, `#viewToggle`, `#minimap`, ...); an element without one is named by its first class
+ * inside a zone, else by its tag. `.sr` elements (screen-reader-only text, a 1 px box) are not pieces. `isFlash(el)` drops the arena's
+ * full-screen flash layers. Self-contained on purpose: the sweep sends its source into the page (`hudPieces.toString()`).
  */
-export function hudPieces(children, isFlash, hasBox) {
+export function hudPieces(children, isFlash) {
   const out = [];
   const walk = (kids, inZone) => {
     for (const c of kids) {
       if (c.dataset && c.dataset.hudZone !== undefined) { walk(c.children, true); continue; }
-      if (c.id === 'minimapRoom') continue; // an empty spacer that only reserves room for the canvas-drawn minimap, which is added as its own piece
-      if (c.id === 'topright') {
-        for (const k of c.children) {
-          if (k.id === 'minimapRoom') continue;
-          // Below 1150 px #modes is `display: contents` (no box): its two pills, #meGroup and #placesGroup, are the pieces then.
-          if (k.id === 'modes' && hasBox && !hasBox(k)) { for (const g of k.children) if (g.id) out.push([g, '#' + g.id]); }
-          else out.push([k, '#' + k.id]);
-        }
-      }
-      else if (c.id === 'notices') { let i = 0; for (const k of c.children) out.push([k, 'notice#' + (++i)]); }
+      if (c.id === 'hintLine') { walk(c.children, true); continue; }
+      if (String(c.className).split(' ').includes('sr')) continue;
+      if (c.id === 'notices') { let i = 0; for (const k of c.children) out.push([k, 'notice#' + (++i)]); }
       else if (c.id === 'arenaHud') {
         for (const k of c.children) {
           if (isFlash && isFlash(k)) continue;
@@ -288,19 +283,19 @@ export function walkableTilesNear(world, rects, target) {
 }
 
 /**
- * Adds what is drawn on the canvas as pieces (always under the page). `boxes` are the page's own (`window.__shyftUi.canvasBoxes()`
- * with `?uicheck`); without them, `fallbackMinimap` (the sweep's estimate in first person, else null) stands in. Changes `state`.
+ * Adds what is drawn on the canvas as pieces (always under the page): `boxes` are the page's own (`window.__shyftUi.canvasBoxes()`
+ * with `?uicheck`), today only the top-down room label (`mapLabel`). The first-person small map is a page element (`#minimap`), measured
+ * as any piece. Changes `state`.
  */
-export function addCanvasPieces(state, boxes, fallbackMinimap) {
-  const add = (id, box, source) => {
-    state.pieces.push({ id, box, fullScreen: false, beneath: false, source });
+export function addCanvasPieces(state, boxes) {
+  const add = (id, box) => {
+    state.pieces.push({ id, box, fullScreen: false, beneath: false, source: 'uicheck' });
     state.pairTop = state.pairTop ?? {};
     for (const p of state.pieces) {
       if (p.id === id || p.beneath || p.source) continue;
       if (intersect(p.box, box)) state.pairTop[pairKey(p.id, id)] = p.id; // drawn on the canvas: always under the page
     }
   };
-  if (Array.isArray(boxes)) for (const b of boxes) add(b.id, { x: b.x, y: b.y, w: b.w, h: b.h }, 'uicheck');
-  else if (fallbackMinimap) add('minimap', fallbackMinimap, 'estimate');
+  if (Array.isArray(boxes)) for (const b of boxes) add(b.id, { x: b.x, y: b.y, w: b.w, h: b.h });
   return state;
 }

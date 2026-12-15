@@ -7,9 +7,10 @@ const need = (ok, why) => { if (!ok) throw new Unreachable(why); };
 
 /** The order opens are tried in. Things that need the helper player (a notice, a call, a share, chat lines) come first so they are
  *  set up once per round of pairs instead of once per pair. */
-export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board'];
+export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'people', 'keys', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board'];
 
 const toggleButton = (button, panel) => ({
+  button,
   probe: { sel: panel },
   isOpen: (g) => g.shown(g.A, panel),
   async open(g) {
@@ -42,6 +43,26 @@ export const OPENS = {
   admin: { label: 'Admin panel', ...toggleButton('#adminBtn', '#adminPanel') },
   arena: { label: 'Arena panel', ...toggleButton('#arenaBtn', '#arenaPanel') },
   pets: { label: 'Pets panel', ...toggleButton('#petsBtn', '#petsPanel') },
+  keys: { label: 'Keys card', ...toggleButton('#keysBtn', '#keysCard') },
+
+  people: {
+    label: 'People list (the place chip, open)',
+    probe: { sel: '#people' },
+    isOpen: (g) => g.shown(g.A, '#people'),
+    async open(g) {
+      need(await g.click(g.A, '#placeChip'), g.cover ? `${g.cover} covers the place chip, so it cannot be clicked` : 'the place chip is not there');
+      need(await g.waitFor(g.A, '#people'), 'the people list did not open after clicking the place chip');
+      await g.away(g.A);
+    },
+    async close(g) {
+      if (!(await g.shown(g.A, '#people'))) return;
+      await g.click(g.A, '#placeChip');
+      await g.away(g.A);
+      if (await g.waitGone(g.A, '#people', 500)) return;
+      await g.A.key('Escape', 'Escape');
+      await g.waitGone(g.A, '#people', 400);
+    },
+  },
 
   deskLook: {
     label: 'Customize desk',
@@ -92,12 +113,14 @@ export const OPENS = {
 
   share: {
     label: 'Your share banner',
+    button: '#shareBtn',
     probe: { sel: '#callPanel .shareBanner' },
     isOpen: (g) => g.shown(g.A, '#callPanel .shareBanner'),
     needs: ['call'],
     async open(g) {
       await OPENS.call.open(g);
-      need(await g.click(g.A, '#callPanel .sharebtn', 'Share screen'), 'no Share screen button');
+      // The Share screen button is in the bar (its name turns into "Stop sharing" while you share), not in the call panel.
+      need(await g.click(g.A, '#shareBtn', 'Share screen'), g.cover ? `${g.cover} covers the Share screen button, so it cannot be clicked` : 'no Share screen button in the bar');
       need(await g.waitFor(g.A, '#callPanel .shareBanner', 4000), 'the share banner did not appear (screen capture did not start)');
     },
     async close(g) {
@@ -133,13 +156,16 @@ export const OPENS = {
     probe: { sel: '#notices .notice button' },
     isOpen: (g) => g.shown(g.A, '#notices .notice button'),
     async open(g) {
+      // The people list is closed until the place chip is clicked: B opens it, presses Wave or Ring on A's row, and closes it again.
       let ok = false;
+      if (!(await g.shown(g.B, '#people'))) { await g.click(g.B, '#placeChip'); await g.waitFor(g.B, '#people', 1000); }
       for (const text of ['Ring', 'Wave']) {
         if (await g.click(g.B, '#people .acts button', text)) {
           await g.away(g.B);
           if (await g.waitFor(g.A, '#notices .notice button', 2500)) { ok = true; break; }
         }
       }
+      if (await g.shown(g.B, '#people')) { await g.click(g.B, '#placeChip'); await g.away(g.B); }
       need(ok, 'B could not ring or wave at A (no button, or the server said no)');
     },
     async close(g) {
@@ -150,8 +176,8 @@ export const OPENS = {
 
   chat: {
     label: 'Long chat log (12 lines)',
-    probe: { sel: '#chatLog > div', min: CHAT_LINES },
-    isOpen: (g) => g.eval(g.A, `document.querySelectorAll('#chatLog > div').length >= ${CHAT_LINES}`),
+    probe: { sel: '#chat[data-open="true"] #chatLog > div', min: CHAT_LINES },
+    isOpen: (g) => g.eval(g.A, `document.querySelectorAll('#chat[data-open="true"] #chatLog > div').length >= ${CHAT_LINES}`),
     async open(g) {
       // Both players write, so neither goes over the server's five lines a second.
       for (let i = 1; i <= CHAT_LINES; i++) {
@@ -162,9 +188,15 @@ export const OPENS = {
         await g.sleep(110);
       }
       need(await g.eval(g.A, `document.querySelectorAll('#chatLog > div').length >= ${CHAT_LINES}`), 'the chat lines did not reach A');
+      // The chat starts closed (the last two lines); the state is the whole log, so A opens it the way a person does: Enter.
+      if (!(await g.shown(g.A, '#chat[data-open="true"]'))) { await g.A.key('Enter', 'Enter'); await g.waitFor(g.A, '#chat[data-open="true"]', 800); }
+      need(await g.shown(g.A, '#chat[data-open="true"]'), 'the chat did not open');
     },
-    // A person cannot empty the log (a reload does); the sweep empties it so the next state starts with a short one.
-    async close(g) { await g.eval(g.A, `document.getElementById('chatLog').replaceChildren()`); },
+    // A person cannot empty the log (a reload does); the sweep closes the chat (Escape) and empties the log so the next state starts with a short one.
+    async close(g) {
+      if (await g.shown(g.A, '#chat[data-open="true"]')) { await g.A.key('Escape', 'Escape'); await g.waitGone(g.A, '#chat[data-open="true"]', 500); }
+      await g.eval(g.A, `document.getElementById('chatLog').replaceChildren()`);
+    },
   },
 
   shop: {
@@ -237,7 +269,9 @@ async function ensurePhase(g, phase) {
 async function leaveMatch(g) {
   for (const p of [g.A, g.B]) {
     if (!(await g.eval(p, `!document.getElementById('arenaHud').hidden`))) continue;
-    await arenaPanelOpen(g, p, 'Leave');
+    // In a match the bar is the slim one: Leave match is its own button (the Arena button is the host's only).
+    if (!(await g.click(p, '#leaveMatchBtn'))) await arenaPanelOpen(g, p, 'Leave');
+    await g.away(p);
     await g.sleep(300);
   }
 }
@@ -286,7 +320,14 @@ const inRoom = (id) => async (g, mode = '2d') => {
 /** The side panels: the panel manager shows one at a time, and build mode holds the side slot, so these refuse to open while building. */
 export const SIDE_PANELS = ['status', 'admin', 'arena', 'pets'];
 
-const COMMON = ['notice', 'call', 'share', 'chat', 'status', 'admin', 'arena', 'pets'];
+const COMMON = ['notice', 'call', 'share', 'chat', 'people', 'keys', 'status', 'admin', 'arena', 'pets'];
+
+/**
+ * The bar's buttons while you are in a match (the slim bar, `body[data-match]`): microphone, camera, Leave match, Arena (the host's only)
+ * and Keys. Status, Share, Chat, Desk, Character, Pets, Build and Admin are not there, so a match place offers none of their opens
+ * (chat is opened with Enter, the people list with the place chip).
+ */
+export const SLIM_BAR_BUTTONS = ['micBtn', 'camBtn', 'leaveMatchBtn', 'arenaBtn', 'keysBtn'];
 
 /** Where you can be. `quick` ones are in `--quick`; `opens` is what can be open there (in OPEN_ORDER). */
 export const WHERES = [
@@ -310,7 +351,7 @@ export const WHERES = [
   { id: 'fp-office', label: 'first person, open office', quick: true, opens: COMMON, async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); await g.setMode('3d'); } },
   { id: 'fp-private', label: 'first person, in a private room', opens: COMMON, async enter(g) { await reset(g); await inRoom('meet-a')(g, '3d'); } },
   {
-    id: 'build', label: 'build mode', opens: ['notice', 'chat', ...SIDE_PANELS], refuses: SIDE_PANELS,
+    id: 'build', label: 'build mode', opens: ['notice', 'chat', 'people', 'keys', ...SIDE_PANELS], refuses: SIDE_PANELS,
     async enter(g) {
       await reset(g);
       await g.parkB();
@@ -339,12 +380,12 @@ export const WHERES = [
     },
   },
   {
-    id: 'match-lobby', label: 'match, waiting room', group: 'match', quick: true, opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets', 'board'],
+    id: 'match-lobby', label: 'match, waiting room', group: 'match', slim: true, quick: true, opens: ['notice', 'chat', 'people', 'keys', 'arena', 'board'],
     async enter(g) { await reset(g); await ensurePhase(g, 'lobby'); },
     live: (g) => phaseIs(g, /Waiting/),
   },
   {
-    id: 'match-buy', label: 'match, buy phase', group: 'match', quick: true, opens: ['notice', 'status', 'arena', 'shop', 'board'],
+    id: 'match-buy', label: 'match, buy phase', group: 'match', slim: true, quick: true, opens: ['notice', 'people', 'keys', 'arena', 'shop', 'board'],
     async enter(g) {
       // Buy comes back only with the next round (after a 120 s play phase): from any other phase, start a new match (about 5 s).
       if (!(await phaseIs(g, /Buy|Waiting/))) await leaveMatch(g);
@@ -353,12 +394,12 @@ export const WHERES = [
     live: (g) => phaseIs(g, /Buy/),
   },
   {
-    id: 'match-play', label: 'match, play phase', group: 'match', quick: true, opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets', 'board'],
+    id: 'match-play', label: 'match, play phase', group: 'match', slim: true, quick: true, opens: ['notice', 'chat', 'people', 'keys', 'arena', 'board'],
     async enter(g) { await ensurePhase(g, 'play'); },
     live: (g) => phaseIs(g, /^Round \d+ \d+:\d\d$/),
   },
   {
-    id: 'share-large', label: 'your share open large, with ink', opens: ['notice', 'chat', 'status', 'admin', 'arena', 'pets'],
+    id: 'share-large', label: 'your share open large, with ink', opens: ['notice', 'chat', 'people', 'keys', 'status', 'admin', 'arena', 'pets'],
     async enter(g) {
       await reset(g);
       const t = g.openFloor();
@@ -452,7 +493,7 @@ export function statesFor(where, only = []) {
 
 /** Window sizes: the quick run, the full run, and the phone size the full run adds for places marked `phone` (the join screen). */
 export const QUICK_SIZES = [[1280, 720], [1024, 768]];
-export const FULL_SIZES = [...QUICK_SIZES, [1440, 900], [1920, 1080]];
+export const FULL_SIZES = [...QUICK_SIZES, [1440, 900], [1920, 1080], [900, 700], [1280, 600]];
 export const PHONE_SIZE = [390, 844];
 
 /** The window sizes a place is measured at: the run's sizes, plus the phone size for a `phone` place in a full run. */
