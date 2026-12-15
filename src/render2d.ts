@@ -78,6 +78,19 @@ function imageOf(tex: Texture): ImageData {
   return img;
 }
 
+let scratch: ReturnType<typeof makeCanvas> | undefined;
+/**
+ * Copies a rectangle of a finished (opaque) picture onto `ctx` at (dx, dy). It goes through one scratch canvas and drawImage,
+ * not putImageData, because putImageData ignores the clip a partial repaint relies on. One scratch, not one canvas per picture:
+ * the legacy floors have a different picture for every tile.
+ */
+function drawPicture(ctx: CanvasRenderingContext2D, tex: Texture, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number) {
+  const [c, cctx] = (scratch ??= makeCanvas(tex.w, tex.h));
+  if (c.width !== tex.w || c.height !== tex.h) { c.width = tex.w; c.height = tex.h; cctx.imageSmoothingEnabled = false; }
+  cctx.putImageData(imageOf(tex), 0, 0);
+  ctx.drawImage(c, sx, sy, sw, sh, dx, dy, sw, sh);
+}
+
 /** The office theme and room styles. When they change the whole map is painted again. */
 const themeSignature = (w: World) => JSON.stringify([w.layout.theme, w.layout.seasonal === true, w.layout.rooms.map((r) => [r.id, r.rects, r.style?.theme ?? ''])]);
 /** What a tile's floor and wall are painted with, so a repaint touches only the tiles whose paint changed. */
@@ -90,7 +103,7 @@ const paintSignature = (w: World, x: number, y: number) => {
 function paintTile(ctx: CanvasRenderingContext2D, w: World, x: number, y: number, pass: 'floor' | 'top', drawn: Set<string>) {
   const t = gridAt(w, x, y);
   if (pass === 'floor') {
-    ctx.putImageData(imageOf(floorPixels(w, x, y)), x * TILE, y * TILE);
+    drawPicture(ctx, floorPixels(w, x, y), 0, 0, TILE, TILE, x * TILE, y * TILE);
     if (t === 'S') drawWelcomeMat(ctx, x * TILE, y * TILE);
     // Floor art lies on the floor, in list order, so the later piece is on top.
     for (const a of w.floorArt) {
@@ -106,7 +119,7 @@ function paintTile(ctx: CanvasRenderingContext2D, w: World, x: number, y: number
     const paint = w.wallFacePaint(x, y, 's');
     const plaster = paint.finish.painter === 'legacy-plaster';
     const pal = plaster ? legacyPalette(paint.finish, paint.color, base) : base;
-    const face = plaster || t !== '#' ? undefined : (c: CanvasRenderingContext2D, fx: number, fy: number) => c.putImageData(imageOf(wallFaceTexture(w, x, y, 's')), fx, fy - 12, 0, 12, TILE, 20);
+    const face = plaster || t !== '#' ? undefined : (c: CanvasRenderingContext2D, fx: number, fy: number) => drawPicture(c, wallFaceTexture(w, x, y, 's'), 0, 12, TILE, 20, fx, fy);
     const faceVisible = !WALLS.has(gridAt(w, x, y + 1));
     withPalette(pal, () => drawWall2D(ctx, t, x * TILE, y * TILE, faceVisible, y > 0 && !WALLS.has(gridAt(w, x, y - 1)), face));
     // Seasonal touches go over the finished face: frost on a window, a garland along a plain wall.
