@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { DIM_ALPHA } from '../../shared/status';
 import type { Texture } from '../../src/art';
-import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, type FloorView } from '../../src/billboard';
+import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, personSinkRows, type FloorView } from '../../src/billboard';
 import { fog, shade, shadeRGB, type Light } from '../../src/raster';
 
 const W = 96, H = 72;
@@ -168,6 +168,11 @@ describe('feet on the floor', () => {
   it('counts the empty rows at the bottom of a picture', () => {
     expect(emptyBottomRows(picture(1))).toBe(2);
     expect(emptyBottomRows({ w: 2, h: 2, data: new Uint32Array(4) })).toBe(0);
+  });
+
+  it('a person sinks by the empty rows under the shoes, at most the two of a built-in character', () => {
+    const rows = (empty: number) => ({ w: 1, h: 8, data: new Uint32Array(8).fill(0xff000000, 0, 8 - empty) });
+    expect([0, 1, 2, 5].map((n) => personSinkRows(rows(n)))).toEqual([0, 1, 2, 2]);
   });
 
   it('sinkRows puts the lowest opaque art row on the floor line', () => {

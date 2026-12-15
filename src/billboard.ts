@@ -142,3 +142,8 @@ export function emptyBottomRows(tex: Texture): number {
   }
   return n;
 }
+
+/** The empty art rows under the feet of a built-in character. */
+const PERSON_SINK_ROWS = 2;
+/** How many art rows a person sinks so the shoes stand on the floor, from the `standing` frame: a custom sheet drawn down to its last row stays up. */
+export const personSinkRows = (standing: Texture): number => Math.min(PERSON_SINK_ROWS, emptyBottomRows(standing));
