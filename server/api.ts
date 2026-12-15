@@ -304,11 +304,12 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       const cur = ctx.items.get(id);
       if (!cur) throw new HttpError(404, { error: 'no-such-item' });
       if (!who.isAdmin && ctx.items.ownerOf(id) !== who.memberId) throw new HttpError(403, { error: 'not-yours' });
-      // Copies that cannot take a changed footprint or kind stay as they were, pinned to the version they have now.
+      // Copies that cannot take a changed footprint or kind, or would wall off the spawn point or a room with it, stay as
+      // they were, pinned to the version they have now.
       const kind = `item:${id}`;
       const prev = catalogFromDefinition(cur.def, { id: kind, by: cur.by.name, version: cur.version });
       const next = catalogFromDefinition(checked.item, { id: kind, by: cur.by.name, version: cur.version + 1 });
-      const { layout: pinnedLayout, pinned } = pinMisfits(ctx.layouts.current.layout, kind, prev, next, (k, v) => itemAt(k, v, catalog));
+      const { layout: pinnedLayout, pinned } = pinMisfits(ctx.layouts.current.layout, kind, prev, next, catalog);
       const r = ctx.items.change(id, checked.item, pinned > 0);
       if (!r.ok) throw new HttpError(400, { error: 'bad-item', errors: r.errors });
       ctx.itemsChanged(pinned === 0);
