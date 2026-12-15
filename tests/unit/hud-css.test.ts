@@ -316,6 +316,30 @@ describe('the centre dialogs are placed on the page middle by values the zones s
   });
 });
 
+describe('the people list: a name stays readable next to Wave and Ring (FC2.10)', () => {
+  const r = rules(css);
+  const decl = (sel: string) => r.filter((x) => x.selector === sel).map((x) => x.body).join(';');
+  it('is up to 320 px wide, never wider than the page less both insets, and still as wide as its content (a short list stays narrow)', () => {
+    const body = decl('#people');
+    expect(body).toMatch(/max-width\s*:\s*min\(320px,\s*calc\(100vw - 32px\)\)/);
+    expect(body).toMatch(/width\s*:\s*max-content/);
+  });
+  it('the status text gives way first (it shrinks to nothing before the name does), and the tag and the buttons never shrink', () => {
+    const what = decl('.person .what');
+    expect(what).toMatch(/min-width\s*:\s*0/);
+    const shrink = Number(/flex-shrink\s*:\s*(\d+)/.exec(what)?.[1] ?? /flex\s*:\s*0\s+(\d+)/.exec(what)?.[1] ?? 1);
+    expect(shrink).toBeGreaterThanOrEqual(10);
+    expect(decl('.person .tag, .person .acts')).toMatch(/flex\s*:\s*none/);
+  });
+  it('a very long name still ends in an ellipsis, and it is the last part to shrink', () => {
+    const name = decl('.person .pname');
+    expect(name).toMatch(/min-width\s*:\s*0/);
+    expect(name).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(name).toMatch(/overflow\s*:\s*hidden/);
+    expect(name).not.toMatch(/flex-shrink\s*:\s*(?!1\b)\d+/);
+  });
+});
+
 describe('the desk cue', () => {
   it('is one of the hint line\'s pieces: the same HINT_LINE_H height, no pill of its own at the top', () => {
     const own = rules(css).filter((r) => r.selector === '#deskCue').map((r) => r.body).join(';');
