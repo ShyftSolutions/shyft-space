@@ -429,8 +429,9 @@ in and removes its manifest; the copies in `/data/backups` stay where they are:
 docker stop office
 docker run --rm -v office-data:/data -e COPY=office-20261215T015500Z --entrypoint sh shyft-office -c '
   set -e; cd /data
+  test -f "backups/$COPY/MANIFEST.json" || { echo "no finished copy backups/$COPY"; exit 1; }
   aside=before-restore-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$aside"
-  for f in *; do case "$f" in backups|before-restore-*) ;; *) mv "$f" "$aside/" ;; esac; done
+  for f in *; do case "$f" in backups|before-restore-*|lost+found) ;; *) mv "$f" "$aside/" ;; esac; done
   cp -a "backups/$COPY/." .
   rm MANIFEST.json'
 docker start office
