@@ -9,7 +9,7 @@ import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftTe
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
-import { CallPanel, type TileInfo } from './callPanel';
+import { CallPanel, ShareButton, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
 import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
@@ -100,6 +100,7 @@ const buildBtn = $<HTMLButtonElement>('buildBtn');
 const net = new Net();
 const media = new MeshTransport();
 const callPanel = new CallPanel($('callPanel'), (which) => toggleDevice(which), () => toggleShare(), (open) => setSelfLarge(open));
+const shareButton = new ShareButton($<HTMLButtonElement>('shareBtn'), () => toggleShare());
 const shareStage = new ShareStage($('shareStage'));
 const studio = new Studio({
   notice: (text) => notice(text, { key: 'studio', ttlMs: 3000 }),
@@ -264,6 +265,7 @@ async function applyAvatar(p: Player, choice: AvatarChoice) {
   const avatar = await loadAvatar(choice, session.sprites, p.look);
   if (p.avatarChoice !== choice) return; // a slow load that a newer choice has overtaken
   p.avatar = avatar;
+  if (p === me) refreshStatusUi(); // the bar's Status button shows your picture
   refreshCallPanel(); // a conversation tile shows this picture too
 }
 
@@ -991,10 +993,11 @@ function refreshShare() {
   if (shareStatus === 'idle') {
     if (!window.isSecureContext) control = { unavailable: 'Screen sharing needs a secure (https) address' };
     else if (!navigator.mediaDevices?.getDisplayMedia) control = { unavailable: "Your browser can't share screens" };
+    else if (!conversation) control = { unavailable: 'Walk up to someone to share' };
     else if (shares.length >= 3) control = { unavailable: MAX_SHARES_NOTE };
     if (arena.inMatch()) control = { unavailable: 'Not during a match' };
   }
-  callPanel.setShareControl(control);
+  shareButton.set(control);
   const sharing = shareStatus === 'sharing' && shares.some((sh) => sh.sharer === me.id);
   if (!sharing) selfLarge = false;
   callPanel.setSharingBanner(shareStatus === 'sharing' ? media.localScreen() : null, !conversation || conversation.members.length < 2, selfLarge);
@@ -1791,7 +1794,10 @@ async function start() {
     speakingWanted = speaking;
     flushSpeaking();
   };
-  initStatus({ send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status });
+  initStatus({
+    send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
+    name: () => me.name, avatar: () => me.avatar.frames.down[0],
+  });
   initOfficeUi({
     send: (m) => net.send(m),
     people: () => [me, ...others.values()].map((p) => ({ memberId: p.memberId, name: p.name })),

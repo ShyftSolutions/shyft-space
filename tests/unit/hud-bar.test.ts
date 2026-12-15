@@ -133,4 +133,18 @@ describe('the bar in src/main.ts', () => {
     expect(main).toMatch(/BAR_ICONS/);
     expect(main).not.toMatch(/(buildBtn|characterBtn|micBtn|camBtn)\.title\s*=/);
   });
+
+  it('a click blurs the button only when the mouse made it (a key press keeps focus: rule F1)', () => {
+    for (const id of ['micBtn', 'camBtn', 'buildBtn', 'petsBtn', 'arenaBtn', 'characterBtn', 'keysBtn']) {
+      const at = main.indexOf(id.includes('Btn') && id !== 'petsBtn' && id !== 'arenaBtn' && id !== 'characterBtn' ? `${id}.onclick` : `$<HTMLButtonElement>('${id}').onclick`);
+      expect(at, id).toBeGreaterThan(-1);
+      const body = main.slice(at, at + 400);
+      expect(body, id).toMatch(/blurAfterMouse\(e\)/);
+      expect(body.slice(0, body.indexOf('blurAfterMouse')), id).not.toMatch(/\bBtn\.blur\(\)|currentTarget as HTMLElement\)\.blur/);
+    }
+    const ui = fs.readFileSync(path.join(root, 'src/office-ui.ts'), 'utf8');
+    expect(ui).toMatch(/hudPanels\.toggle\('admin'\);\s*if \(e\.detail > 0\) btn\.blur\(\)/);
+    expect(ui).toMatch(/claimOrWalk\(\);\s*if \(e\.detail > 0\)/);
+    expect(fs.readFileSync(path.join(root, 'src/status.ts'), 'utf8')).toMatch(/hudPanels\.toggle\('status'\);\s*if \(e\.detail > 0\) btn\.blur\(\)/);
+  });
 });

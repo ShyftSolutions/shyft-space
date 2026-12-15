@@ -1,7 +1,7 @@
 import type { PlayerStatus } from '../shared/protocol';
 import { statusId } from '../shared/status';
 import { markDevice } from './a11y';
-import { icon } from './icons';
+import { icon, type IconName } from './icons';
 import { statusBadge } from './status-badge';
 /** One person in the conversation panel. */
 export interface TileInfo {
@@ -24,6 +24,62 @@ export interface TileInfo {
 /** What the Share screen button shows. */
 export type ShareControl = 'idle' | 'picking' | 'sharing' | { unavailable: string };
 
+/** How the bar's Share screen button looks and answers for a state of the share control (Q8: greyed, with the reason in the tip, never hidden). */
+export interface ShareButtonState {
+  /** The button's name: its tip and its aria-label. */
+  label: string;
+  /** Sharing right now (aria-pressed). */
+  pressed: boolean;
+  /** Greyed and not pressable (aria-disabled: the button stays reachable by keyboard, so its reason can be read). */
+  disabled: boolean;
+  icon: IconName;
+}
+
+/** The Share screen button for a state: "Share screen", "Stop sharing", or greyed with the reason after the name. */
+export function shareButtonState(state: ShareControl): ShareButtonState {
+  if (state === 'sharing') return { label: 'Stop sharing', pressed: true, disabled: false, icon: 'screenOff' };
+  if (state === 'picking') return { label: 'Choosing a screen to share', pressed: false, disabled: true, icon: 'screen' };
+  if (typeof state === 'object') return { label: `Share screen: ${state.unavailable}`, pressed: false, disabled: true, icon: 'screen' };
+  return { label: 'Share screen', pressed: false, disabled: false, icon: 'screen' };
+}
+
+/** The part of the button these helpers use: a real button fits, and so does a plain object in a test. */
+export interface ShareButtonEl {
+  classList: { toggle(name: string, force?: boolean): boolean };
+  setAttribute(name: string, value: string): void;
+  innerHTML: string;
+  blur(): void;
+  addEventListener(type: 'click', listener: (e: { detail: number }) => void): void;
+}
+
+/** Drives the bar's `#shareBtn` from the share control; it writes to the page only when the state changed. */
+export class ShareButton {
+  private key = '';
+  private disabled = false;
+
+  constructor(private el: ShareButtonEl, onShare: () => void) {
+    el.addEventListener('click', (e) => {
+      if (this.disabled) return;
+      onShare();
+      if (e.detail > 0) el.blur(); // a click leaves no focus on the button (the keys go back to the game); Enter and Space keep it
+    });
+    this.set('idle');
+  }
+
+  set(state: ShareControl) {
+    const v = shareButtonState(state);
+    const key = `${v.label}|${v.pressed}|${v.disabled}|${v.icon}`;
+    if (key === this.key) return;
+    this.key = key;
+    this.disabled = v.disabled;
+    this.el.classList.toggle('on', v.pressed);
+    this.el.setAttribute('aria-pressed', String(v.pressed));
+    this.el.setAttribute('aria-label', v.label);
+    this.el.setAttribute('aria-disabled', String(v.disabled));
+    this.el.innerHTML = icon(v.icon);
+  }
+}
+
 interface Tile {
   el: HTMLElement;
   video: HTMLVideoElement;
@@ -41,7 +97,6 @@ export class CallPanel {
   private tiles = new Map<string, Tile>();
   private head = document.createElement('div');
   private headText = document.createElement('span');
-  private shareBtn = document.createElement('button');
   private customizeBtn = document.createElement('button');
   private customizeOpen: (() => void) | null = null;
   private banner = document.createElement('div');
@@ -52,7 +107,7 @@ export class CallPanel {
 
   /**
    * `onToggle` is what the mic and camera buttons on your own tile do (the same as the toolbar buttons).
-   * `onShare` is what the Share screen / Stop sharing buttons do; the caller knows which one applies.
+   * `onShare` is what the banner's Stop sharing button does (the Share screen button is in the bar: `ShareButton`).
    */
   constructor(
     private root: HTMLElement,
@@ -62,17 +117,11 @@ export class CallPanel {
     private onOpenOwn: (open: boolean) => void = () => {},
   ) {
     this.head.className = 'head';
-    this.shareBtn.type = 'button';
-    this.shareBtn.className = 'sharebtn';
-    this.shareBtn.onclick = () => {
-      this.onShare();
-      this.shareBtn.blur();
-    };
     this.customizeBtn.type = 'button';
     this.customizeBtn.className = 'sharebtn';
     this.customizeBtn.textContent = 'Customize desk';
     this.customizeBtn.hidden = true;
-    this.head.append(this.headText, this.customizeBtn, this.shareBtn);
+    this.head.append(this.headText, this.customizeBtn);
 
     this.banner.className = 'shareBanner';
     this.banner.hidden = true;
@@ -105,7 +154,6 @@ export class CallPanel {
     actions.append(this.openBtn, stop);
     text.append(title, this.bannerNote, actions);
     this.banner.append(this.bannerVideo, text);
-    this.setShareControl('idle');
   }
 
   /** Shows the Customize desk button in the heading (your own desk's view only), or hides it with null. */
@@ -118,18 +166,6 @@ export class CallPanel {
       open();
       this.customizeBtn.blur();
     });
-  }
-
-  /** The state of the Share screen button. */
-  setShareControl(state: ShareControl) {
-    const b = this.shareBtn;
-    b.classList.toggle('stop', state === 'sharing');
-    b.disabled = state === 'picking' || typeof state === 'object';
-    b.innerHTML = '';
-    const label =
-      state === 'sharing' ? 'Stop sharing' : state === 'picking' ? 'Sharing…' : typeof state === 'object' ? 'Unavailable' : 'Share screen';
-    b.append(Object.assign(document.createElement('span'), { className: 'sharebtnIcon', innerHTML: icon(state === 'sharing' ? 'screenOff' : 'screen') }), label);
-    b.title = typeof state === 'object' ? state.unavailable : state === 'sharing' ? 'Stop sharing your screen' : 'Share your screen with the people here';
   }
 
   /** Shows (or, with null, hides) the "You are sharing" banner with a small preview of your own screen. */

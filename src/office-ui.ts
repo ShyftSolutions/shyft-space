@@ -51,13 +51,14 @@ export function initOfficeUi(d: OfficeUiDeps) {
     },
   });
   hudPanels.registerCentre('deskCard', 'deskCard', () => closeDeskCard());
-  btn.onclick = () => {
+  // A click with the mouse leaves no focus on the button (the keys go back to the game); a key press (Enter, Space) keeps it (rule F1).
+  btn.onclick = (e) => {
     hudPanels.toggle('admin');
-    btn.blur();
+    if (e.detail > 0) btn.blur();
   };
   $<HTMLButtonElement>('deskBtn').onclick = (e) => {
     claimOrWalk();
-    (e.currentTarget as HTMLElement).blur();
+    if (e.detail > 0) (e.currentTarget as HTMLElement).blur();
   };
 }
 

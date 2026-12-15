@@ -6,9 +6,7 @@ import {
   limitUntil,
   nextMorning,
   pushRecent,
-  statusIcon,
   statusId,
-  statusLabel,
   type RecentStatus,
 } from '../shared/status';
 import { markOn } from './a11y';
@@ -18,6 +16,7 @@ export { statusBadge };
 import { hudPanels } from './hudPanels';
 import { readLocal, writeLocal } from './storage';
 import { statusColor } from './types';
+import { statusButtonLabel } from './hudText';
 
 export interface StatusDeps {
   send(msg: ClientMsg): void;
@@ -27,6 +26,9 @@ export interface StatusDeps {
   apply(status: PlayerStatus, opts?: { byMe?: boolean }): void;
   /** Another person's status, for the badge on their ring and wave notices. */
   statusOf?(id: string): PlayerStatus | undefined;
+  /** Your name and your picture (a front-facing character frame): the bar's Status button shows the picture with the status dot. */
+  name?(): string;
+  avatar?(): HTMLCanvasElement | undefined;
 }
 
 const STORE_KEY = 'shyft.status.v1';
@@ -71,8 +73,6 @@ let draft: { id: StatusId; text: string; emoji: string; minutes: string } = { id
 let customizeOpen = false;
 /** Closes the status panel (set up in `initStatus`). */
 let hideStatusPanel: () => void = () => {};
-/** The status button's tooltip when the label is just "Status" (the same words as index.html). */
-const STATUS_BTN_TITLE = 'Your status: click to change it (Ctrl+U toggles Do Not Disturb)';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 
@@ -94,9 +94,9 @@ export function initStatus(d: StatusDeps) {
       panel.hidden = true;
     },
   });
-  btn.onclick = () => {
+  btn.onclick = (e) => {
     hudPanels.toggle('status');
-    btn.blur();
+    if (e.detail > 0) btn.blur(); // a click leaves no focus on the button; a key press (Enter, Space) keeps it
   };
   hideStatusPanel = () => hudPanels.close('status');
   // Ctrl+U (⌘+U on a Mac) flips Do Not Disturb, as in Gather. Browsers use it for "view source", so we claim it.
@@ -151,20 +151,46 @@ export function toggleDnd() {
   if (deps) setStatus(deps.current().kind === 'dnd' ? 'available' : 'dnd');
 }
 
-/** Redraws the status button and, if open, the panel. Call whenever your status changes. */
+/** The parts of the Status button and what they show now, so a redraw that changes nothing touches nothing. */
+let statusFace: HTMLCanvasElement | null = null;
+let statusDot: HTMLElement | null = null;
+let shownFace: HTMLCanvasElement | undefined;
+let shownKey = '';
+
+/** Your picture (the head and shoulders of the front frame) into the button's round face. */
+function drawFace(face: HTMLCanvasElement, src: HTMLCanvasElement) {
+  const g = face.getContext('2d');
+  if (!g) return;
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, face.width, face.height);
+  const side = Math.round(src.width * 0.7);
+  g.drawImage(src, Math.round((src.width - side) / 2), Math.round(src.height * 0.04), side, side, 0, 0, face.width, face.height);
+}
+
+/** Redraws the status button (your picture with the status dot) and, if open, the panel. Call whenever your status or your picture changes. */
 export function refreshStatusUi() {
   if (!deps) return;
   const s = deps.current();
   const btn = $('statusBtn');
-  btn.textContent = '';
-  const dot = document.createElement('i');
-  dot.className = 'dot';
-  dot.style.background = statusColor(s);
-  let label = statusId(s) === 'available' ? 'Status' : `${statusIcon(s)} ${statusLabel(s)}`.trim();
-  if (s.until !== undefined && s.preset !== 'out') label += ` · ${Math.max(1, Math.ceil((s.until - Date.now()) / 60_000))}m`;
-  btn.append(dot, document.createTextNode(label));
-  // The button may cut a long label with an ellipsis (src/style.css): the tooltip keeps the whole text.
-  btn.title = statusId(s) === 'available' ? STATUS_BTN_TITLE : `${label}. ${STATUS_BTN_TITLE}`;
+  if (!statusFace || !statusDot || !btn.contains(statusFace)) {
+    statusFace = Object.assign(document.createElement('canvas'), { className: 'meFace', width: 32, height: 32 });
+    statusDot = Object.assign(document.createElement('i'), { className: 'meDot' });
+    btn.replaceChildren(statusFace, statusDot);
+    shownFace = undefined;
+    shownKey = '';
+  }
+  const face = deps.avatar?.();
+  if (face && face !== shownFace) {
+    drawFace(statusFace, face);
+    shownFace = face;
+  }
+  const label = statusButtonLabel(deps.name?.() ?? '', s);
+  const key = `${label}|${statusColor(s)}`;
+  if (key !== shownKey) {
+    shownKey = key;
+    statusDot.style.background = statusColor(s);
+    btn.setAttribute('aria-label', label);
+  }
   renderPanel();
 }
 

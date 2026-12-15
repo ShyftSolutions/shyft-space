@@ -72,16 +72,26 @@ describe('the panel manager on the page', () => {
     expect(open()).toEqual(['false', 'false', 'false', 'false', 'false']);
   });
 
-  it('Esc closes the side panel and puts focus on its button; Space then leaves the button', () => {
+  it('Esc closes the side panel and puts focus on its button, which keeps it for the keyboard (rule F1: Space and Enter press it)', () => {
     const { p, byId, log } = setup();
     p.open('pets');
     expect(p.escape()).toBe(true);
     expect(log).toEqual(['open pets', 'close pets']);
     const btn = byId('petsBtn') as unknown as FakeEl;
     expect(btn.focused).toBe(true);
-    for (const f of btn.listeners.keydown ?? []) f({ key: ' ' });
-    expect(btn.focused).toBe(false);
+    expect(btn.listeners.keydown ?? []).toEqual([]); // no handler takes Space or Enter away from the button
     expect(p.escape()).toBe(false);
+  });
+
+  it('Esc puts focus back on the button that opened Admin and Build too, and skips a button that is hidden', () => {
+    const { p, byId } = setup();
+    p.open('admin');
+    expect(p.escape()).toBe(true);
+    expect((byId('adminBtn') as unknown as FakeEl).focused).toBe(true);
+    (byId('petsBtn') as unknown as FakeEl).hidden = true;
+    p.open('pets');
+    expect(p.escape()).toBe(true);
+    expect((byId('petsBtn') as unknown as FakeEl).focused).toBe(false);
   });
 
   it('the centre slot shows only the newest dialog and the older one comes back', () => {

@@ -1,6 +1,8 @@
 // Small pure helpers for the words and choices of the new overlay (ui-redesign): the place chip's text, the chat badge, the keys card's
 // first-time rule and which hint shows on the hint line. No DOM here: src/office-ui.ts, src/main.ts and the chat code call these and write
 // the answers to the page only when they change.
+import type { PlayerStatus } from '../shared/protocol';
+import { statusIcon, statusId, statusLabel } from '../shared/status';
 
 /** What the chip says when you stand in no named place: the open floor of the office. */
 export const OPEN_FLOOR_NAME = 'Open Office';
@@ -72,4 +74,14 @@ export const HINT_ORDER: readonly HintId[] = ['deskHint', 'deskCue', 'lockHint']
 /** The one hint to show now, from which of them want to show; null when none does. */
 export function hintPriority(wanted: Readonly<Record<HintId, boolean>>): HintId | null {
   return HINT_ORDER.find((id) => wanted[id]) ?? null;
+}
+
+/**
+ * The Status button's name in the bar (its tip and its aria-label): "<Name> · <Status> · change status". A status with a limit shows the minutes
+ * left (except "Out for the day", which runs to the morning); a missing name is left out.
+ */
+export function statusButtonLabel(name: string, s: PlayerStatus, now = Date.now()): string {
+  let what = statusId(s) === 'available' ? statusLabel(s) : `${statusIcon(s)} ${statusLabel(s)}`.trim();
+  if (s.until !== undefined && s.preset !== 'out') what += ` · ${Math.max(1, Math.ceil((s.until - now) / 60_000))}m`;
+  return [name.trim(), what, 'change status'].filter(Boolean).join(' · ');
 }

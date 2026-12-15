@@ -400,6 +400,10 @@ select {
 #bar button.icon.off { color: var(--red); }
 /* A button that is on (a panel open, sharing): the soft accent mark and ring; never the plain accent against the bar (contrast.test.ts). */
 #bar button.on { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
+/* Your own picture with the status dot (src/status.ts). */
+#statusBtn canvas { width: 32px; height: 32px; border-radius: 50%; image-rendering: pixelated; background: var(--raise2); }
+#statusBtn .meDot { position: absolute; right: 4px; bottom: 4px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--raise); background: var(--green); }
+#statusBtn:hover .meDot, #statusBtn.on .meDot { border-color: var(--raise2); }
 #bar button:disabled, #bar button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 #bar button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 /* Leave match: a filled red button with a white label. */

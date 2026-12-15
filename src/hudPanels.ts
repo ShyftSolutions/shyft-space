@@ -169,15 +169,8 @@ export class HudPanels {
     this.close(t.id);
     const btnId = focusTarget(t.id);
     const btn = btnId ? this.byId(btnId) : null;
-    if (btn && !btn.hidden) {
-      btn.focus({ preventScroll: true });
-      // Space jumps and Enter opens the chat as before: the button must not take them as a press.
-      const drop = (e: KeyboardEvent) => {
-        if (e.key === ' ' || e.key === 'Enter') btn.blur();
-      };
-      btn.addEventListener('keydown', drop);
-      btn.addEventListener('blur', () => btn.removeEventListener('keydown', drop), { once: true });
-    }
+    // Focus goes back to the button that opened the panel; it stays there for keyboard use (Space and Enter press it, rule F1 in src/hudKeys.ts).
+    if (btn && !btn.hidden) btn.focus({ preventScroll: true });
     return true;
   }
 
