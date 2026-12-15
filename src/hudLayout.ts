@@ -31,6 +31,17 @@ export function pieceShift(width: number, pageWidth: number, minLeft: number, ma
   return pieceLeft(width, pageWidth, minLeft, maxRight) - Math.round(naturalLeft);
 }
 
+/** The room the bottom-centre zone (hint line, health box) may stand in: from the chat column's right edge plus the gap to the page inset. Same with the chat open or closed. */
+export function bottomCentreBounds(viewW: number, chatColumnRight: number): { left: number; right: number } {
+  return { left: chatColumnRight + HUD_GAP, right: viewW - HUD_INSET };
+}
+
+/** How far to move the bottom-centre zone (`width` wide, its left edge at `naturalLeft` with no shift) so it is centred on the page when the bounds allow, else as near as they do. */
+export function bottomCentreShift(width: number, viewW: number, chatColumnRight: number, naturalLeft: number): number {
+  const b = bottomCentreBounds(viewW, chatColumnRight);
+  return pieceShift(width, viewW, b.left, b.right, naturalLeft);
+}
+
 /** What one pill measures like, for pillNaturalWidth. */
 export interface PillMeasure {
   /** The pill's own scroll width (the full text of a pill that clips with an ellipsis) and the width of its borders. */

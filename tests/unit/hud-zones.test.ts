@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BAR_H, callLeftNow, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
+import { BAR_H, HUD_GAP, HUD_INSET, bottomCentreBounds, bottomCentreShift, callLeftNow, centreZone, hudReserves, topBand, type HudReservesInput } from '../../src/hudLayout';
 import { changedEntries } from '../../src/hudZones';
 import { HINT_ORDER, hintPriority, type HintId } from '../../src/hudText';
 
@@ -160,5 +160,65 @@ describe('the hint line in src/main.ts and src/office-ui.ts', () => {
     for (const id of ['deskHint', 'deskCue', 'lockHint', 'invertLook']) expect(line, id).toContain(`id="${id}"`);
     expect(html.match(/id="lockHint"/g)).toHaveLength(1);
     expect(html.match(/id="deskCue"/g)).toHaveLength(1);
+  });
+});
+
+describe('the bottom-centre zone (hint line, health box) sits over the bar, not beside it (FC2.11)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const zones = fs.readFileSync(path.join(root, 'src/hudZones.ts'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // The grid puts the chat column (420 px wide when the page allows) at the left inset, the zone's cell after the gap, a 0-wide third column,
+  // and the zone is centred in its cell: its natural left is the cell's left plus half the room left over.
+  const chatRight = (viewW: number) => HUD_INSET + Math.min(420, Math.max(260, viewW - 2 * HUD_INSET));
+  const natural = (viewW: number, w: number) => {
+    const cellLeft = chatRight(viewW) + HUD_GAP, cellW = viewW - HUD_INSET - cellLeft;
+    return cellLeft + Math.max(0, (cellW - Math.min(w, cellW)) / 2);
+  };
+  const leftFor = (viewW: number, w = 452) => Math.round(natural(viewW, w)) + bottomCentreShift(w, viewW, chatRight(viewW), natural(viewW, w));
+
+  it('the bounds are the chat column\'s right edge plus the gap, and the page inset', () => {
+    expect(bottomCentreBounds(1440, 436)).toEqual({ left: 436 + HUD_GAP, right: 1440 - HUD_INSET });
+  });
+  it('a 452 px line is page-centred at 1920 and 1440', () => {
+    expect(leftFor(1920)).toBe(734);
+    expect(leftFor(1440)).toBe(494);
+  });
+  it('at 1280 the chat column\'s edge is the left bound (444); at 1024 and 900 the line stays inside the room right of the chat, as near the middle as it allows', () => {
+    expect(leftFor(1280)).toBe(444);
+    expect(leftFor(1024)).toBe(444);
+    expect(leftFor(900)).toBe(444);
+    for (const w of [1024, 900]) expect(leftFor(w)).toBeGreaterThanOrEqual(chatRight(w) + HUD_GAP);
+  });
+  it('the shift is measured from the natural place: the second pass (shift taken off, same box) is the same shift, so it writes nothing', () => {
+    const n = Math.round(natural(1440, 452));
+    const shift = bottomCentreShift(452, 1440, chatRight(1440), n);
+    expect(shift).not.toBe(0);
+    // after the write the box sits at n + shift; the pass reads that box, takes the shift it wrote off, and gets n again
+    const boxLeft = n + shift;
+    expect(bottomCentreShift(452, 1440, chatRight(1440), boxLeft - shift)).toBe(shift);
+  });
+  it('the bounds do not depend on the chat being open: only the column, not the chat\'s own height or text, is read', () => {
+    expect(zones).toMatch(/gridTemplateColumns/);
+  });
+
+  it('the pass writes the zone\'s shift as --hud-bc-dx only when it changed, reads it after the property writes and takes the last shift off', () => {
+    expect(zones).toMatch(/const bottomShift = new WeakMap<HTMLElement, number>\(\)/);
+    const at = zones.indexOf("zone('bottom-centre')", zones.indexOf('// 4. Place the dialogs'));
+    expect(at).toBeGreaterThan(zones.indexOf('for (const [k, v] of props) root.style.setProperty(k, v);'));
+    const block = zones.slice(at, zones.indexOf('// Newest notice stays in view'));
+    expect(block).toMatch(/bottomCentreShift\(/);
+    expect(block).toMatch(/box\.left - was/);
+    expect(block).toMatch(/if \(dx !== was\)/);
+    expect(block).toMatch(/setProperty\('--hud-bc-dx'/);
+    expect(block).toMatch(/!(\(box\.width > 0\)|box\.width)|box\.width > 0/); // an empty zone (no width) writes nothing
+  });
+  it('the style sheet moves the zone by it with a relative left, no size change', () => {
+    const body = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === '[data-hud-zone="bottom-centre"]').map((m) => m[2]).join(';');
+    expect(body).toMatch(/position\s*:\s*relative/);
+    expect(body).toMatch(/left\s*:\s*var\(--hud-bc-dx,\s*0px\)/);
+  });
+  it('the header comment lists the zone\'s shift as a write that moves a piece without resizing it', () => {
+    expect(zones.slice(0, zones.indexOf('import ')).replace(/\s+/g, ' ')).toMatch(/bottom-centre zone[^.]*(shift|moved)/i);
   });
 });

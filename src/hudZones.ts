@@ -27,8 +27,13 @@
 //                    finds the same value and writes nothing more (--hud-centre-top still comes only from the pass)
 //   centre dialogs   (#deskCard, #arenaShop, #arenaBoard) shown or hidden, and their size: read to centre them on the page; the shift
 //                    written moves them without resizing them
+//   bottom-centre zone   (the hint line and the arena health box) is moved sideways the same way (--hud-bc-dx on the zone, a relative `left`):
+//                    its box is read after the property writes, with the shift last written taken off, and the shift written puts it on
+//                    the page's middle when the room right of the chat column allows, else as near as it does. The column's width comes from
+//                    the bottom band's resolved grid columns (the same open or closed chat), never from the zone; the zone's size does not
+//                    follow its left, so the pass that a shift provokes reads the same numbers and writes nothing. An empty zone (0 wide) is skipped.
 // Not watched, because its size follows what this file writes: the side slot. (The view switch is watched for its width; the small map's size comes from the world's size, which schedules a pass.) The window's size, the view (2D or first person) and a change of the open side panel also schedule a pass.
-import { BAR_H, HUD_GAP, callLeftNow, centreZone, hudReserves, jamMaxH, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
+import { BAR_H, HUD_GAP, bottomCentreShift, callLeftNow, centreZone, hudReserves, jamMaxH, pieceShift, pillNaturalWidth, topBand } from './hudLayout';
 import { hudPanels } from './hudPanels';
 
 export interface HudZonesDeps {
@@ -95,6 +100,17 @@ function callPanelNow() {
 
 /** The shift last written to each centre dialog (its left edge now minus this is where the style sheet's centring puts it). */
 const dialogShift = new WeakMap<HTMLElement, number>();
+/** The shift last written to the bottom-centre zone. */
+const bottomShift = new WeakMap<HTMLElement, number>();
+
+/** The chat column's right edge (page x): the bottom band's first resolved grid column, so it is the same whether the chat is open, closed or empty. */
+function chatColumnRight(): number {
+  const band = zone('bottom');
+  if (!band) return 0;
+  const first = parseFloat(getComputedStyle(band).gridTemplateColumns.split(' ')[0] ?? '');
+  const left = band.getBoundingClientRect().left;
+  return Number.isFinite(first) ? left + first : (byId('chat')?.getBoundingClientRect().right ?? left);
+}
 
 function pass() {
   frame = 0;
@@ -192,6 +208,19 @@ function pass() {
     if (dx !== was) {
       dialogShift.set(e, dx);
       e.style.setProperty('--hud-dx', `${dx}px`);
+    }
+  }
+  // The hint line and the health box (the bottom-centre zone) go to the page's middle too: read after the writes, shift taken off.
+  const bottomEl = zone('bottom-centre');
+  if (bottomEl) {
+    const box = bottomEl.getBoundingClientRect();
+    if (box.width > 0) {
+      const was = bottomShift.get(bottomEl) ?? 0;
+      const dx = bottomCentreShift(box.width, viewW, chatColumnRight(), box.left - was);
+      if (dx !== was) {
+        bottomShift.set(bottomEl, dx);
+        bottomEl.style.setProperty('--hud-bc-dx', `${dx}px`);
+      }
     }
   }
   // Newest notice stays in view when the box is capped and scrolls.

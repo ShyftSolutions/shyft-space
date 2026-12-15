@@ -157,7 +157,8 @@ html, body {
 /* The dialogs sit in the middle of the page when the zone's bounds allow it, else as near as they allow: src/hudZones.ts writes the shift
    from the centred-in-the-zone place (--hud-dx on the dialog itself). Moving a dialog this way never changes its size. */
 [data-hud-zone="centre"] > .panel { position: relative; left: var(--hud-dx, 0px); }
-[data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+/* Moved sideways (never resized) by src/hudZones.ts so the hint line and the health box sit over the bar's middle when the chat column leaves room: --hud-bc-dx. */
+[data-hud-zone="bottom-centre"] { position: relative; left: var(--hud-bc-dx, 0px); grid-area: centre; justify-self: center; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 
 button {
   font: inherit;
