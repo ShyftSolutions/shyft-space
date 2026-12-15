@@ -34,10 +34,10 @@ import {
   SIGNED_OUT_CLOSE,
   type Identity,
   type MeBody,
-  type SignInConfig,
+  type OidcConfig,
 } from './sign-in';
 
-export interface SignInOptions extends SignInConfig {
+export interface SignInOptions extends OidcConfig {
   /** The clock for cookies (ms); tests move it. The provider's tokens are checked against the real clock. */
   now?: () => number;
   /** The client's address for the per-address limits (TRUST_PROXY aware). */

@@ -9,7 +9,7 @@ import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
 import { parseFrameAncestors } from './safety-headers';
 import type { TurnConfig } from './turn';
-import { parseSignIn, type SignInConfig } from './sign-in';
+import { missingSwitch, parseSignIn, type SignInConfig } from './sign-in';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
@@ -48,7 +48,7 @@ export interface Config {
   fakeDate?: number;
   /** OFFICE_HEMISPHERE: `south`, anything else `north`. */
   hemisphere: 'north' | 'south';
-  /** SIGN_IN=oidc and its companions; undefined = sign-in off (the default). */
+  /** SIGN_IN=oidc or portal and its companions; undefined = sign-in off (the default). */
   signIn?: SignInConfig;
 }
 
@@ -110,6 +110,8 @@ export function readConfig(env: Record<string, string | undefined>, root: string
     }
   }
 
+  const half = missingSwitch(env);
+  if (half) errors.push(half);
   const signInResult = parseSignIn(env, publicUrl);
   errors.push(...signInResult.errors);
 

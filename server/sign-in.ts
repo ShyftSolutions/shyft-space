@@ -1,17 +1,29 @@
 /**
  * Signing in (pure rules): the settings, the signed cookies, which paths need a sign-in and what `/api/me` answers.
- * Nothing here talks to the network; `server/oidc.ts` does that and is loaded only when sign-in is on.
+ * Nothing here talks to the network; `server/oidc.ts` (SIGN_IN=oidc) and `server/portal.ts` (SIGN_IN=portal) do that,
+ * and each is loaded only when it is the one switched on.
  *
  * A cookie value is `base64url(JSON payload) + "." + base64url(HMAC-SHA256(secret, purpose + "." + payloadPart))`.
  * The purpose (`session` or `flow`) is part of what is signed, so one kind can never be used as the other.
  */
 import crypto from 'node:crypto';
 import { isUuid } from '../shared/member';
+import { cleanName } from './clean-name';
 
 /** Who a signed-in connection is. `iat` is when the person signed in, `exp` when that sign-in stops opening connections. */
-export type Identity = { memberId: string; name: string; sid: string; iat: number; exp: number };
+export type Identity = {
+  memberId: string;
+  name: string;
+  sid: string;
+  iat: number;
+  exp: number;
+  /** Behind a portal: the person's role there is the one PORTAL_ADMIN_ROLE names. */
+  admin?: boolean;
+  /** Behind a portal: when the portal's own sign-in ends (ms), if it says so. */
+  endsAt?: number;
+};
 
-export type SignInConfig = {
+export type OidcConfig = {
   mode: 'oidc';
   /** Exactly as given (trailing slash included): the provider's discovered issuer must match it. */
   issuerUrl: string;
@@ -21,6 +33,21 @@ export type SignInConfig = {
   /** The office's normalised PUBLIC_URL. */
   publicUrl: string;
 };
+
+/** The office runs behind a company portal that signs people in (server/portal.ts). */
+export type PortalConfig = {
+  mode: 'portal';
+  /** Exactly as given: the portal's tokens must name it. */
+  issuerUrl: string;
+  /** Where the portal publishes the keys its tokens are signed with. */
+  jwksUrl: string;
+  /** The office's name at the portal: its tokens' audience, and the office's path there (`/apps/<slug>`). */
+  slug: string;
+  /** PORTAL_ADMIN_ROLE: the portal role whose people are office admins; unset = no role is. */
+  adminRole?: string;
+};
+
+export type SignInConfig = OidcConfig | PortalConfig;
 
 export type Purpose = 'session' | 'flow';
 export type Note = 'signed-out' | 'failed';
@@ -48,6 +75,12 @@ const MAX_COOKIE_PAIRS = 50;
 const B64U = /^[A-Za-z0-9_-]+$/;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CLIENT_ID = /^[\x21-\x7e]{1,200}$/;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const ROLE = /^[\x21-\x7e]([\x20-\x7e]{0,62}[\x21-\x7e])?$/;
+/** The role everyone who may use the office has at the portal. */
+export const MEMBER_ROLE = 'member';
+const OIDC_SETTINGS = ['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'SESSION_SECRET'];
+const PORTAL_SETTINGS = ['SHYFT_PORTAL_ISSUER', 'SHYFT_PORTAL_JWKS_URL', 'SHYFT_APP_AUD', 'PORTAL_ADMIN_ROLE'];
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 // --- settings -----------------------------------------------------------------------------------------------
@@ -67,18 +100,68 @@ function urlProblem(name: string, text: string): string | undefined {
   return undefined;
 }
 
+type Env = Record<string, string | undefined>;
+
+/** Which of these settings have a value (empty or only spaces = none). */
+const present = (env: Env, names: readonly string[]) => names.filter((n) => (env[n] ?? '').trim() !== '');
+
 /**
- * Reads SIGN_IN and its companions. Unset, empty or `off` = off, and then the OIDC settings are ignored entirely.
+ * The problem when sign-in settings are there but SIGN_IN is not: the office would run open while it looks protected.
+ * One line with the settings' names, never their values. SIGN_IN=off written out is a choice, so no problem.
+ */
+export function missingSwitch(env: Env): string | undefined {
+  if ((env.SIGN_IN ?? '').trim() !== '') return undefined;
+  const found = present(env, [...OIDC_SETTINGS, ...PORTAL_SETTINGS]);
+  if (found.length === 0) return undefined;
+  return `SIGN_IN is not set, but these sign-in settings are: ${found.join(', ')}. Set SIGN_IN to oidc or portal to switch sign-in on, or set SIGN_IN=off to run without sign-in on purpose`;
+}
+
+/** Settings of the other way to sign in: a mix-up the office does not guess about. */
+function otherWay(env: Env, mode: 'oidc' | 'portal'): string | undefined {
+  const found = present(env, mode === 'oidc' ? PORTAL_SETTINGS : OIDC_SETTINGS);
+  if (found.length === 0) return undefined;
+  const other = mode === 'oidc' ? 'portal' : 'oidc';
+  return `SIGN_IN=${mode} cannot be used together with the settings of SIGN_IN=${other}: unset ${found.join(', ')}, or set SIGN_IN=${other}`;
+}
+
+/** SIGN_IN=portal's own settings. */
+function parsePortal(env: Env): { signIn?: PortalConfig; errors: string[] } {
+  const errors: string[] = [];
+  const address = (name: string) => {
+    const text = (env[name] ?? '').trim();
+    const problem = text ? urlProblem(name, text) : `${name} must be set when SIGN_IN=portal`;
+    if (problem) errors.push(problem);
+    return text;
+  };
+  const issuerUrl = address('SHYFT_PORTAL_ISSUER');
+  const jwksUrl = address('SHYFT_PORTAL_JWKS_URL');
+  const slug = (env.SHYFT_APP_AUD ?? '').trim();
+  if (!slug) errors.push('SHYFT_APP_AUD must be set when SIGN_IN=portal');
+  // It becomes a path and is written into the page.
+  else if (!SLUG.test(slug)) errors.push('SHYFT_APP_AUD must be 1 to 63 lower-case letters, digits or dashes, not starting with a dash');
+  const adminRole = (env.PORTAL_ADMIN_ROLE ?? '').trim() || undefined;
+  if (adminRole === MEMBER_ROLE) errors.push(`PORTAL_ADMIN_ROLE must not be ${MEMBER_ROLE}, the role everyone has`);
+  else if (adminRole !== undefined && !ROLE.test(adminRole)) errors.push('PORTAL_ADMIN_ROLE must be 1 to 64 plain characters');
+  if (errors.length > 0) return { errors };
+  return { signIn: { mode: 'portal', issuerUrl, jwksUrl, slug, ...(adminRole ? { adminRole } : {}) }, errors };
+}
+
+/**
+ * Reads SIGN_IN and its companions. Unset, empty or `off` = off, and then its companions are ignored here
+ * (settings without their switch are `missingSwitch`'s to refuse).
  * `publicUrl` is the office's PUBLIC_URL as config.ts normalised it (undefined when unset or refused there).
  * Each problem is one line naming the setting; secrets and URL values are never repeated.
  */
 export function parseSignIn(
-  env: Record<string, string | undefined>,
+  env: Env,
   publicUrl: string | undefined,
 ): { signIn?: SignInConfig; errors: string[] } {
   const mode = (env.SIGN_IN ?? '').trim().toLowerCase();
   if (mode === '' || mode === 'off') return { errors: [] };
-  if (mode !== 'oidc') return { errors: ['SIGN_IN must be off or oidc'] };
+  if (mode !== 'oidc' && mode !== 'portal') return { errors: ['SIGN_IN must be off, oidc or portal'] };
+  const mixed = otherWay(env, mode);
+  if (mixed) return { errors: [mixed] };
+  if (mode === 'portal') return parsePortal(env);
 
   const errors: string[] = [];
   const issuerUrl = (env.OIDC_ISSUER_URL ?? '').trim();
@@ -226,7 +309,8 @@ export function isOpenPath(path: string): boolean {
 export type MeBody =
   | { signIn: 'off' }
   | { signIn: 'on'; signedIn: false; note?: Note }
-  | { signIn: 'on'; signedIn: true; memberId: string; name: string };
+  | { signIn: 'on'; signedIn: true; memberId: string; name: string }
+  | { signIn: 'on'; how: 'portal'; signedIn: true; memberId: string; name: string; endsInMs?: number };
 
 /** What `GET /api/me` answers: off, signed out (401, with the note) or who you are. */
 export function meAnswer(mode: 'off' | 'on', identity: Identity | null, note: Note | undefined): { status: number; body: MeBody } {
@@ -250,4 +334,55 @@ export function accountName(claims: Record<string, unknown>): string {
     }
   }
   return 'Shyft colleague';
+}
+
+// --- behind a portal ----------------------------------------------------------------------------------------
+
+/**
+ * Who a checked portal token is about, or the one word for what it lacks. Only the id, the name, the times and whether
+ * the role is the admin one are taken: `sub` is the person's email there, and that, the groups and the token's own ids
+ * never get past this function. `iat` and `session_exp` are in seconds.
+ */
+export function portalIdentity(claims: Record<string, unknown>, adminRole: string | undefined): Identity | 'subject' | 'issued-at' | 'user-id' {
+  const { sub, email, iat, user_id: userId, session_exp: sessionExp } = claims;
+  if (typeof sub !== 'string' || sub === '') return 'subject';
+  if (!isTime(iat)) return 'issued-at';
+  if (!isUuid(userId)) return 'user-id';
+  // An account with no name may carry its address there instead: that is not shown to everyone.
+  const named = typeof claims.name === 'string' ? claims.name.trim().toLowerCase() : '';
+  const isAddress = [sub, email].some((v) => typeof v === 'string' && v.trim().toLowerCase() === named);
+  const endsAt = isTime(sessionExp) ? sessionExp * 1000 : undefined;
+  return {
+    memberId: userId.toLowerCase(),
+    name: cleanName(accountName(isAddress ? {} : { name: claims.name })),
+    sid: '',
+    iat: iat * 1000,
+    exp: endsAt ?? iat * 1000 + MAX_STAY_MS,
+    ...(endsAt !== undefined ? { endsAt } : {}),
+    ...(adminRole !== undefined && claims.app_role === adminRole ? { admin: true } : {}),
+  };
+}
+
+/** What `GET /api/me` answers behind a portal: the person's own id and name, and how long the sign-in still lasts. */
+export function portalMe(identity: Identity | null, now: number): { status: number; body: MeBody } {
+  if (!identity) return meAnswer('on', null, undefined);
+  return {
+    status: 200,
+    body: {
+      signIn: 'on', how: 'portal', signedIn: true, memberId: identity.memberId, name: identity.name,
+      ...(identity.endsAt !== undefined ? { endsInMs: Math.max(0, identity.endsAt - now) } : {}),
+    },
+  };
+}
+
+/** What the portal reads at /.well-known/app-roles to offer the office's roles. */
+export function appRoles(slug: string, adminRole: string | undefined) {
+  return {
+    slug,
+    version: 1,
+    roles: [
+      { name: MEMBER_ROLE, description: 'Can use the office.' },
+      ...(adminRole !== undefined ? [{ name: adminRole, description: 'Can use the office and its admin controls.' }] : []),
+    ],
+  };
 }

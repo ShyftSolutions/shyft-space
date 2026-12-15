@@ -18,6 +18,7 @@ import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-
 import { awayText, cleanStatus, devicesOff, shownStatus } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
+import { cleanName } from './clean-name';
 import { who } from './log-format';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
@@ -49,6 +50,8 @@ import { originAllowed } from './origin';
 import { relayIce, type TurnConfig } from './turn';
 import { isOpenPath, meAnswer, overStay, SIGNED_OUT_CLOSE, type Identity, type SignInConfig } from './sign-in';
 import type { SignInRuntime } from './oidc';
+
+export { cleanName };
 
 export interface ServerOptions {
   port: number;
@@ -267,22 +270,6 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
 };
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
-const NAME_MAX = 24;
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-/**
- * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
- * paragraph separators, no direction characters (they can reverse the text after the name), at most 24 UTF-16 units, cut only between whole characters.
- */
-export function cleanName(n: unknown): string {
-  const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '').trim();
-  let out = '';
-  for (const { segment } of graphemes.segment(s)) {
-    if (out.length + segment.length > NAME_MAX) break;
-    out += segment;
-  }
-  return out.trim() || 'Guest';
-}
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
@@ -1751,6 +1738,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // Sign-in on: its module (and the OpenID library) is loaded now, before the first request can arrive.
     const config = opts.signIn;
+    if (config.mode !== 'oidc') {
+      fail(new Error('SIGN_IN=portal is not available in this build'));
+      return;
+    }
     const load = opts.signInLoader ?? (() => import('./oidc'));
     Promise.resolve()
       .then(load)

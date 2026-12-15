@@ -187,8 +187,8 @@ describe('server settings from the environment', () => {
     expect(ok({ MAX_SOCKETS: ' 3 ', MAX_SOCKETS_PER_ADDRESS: '2' })).toMatchObject({ maxSockets: 3, maxSocketsPerAddress: 2 });
   });
 
-  it('does not read the names reserved for sign-in', () => {
-    const config = ok({ OIDC_ISSUER_URL: 'not a url', SESSION_SECRET: 'x', OFFICE_ADMIN_GROUP: 'g' });
+  it('does not read the names reserved for sign-in with SIGN_IN=off', () => {
+    const config = ok({ SIGN_IN: 'off', OIDC_ISSUER_URL: 'not a url', SESSION_SECRET: 'x', OFFICE_ADMIN_GROUP: 'g' });
     expect(JSON.stringify(config)).not.toContain('not a url');
   });
 
