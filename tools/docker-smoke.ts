@@ -1,10 +1,9 @@
 // Image check: `npm run docker:smoke`
 //
 // Builds the image from the Dockerfile for this machine's own platform (or, with SMOKE_IMAGE, takes one you built), runs
-// it and checks it end to end: /health and
-// /ready, two people who see each other, a desk claim that survives `docker stop` (close code 1012, exit 0) and
-// `docker start`, a start under a read-only root, a bad setting that stops with one line, the user id and the files
-// in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
+// it and checks it end to end: /health and /ready, two people who see each other, a desk claim that survives
+// `docker stop` (close code 1012, exit 0) and `docker start`, a start under a read-only root, a bad setting that stops
+// with one line, the user id and the files in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
 //
 // Where the container is reached (it is never published on every interface):
 //   SMOKE_NET=<docker network>  the container joins that network with no published port and the script talks to
@@ -370,8 +369,12 @@ async function run() {
   await step('a bad setting (PORT=abc): exit 1 and one line that names it', async () => {
     containers.push(ours(bad));
     const r = await docker(['run', '--name', bad, '-e', 'DATA_DIR=/data', '-v', `${volume}:/data`, '-e', 'PORT=abc', image]);
-    const lines = `${r.out}${r.err}`.trim().split('\n').filter(Boolean);
-    must(r.code === 1, `exit code was ${r.code}`);
+    must(r.code === 1, `exit code was ${r.code}: ${firstLine(r.err)}`);
+    // The container's own output, from its log: `docker run` adds warnings of its own (an image for another
+    // architecture) and can miss the output of a container that ends at once.
+    const logs = await docker(['logs', ours(bad)]);
+    must(logs.code === 0, `docker logs failed: ${firstLine(logs.err)}`);
+    const lines = `${logs.out}${logs.err}`.trim().split('\n').filter(Boolean);
     must(lines.length === 1 && lines[0].includes('PORT'), `output was ${lines.length} lines: ${lines[0] ?? ''}`);
     return lines[0];
   });
