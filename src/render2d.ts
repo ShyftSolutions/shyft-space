@@ -245,13 +245,33 @@ type StatusLike = Pick<PlayerStatus, 'kind' | 'preset' | 'emoji'>;
  * about three quarters of it but never below 14 CSS px, which reads as large as the old pixel font did.
  * `dotOrStatus` adds a small status circle before the name: a color, or a status (which also adds its icon).
  */
+/** The look of a name tag, in both views: a dark rounded tag with white text, a status dot and a small tail (FR15). */
+export const NAME_TAG = { fill: '#27252a', text: '#ffffff', radius: 8, tail: 4, weight: 600 } as const;
+
+// Measuring text is the costly part of a tag, and a name is drawn every frame: widths are kept by font and text. They are measured with
+// whatever font is loaded at the time, so main.ts clears them once Inter has loaded (clearNameTagWidths) and the next frame measures again.
+const tagWidths = new Map<string, number>();
+const TAG_WIDTHS_MAX = 400;
+
+/** Drops every kept name width: the interface font has loaded, so the ones measured with the fallback are wrong. */
+export function clearNameTagWidths() {
+  tagWidths.clear();
+}
+
 /** The box of a name tag (and its text size), measured with the tag font. */
 export function nameTagBox(ctx: CanvasRenderingContext2D, text: string, size: number, withDot: boolean) {
   const px = Math.max(14, Math.round(size * 0.78));
-  ctx.font = `700 ${px}px ${UI_FONT}`;
+  ctx.font = `${NAME_TAG.weight} ${px}px ${UI_FONT}`;
+  const key = `${px}|${text}`;
+  let textW = tagWidths.get(key);
+  if (textW === undefined) {
+    textW = Math.ceil(ctx.measureText(text).width);
+    if (tagWidths.size >= TAG_WIDTHS_MAX) tagWidths.clear();
+    tagWidths.set(key, textW);
+  }
   const d = Math.round(px * 0.55);
   const h = px + 8;
-  const w = Math.ceil(ctx.measureText(text).width) + 18 + (withDot ? d + 5 : 0);
+  const w = textW + 18 + (withDot ? d + 5 : 0);
   return { px, w, h, d };
 }
 
@@ -265,8 +285,14 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
   const { w, h, d } = nameTagBox(ctx, text, size, !!dot);
   const dotW = dot ? d + 5 : 0;
   const x = Math.round(cx - w / 2), y = Math.round(bottom - h);
-  ctx.fillStyle = 'rgba(20, 22, 40, 0.82)';
-  roundedRect(ctx, x, y, w, h, h / 2);
+  ctx.fillStyle = NAME_TAG.fill;
+  roundedRect(ctx, x, y, w, h, NAME_TAG.radius);
+  ctx.fill();
+  ctx.beginPath(); // the small tail, pointing down at the person
+  ctx.moveTo(Math.round(cx) - NAME_TAG.tail, y + h - 1);
+  ctx.lineTo(Math.round(cx) + NAME_TAG.tail, y + h - 1);
+  ctx.lineTo(Math.round(cx), y + h + NAME_TAG.tail);
+  ctx.closePath();
   ctx.fill();
   if (dot) {
     ctx.fillStyle = dot;
@@ -274,7 +300,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
     ctx.arc(x + 9 + d / 2, y + h / 2, d / 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = NAME_TAG.text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, cx + dotW / 2, y + h / 2 + 1);
@@ -288,7 +314,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
 export function drawWhyNot(ctx: CanvasRenderingContext2D, text: string, cx: number, tagBottom: number) {
   ctx.font = `600 12px ${UI_FONT}`;
   const w = Math.ceil(ctx.measureText(text).width) + 12;
-  ctx.fillStyle = 'rgba(20, 22, 40, 0.72)';
+  ctx.fillStyle = 'rgba(39, 37, 42, 0.92)'; // NAME_TAG.fill, a little see-through
   roundedRect(ctx, Math.round(cx - w / 2), Math.round(tagBottom + 2), w, 16, 8);
   ctx.fill();
   ctx.fillStyle = '#fff';
@@ -336,7 +362,7 @@ export function drawBubble(ctx: CanvasRenderingContext2D, text: string, cx: numb
   ctx.closePath();
   ctx.fill();
   ctx.restore();
-  ctx.fillStyle = '#1a1c2c';
+  ctx.fillStyle = '#141414';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   shown.forEach((l, i) => ctx.fillText(l, cx, y + 6 + i * lh));

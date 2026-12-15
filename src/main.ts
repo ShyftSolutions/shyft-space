@@ -20,7 +20,7 @@ import {
 } from './office-ui';
 import { Net } from './net';
 import { session } from './session';
-import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
+import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
 import { defaultZoom, rescale, stepZoom } from './scale';
 import { handleSocialNotify, initStatus, refreshStatusUi, statusPrefs } from './status';
@@ -1638,6 +1638,10 @@ function watchPixelRatio() {
 async function loadUiFont() {
   const loaded = Promise.all([document.fonts.load('500 14px Inter'), document.fonts.ready]).catch(() => {});
   await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 2000))]);
+  // Name widths measured before Inter was there are wrong: drop them now, and again whenever a font file finishes loading later
+  // (the Latin-extended file loads only when a name needs it).
+  clearNameTagWidths();
+  document.fonts.addEventListener('loadingdone', clearNameTagWidths);
 }
 
 async function start() {
