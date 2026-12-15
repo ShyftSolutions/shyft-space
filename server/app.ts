@@ -247,9 +247,12 @@ const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
 const NAME_MAX = 24;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-/** A display name: no control characters, at most 24 UTF-16 units, cut only between whole characters. */
+/**
+ * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
+ * paragraph separators, at most 24 UTF-16 units, cut only between whole characters.
+ */
 export function cleanName(n: unknown): string {
-  const s = String(n ?? '').replace(/\p{Cc}/gu, '').trim();
+  const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029]/gu, '').trim();
   let out = '';
   for (const { segment } of graphemes.segment(s)) {
     if (out.length + segment.length > NAME_MAX) break;
