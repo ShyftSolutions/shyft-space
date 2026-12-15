@@ -98,7 +98,7 @@ function initPlaceChip() {
  */
 export function setPlaceChip(input: PlaceChipInput, faces: HTMLCanvasElement[] = []) {
   const t = placeChipText(input);
-  const key = `${t.label}|${faces.length}`;
+  const key = `${t.label}|${faces.length}|${t.showOffice}`;
   const sameFaces = faces.length === chipFaces.length && faces.every((f, i) => f === chipFaces[i]);
   if (key === chipKey && sameFaces) return;
   const chip = $('placeChip');
@@ -109,6 +109,9 @@ export function setPlaceChip(input: PlaceChipInput, faces: HTMLCanvasElement[] =
     chip.querySelector<HTMLElement>('.chipLock')!.hidden = !t.privateMark;
     chip.querySelector('.chipLockText')!.textContent = [t.privateMark, t.here].filter(Boolean).join(' · ');
     chip.querySelector('.chipCount')!.textContent = t.count;
+    // `hidden` (the style sheet's `[hidden] { display: none !important }`): the faces keep their canvases, so leaving the room shows them again.
+    chip.querySelector<HTMLElement>('.chipFaces')!.hidden = !t.showOffice;
+    chip.querySelector<HTMLElement>('.chipCount')!.hidden = !t.showOffice;
     const said = [t.name, t.privateMark].filter(Boolean).join(', ');
     if (said !== chipSaid) {
       chipSaid = said;

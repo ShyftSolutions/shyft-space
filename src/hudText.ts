@@ -28,6 +28,8 @@ export interface PlaceChipText {
   privateMark: string;
   /** "3 here" for a private room whose head count is known (kept from the old private-room label), else "". */
   here: string;
+  /** Whether the small faces and the office count show. False only in a private room whose head count is known: the lock part ("Private · 3 here") takes their place so the name keeps its room. The label always holds the count. */
+  showOffice: boolean;
   /** The chip button's name for screen readers: place, "Private" when it is, and the count. */
   label: string;
 }
@@ -41,7 +43,7 @@ export function placeChipText(i: PlaceChipInput): PlaceChipText {
   const count = talking >= 2 ? `${talking} talking` : others === 0 ? 'Just you' : `${others + 1} in the office`;
   const privateMark = i.isPrivate ? 'Private' : '';
   const here = i.isPrivate && i.occupants !== undefined && Number.isFinite(i.occupants) ? `${whole(i.occupants)} here` : '';
-  return { name, count, privateMark, here, label: [name, privateMark, here, count].filter(Boolean).join(', ') };
+  return { name, count, privateMark, here, showOffice: !here, label: [name, privateMark, here, count].filter(Boolean).join(', ') };
 }
 
 /** What kind of chat line arrived: someone else's, your own, or the app's own (welcome, "X joined/left", the blocked-camera help). */

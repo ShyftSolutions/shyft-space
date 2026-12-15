@@ -195,7 +195,7 @@ select {
 /* The place chip (top left): the place, "Private" with a lock where it is, small faces and the count. */
 #placeChip {
   flex: none; display: flex; align-items: center; gap: 10px;
-  height: 44px; max-width: min(320px, calc(100vw - 32px)); padding: 0 14px 0 12px;
+  height: 44px; max-width: min(360px, calc(100vw - 32px)); padding: 0 14px 0 12px;
   background: var(--panel); color: var(--text); border: 0; border-radius: 12px;
   box-shadow: 0 0 0 1px var(--line), var(--shadow);
   font: 600 14.5px/1 var(--font); text-align: left; white-space: nowrap;

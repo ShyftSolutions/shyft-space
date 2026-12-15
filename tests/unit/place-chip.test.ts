@@ -7,7 +7,7 @@ describe('placeChipText', () => {
   const at = (over: Partial<Parameters<typeof placeChipText>[0]> = {}) => placeChipText({ place: 'Meeting Room B', isPrivate: false, others: 3, talking: 0, ...over });
 
   it('names the room and counts the office: "4 in the office" is you and three others', () => {
-    expect(at()).toEqual({ name: 'Meeting Room B', count: '4 in the office', privateMark: '', here: '', label: 'Meeting Room B, 4 in the office' });
+    expect(at()).toEqual({ name: 'Meeting Room B', count: '4 in the office', privateMark: '', here: '', showOffice: true, label: 'Meeting Room B, 4 in the office' });
   });
   it('says "Just you" when nobody else is here', () => {
     expect(at({ others: 0 }).count).toBe('Just you');
@@ -35,6 +35,16 @@ describe('placeChipText', () => {
     expect(at({ isPrivate: true }).here).toBe('');
     expect(at({ isPrivate: false, occupants: 3 }).here).toBe('');
     expect(at({ isPrivate: false, occupants: 3 }).label).toBe('Meeting Room B, 4 in the office');
+  });
+  it('shows the faces and the office count everywhere except a private room whose head count is known (the label keeps both)', () => {
+    expect(at().showOffice).toBe(true);
+    expect(at({ isPrivate: true }).showOffice).toBe(true); // no head count: the count stays
+    expect(at({ isPrivate: false, occupants: 3 }).showOffice).toBe(true);
+    expect(at({ place: null, others: 24 }).showOffice).toBe(true);
+    expect(at({ isPrivate: true, occupants: 3 }).showOffice).toBe(false);
+    expect(at({ isPrivate: true, occupants: 0 }).showOffice).toBe(false);
+    expect(at({ isPrivate: true, occupants: 3, talking: 3 }).showOffice).toBe(false);
+    expect(at({ isPrivate: true, occupants: 3, talking: 3 }).label).toBe('Meeting Room B, Private, 3 here, 3 talking');
   });
   it('on the open floor it names the open office', () => {
     expect(at({ place: null }).name).toBe(OPEN_FLOOR_NAME);
@@ -109,6 +119,19 @@ describe('the place chip styles', () => {
     expect(rule('#placeChip')).toMatch(/max-width\s*:/);
   });
 
+  it('is up to 360 px wide (still never wider than the page less 32 px), so "Open Office", three faces and "25 in the office" fit', () => {
+    expect(rule('#placeChip')).toMatch(/max-width\s*:\s*min\(360px,\s*calc\(100vw - 32px\)\)/);
+  });
+
+  it('hides the faces and the count with the `hidden` attribute, which nothing in the style sheet can override', () => {
+    expect(css).toMatch(/\[hidden\]\s*\{\s*display\s*:\s*none\s*!important/);
+    for (const part of ['chipFaces', 'chipCount', 'chipLock']) {
+      const decl = rule(`#placeChip .${part}`);
+      expect(decl, part).not.toMatch(/display\s*:[^;]*!important/);
+      expect(html, part).toMatch(new RegExp(`class="${part}"`));
+    }
+  });
+
   it('rings a keyboard-focused chip and marks an open one in the soft accent', () => {
     expect(rule('#placeChip:focus-visible')).toMatch(/outline\s*:\s*2px solid var\(--accent-soft\)/);
     expect(rule('#placeChip[aria-expanded="true"]')).toMatch(/var\(--accent-soft\)/);
@@ -137,5 +160,14 @@ describe('the place chip in src/main.ts and src/hudZones.ts', () => {
     const ui = read('src/office-ui.ts');
     expect(ui).toMatch(/placeChipText\(/);
     expect(ui).toMatch(/if \(key === chipKey && sameFaces\) return;/);
+  });
+  it('the change key holds showOffice, and the faces and the count are shown or hidden from it when the key changes (also when the faces did not)', () => {
+    const ui = read('src/office-ui.ts');
+    expect(ui).toMatch(/const key = `[^`]*\$\{t\.showOffice\}[^`]*`;/);
+    expect(ui).toMatch(/querySelector<HTMLElement>\('\.chipFaces'\)!\.hidden = !t\.showOffice/);
+    expect(ui).toMatch(/querySelector<HTMLElement>\('\.chipCount'\)!\.hidden = !t\.showOffice/);
+    // both writes sit in the key branch, not in the `!sameFaces` branch
+    const keyBranch = ui.slice(ui.indexOf('if (key !== chipKey) {'), ui.indexOf('if (!sameFaces) {'));
+    expect(keyBranch).toMatch(/chipFaces[\s\S]*chipCount/);
   });
 });
