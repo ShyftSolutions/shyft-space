@@ -3,6 +3,7 @@
 // `tools/e2e/art-guard.json`; this file holds the parts node can check.
 import { describe, expect, it } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
+import { PLANT_SIZE } from '../../src/pet-display';
 
 /** FNV-1a over a string. */
 function hash(s: string): string {
@@ -16,5 +17,8 @@ describe('plant guard', () => {
     const plant = builtInCatalog().get('plant');
     expect(plant).toBeDefined();
     expect(hash(JSON.stringify(plant!.model))).toBe('9852a865');
+  });
+  it('keeps the size of a plant picture in first person', () => {
+    expect(PLANT_SIZE).toBe(0.5);
   });
 });

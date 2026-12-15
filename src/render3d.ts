@@ -23,6 +23,7 @@ import { drawBillboard, drawFloorOval, emptyBottomRows, ovalShrink, type FloorVi
 import { horizonRow } from './look';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
+import { petTexture } from './pets-art';
 
 const FACE_INDEX = { n: 0, e: 1, s: 2, w: 3 } as const;
 const PLANE = 0.66; // camera plane half-width -> ~67 degree field of view
@@ -52,8 +53,8 @@ export interface Label {
   player: Player;
 }
 
-/** Which side of a remote avatar faces the camera. */
-function facingDir(p: Player, viewX: number, viewY: number): Dir {
+/** Which side of a person or pet, standing at (x, y) and facing `a`, the camera sees. */
+function facingDir(p: { x: number; y: number; a: number }, viewX: number, viewY: number): Dir {
   let rel = p.a - Math.atan2(viewY - p.y, viewX - p.x);
   rel = Math.atan2(Math.sin(rel), Math.cos(rel));
   if (Math.abs(rel) < Math.PI / 4) return 'down';
@@ -307,7 +308,9 @@ export class Raycaster {
       sprites.push({ x: p.x, y: p.y, art, player: p, d: (p.x - px) ** 2 + (p.y - py) ** 2 });
     }
     for (const c of this.companions) {
-      sprites.push({ x: c.x, y: c.y, art: { tex: c.tex, w: c.size, h: c.size }, companion: c, d: (c.x - px) ** 2 + (c.y - py) ** 2 });
+      const tex = c.pet ? petTexture(c.pet.kind, c.pet.color, facingDir({ x: c.x, y: c.y, a: c.pet.a }, px, py), c.pet.pose, c.pet.step) : c.tex;
+      if (!tex) continue;
+      sprites.push({ x: c.x, y: c.y, art: { tex, w: c.size, h: c.size }, companion: c, d: (c.x - px) ** 2 + (c.y - py) ** 2 });
     }
     sprites.sort((a, b) => b.d - a.d);
     this.companionLabels = [];
