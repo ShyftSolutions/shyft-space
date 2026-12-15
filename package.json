@@ -20,6 +20,7 @@
     "docker:smoke": "tsx tools/docker-smoke.ts"
   },
   "dependencies": {
+    "openid-client": "6.9.1",
     "tsx": "^4.20.0",
     "ws": "^8.18.0",
     "pngjs": "^7.0.0"
