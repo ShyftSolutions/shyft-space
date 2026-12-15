@@ -1,6 +1,7 @@
 import { deviceHelp } from './deviceHelp';
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
+import { CallTimings, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
@@ -18,6 +19,11 @@ export interface MediaTransport {
   onSpeaking: (speaking: boolean) => void;
   /** Called when a device stops by itself (unplugged, or taken by another app); the other one keeps working. */
   onDeviceLost: (device: 'mic' | 'cam') => void;
+  /**
+   * Called with a link's connect record when it is complete (the tile is live and the first picture is known) or the link
+   * ended, once per link. With `debugTimings` on it is also called with null whenever a timing changed, so a readout can redraw.
+   */
+  onTimings: (due: LinkTiming | null) => void;
   /** In big meetings only some people may send video; others stay audio-only. */
   setVideoAllowed(allowed: boolean): void;
   setIceServers(servers: RTCIceServer[]): void;
@@ -30,6 +36,15 @@ export interface MediaTransport {
   setGain(peer: string, gain: number): void;
   /** Remote streams by peer id. */
   streams(): Map<string, MediaStream>;
+  /**
+   * Whether a remote person's call tile is still connecting, and when its "Connecting…" text starts to show; null when there
+   * is no connection to them. Call it when the panel redraws; one timer calls `onChange` at the moment the text is due.
+   */
+  tileState(peer: string, micOn: boolean, now: number): TileCallState | null;
+  /** The connect steps of the current and recent links (newest first) and how long the microphone took, for `?calldebug`. */
+  callTimings(): { links: LinkTiming[]; micMs: number | null };
+  /** Read each connection's route (direct or relayed) once it is up, and tell `onTimings` about every change. Off by default. */
+  debugTimings: boolean;
   /** The local camera, when it is on. */
   localVideo(): MediaStream | null;
   /**
@@ -57,6 +72,8 @@ export interface MediaTransport {
 const LOST_AFTER_MS = 5000;
 /** How long the polite side waits for the other side's first offer before making its own. */
 const FIRST_OFFER_WAIT_MS = 1500;
+/** How often a connection that is up reads the voice receiver's bytes, while no voice has been heard on the link. */
+const VOICE_POLL_MS = 1000;
 
 interface Peer {
   id: string;
@@ -81,6 +98,12 @@ interface Peer {
   restarted: boolean;
   /** Checks that the connection came up (offering side only). */
   retryTimer?: number;
+  /** The voice slot's receiver (slot 0), once its track arrived: its received bytes tell the first voice for browsers that never unmute the track. */
+  voiceRx?: RTCRtpReceiver;
+  /** The next read of the voice bytes; one at a time, never an interval. */
+  voiceTimer?: number;
+  /** A voice read is out. */
+  voiceReading?: boolean;
   /** Looks again at an offer that nobody answered, once the call is up (either side). */
   offerWatch?: number;
   /** Times that offer was sent again; reset once it is answered. */
@@ -194,6 +217,8 @@ export class MeshTransport implements MediaTransport {
   onChange: () => void = () => {};
   onSpeaking: (speaking: boolean) => void = () => {};
   onDeviceLost: (device: 'mic' | 'cam') => void = () => {};
+  onTimings: (due: LinkTiming | null) => void = () => {};
+  debugTimings = false;
 
   private ice: RTCIceServer[] = [];
   private peers = new Map<string, Peer>();
@@ -214,6 +239,11 @@ export class MeshTransport implements MediaTransport {
   /** Connections the watchdog wants rebuilt, released a few a second so a big room does not re-offer to everyone at once. */
   private rebuilds = new RebuildQueue();
   private drainTimer?: number;
+  /** Connect steps per linked person. Kept here, not on `Peer`, so a rebuilt connection does not lose them. */
+  private timings = new CallTimings();
+  /** The one timer that brings the "Connecting…" text up, and the time (on `performance.now()`) it is set for. */
+  private textTimer?: number;
+  private textAt: number | null = null;
 
   setIceServers(servers: RTCIceServer[]) {
     const changed = JSON.stringify(servers) !== JSON.stringify(this.ice);
@@ -235,10 +265,16 @@ export class MeshTransport implements MediaTransport {
     // and the screen at once.
     this.kinds = new Map(links.map((l) => [l.peer, l.kind]));
     for (const id of [...this.peers.keys()]) {
-      if (!want.has(id)) this.drop(id);
+      if (!want.has(id)) {
+        this.drop(id);
+        this.timingsChanged(this.timings.unlink(id, performance.now()));
+      }
     }
     for (const id of want) {
-      if (!this.peers.has(id)) this.open(id, selfId < id);
+      if (!this.peers.has(id)) {
+        this.timings.link(id, performance.now());
+        this.open(id, selfId < id);
+      }
     }
     this.applyTracks();
     this.tuneScreen();
@@ -332,11 +368,16 @@ export class MeshTransport implements MediaTransport {
       }
     }
     if (state.mic && !this.audioTrack) {
+      const asked = performance.now();
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const ready = performance.now();
         this.audioTrack = s.getAudioTracks()[0] ?? null;
         this.watch(this.audioTrack, 'mic');
         void this.audioContext().resume();
+        // After the device is kept: a failing debug render must not leave an opened microphone untracked.
+        this.timings.mic(asked, ready);
+        this.timingsChanged(null);
       } catch (err) {
         error = (err as Error).name || 'Error';
       }
@@ -390,6 +431,23 @@ export class MeshTransport implements MediaTransport {
     return this.videoTrack ? new MediaStream([this.videoTrack]) : null;
   }
 
+  tileState(peer: string, micOn: boolean, now: number): TileCallState | null {
+    const p = this.peers.get(peer);
+    if (!p) return null;
+    const hadLive = this.timings.hasLive(peer);
+    const state = this.timings.tile(peer, { connectedOnce: p.wasConnected, lost: p.lost }, micOn, now);
+    const due = this.timings.takeDue(peer); // the tile just went live: the record may be complete
+    // The debug panel redraws only from `onTimings`, so the call that sets `live` tells it too (once, not on every call).
+    if (due || (!hadLive && this.timings.hasLive(peer))) this.timingsChanged(due);
+    this.armTextTimer(state.textAt, now);
+    if (state.connecting && micOn && p.wasConnected && !p.lost) this.armVoicePoll(p);
+    return state;
+  }
+
+  callTimings() {
+    return { links: this.timings.list(), micMs: this.timings.micReadyMs() };
+  }
+
   setScreen(video: MediaStreamTrack | null, audio: MediaStreamTrack | null) {
     if (this.screenVideo && this.screenVideo !== video) this.screenVideo.stop();
     if (this.screenAudio && this.screenAudio !== audio) this.screenAudio.stop();
@@ -440,6 +498,11 @@ export class MeshTransport implements MediaTransport {
     this.screenVideo?.stop();
     this.screenAudio?.stop();
     this.audioTrack = this.videoTrack = this.screenVideo = this.screenAudio = null;
+    clearTimeout(this.textTimer);
+    this.textTimer = undefined;
+    this.textAt = null;
+    // Records still active end here without their console line; only links that end through `setLinks` get one.
+    this.timings.clear();
   }
 
   // ------------------------------------------------------------ internals
@@ -453,6 +516,86 @@ export class MeshTransport implements MediaTransport {
       window.addEventListener('keydown', resume, { once: true });
     }
     return this.ctx;
+  }
+
+  /** Tells `onTimings` about a record that is due, or (only with `debugTimings`) that some timing changed. */
+  private timingsChanged(due: LinkTiming | null) {
+    if (due || this.debugTimings) this.onTimings(due);
+  }
+
+  /** Stamps one connect step, if this connection is still the person's current one. */
+  private stamp(peer: Peer, step: TimingStep) {
+    if (this.peers.get(peer.id) !== peer) return;
+    if (step === 'sound') {
+      // The first voice is in: no more reads for it.
+      clearTimeout(peer.voiceTimer);
+      peer.voiceTimer = undefined;
+    }
+    this.timingsChanged(this.timings.step(peer.id, step, performance.now()));
+  }
+
+  /** Arms the single timer for the earliest moment a tile's text is due; it only asks the panel to redraw. */
+  private armTextTimer(textAt: number | null, now: number) {
+    if (textAt === null) return;
+    if (this.textTimer !== undefined && this.textAt !== null && this.textAt <= textAt) return;
+    clearTimeout(this.textTimer);
+    this.textAt = textAt;
+    this.textTimer = window.setTimeout(() => {
+      this.textTimer = undefined;
+      this.textAt = null;
+      this.onChange();
+    }, Math.max(0, Math.ceil(textAt - now) + 1));
+  }
+
+  /**
+   * Fallback for the first voice: some browsers never fire `unmute` on a remote voice track. It starts when a tile waits
+   * for that voice (`tileState`), and then, once the connection is up and the voice slot's track has arrived, reads the
+   * receiver's received bytes about once a second until the link has heard a voice (or been live). A person with no tile is
+   * never read. One self re-arming timer per connection, never two reads at once, no time limit.
+   */
+  private armVoicePoll(peer: Peer) {
+    if (peer.voiceTimer !== undefined || peer.voiceReading || !peer.voiceRx) return;
+    const ice = peer.pc.iceConnectionState;
+    if (ice !== 'connected' && ice !== 'completed') return;
+    if (!this.voicePollWanted(peer)) return;
+    peer.voiceTimer = window.setTimeout(() => void this.pollVoice(peer), VOICE_POLL_MS);
+  }
+
+  private voicePollWanted(peer: Peer): boolean {
+    return this.peers.get(peer.id) === peer && typeof peer.voiceRx?.getStats === 'function' && this.timings.awaitsVoice(peer.id);
+  }
+
+  private async pollVoice(peer: Peer) {
+    peer.voiceTimer = undefined;
+    const rx = peer.voiceRx;
+    if (!rx || !this.voicePollWanted(peer)) return;
+    peer.voiceReading = true;
+    try {
+      const bytes = voiceBytes((await rx.getStats()).values());
+      if (bytes > 0 && this.voicePollWanted(peer)) {
+        this.stamp(peer, 'sound');
+        this.onChange();
+      }
+    } catch {
+      // a read that fails is ignored: it is tried again at the next second
+    } finally {
+      peer.voiceReading = false;
+    }
+    this.armVoicePoll(peer);
+  }
+
+  /** Only with `?calldebug`: whether the selected path is direct or goes through a relay. Read on every move to connected; the last read wins. */
+  private async readRoute(peer: Peer) {
+    let kind: RouteKind = 'unknown';
+    try {
+      const pc = peer.pc;
+      if (typeof pc.getStats === 'function') kind = routeKind((await pc.getStats()).values());
+    } catch {
+      // no stats here: the route stays unknown
+    }
+    if (this.peers.get(peer.id) !== peer) return;
+    this.timings.route(peer.id, kind);
+    this.timingsChanged(null);
   }
 
   /**
@@ -620,6 +763,7 @@ export class MeshTransport implements MediaTransport {
     this.drop(id); // forgets the kind, which decides what camera and screen this person gets
     if (kind) this.kinds.set(id, kind);
     const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
+    this.timings.rebuilt(id, performance.now());
     this.onChange(); // the panel and the share stage pick up the new streams
     return fresh;
   }
@@ -696,7 +840,18 @@ export class MeshTransport implements MediaTransport {
       }
       peer.stream.addTrack(track);
       if (track.kind === 'audio') this.attachAudio(peer);
-      track.onmute = track.onunmute = () => this.onChange();
+      // Call timings: a remote track starts muted and unmutes on its first packets. Voice is slot 0, camera slot 1.
+      const step: TimingStep | null = slot === 0 ? 'sound' : slot === 1 ? 'picture' : null;
+      track.onmute = () => this.onChange();
+      track.onunmute = () => {
+        if (step) this.stamp(peer, step);
+        this.onChange();
+      };
+      if (step && !track.muted) this.stamp(peer, step);
+      if (slot === 0) {
+        // `unmute` is the fast signal; the received bytes are the fallback for a browser that never fires it.
+        peer.voiceRx = transceiver.receiver;
+      }
       this.onChange();
     };
     pc.oniceconnectionstatechange = () => {
@@ -728,6 +883,26 @@ export class MeshTransport implements MediaTransport {
         peer.lost = false;
       }
       this.onChange();
+    };
+    // Call timings (listen-only, after the handlers above): the path is found at ICE connected, the connection is up once
+    // its DTLS is done. The route is read only with the debug flag. The original handler runs first, and the taps never
+    // let a failure reach the call.
+    const iceHandler = pc.oniceconnectionstatechange;
+    pc.oniceconnectionstatechange = (e) => {
+      iceHandler?.call(pc, e);
+      try {
+        const ice = pc.iceConnectionState;
+        if (ice === 'connected' || ice === 'completed') {
+          this.stamp(peer, 'path');
+        }
+      } catch (err) {
+        console.warn('call timing step failed', err);
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState !== 'connected') return;
+      this.stamp(peer, 'up');
+      if (this.debugTimings) void this.readRoute(peer);
     };
     this.armWatchdog(peer);
     return peer;
@@ -896,8 +1071,10 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(peer.offerTimer);
     clearTimeout(peer.retryTimer);
     clearTimeout(peer.offerWatch);
+    clearTimeout(peer.voiceTimer);
+    peer.voiceTimer = undefined;
     this.rebuilds.remove(id);
-    peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = null;
+    peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = peer.pc.onconnectionstatechange = null;
     peer.pc.close();
     peer.source?.disconnect();
     peer.gain?.disconnect();

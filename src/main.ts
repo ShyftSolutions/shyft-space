@@ -9,6 +9,7 @@ import { devicesOff, expireStatus, statusIcon, statusId, statusLabel, timeLeftTe
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
+import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
@@ -1133,6 +1134,7 @@ function refreshCallPanel() {
       self,
       talking: self ? media.selfTalking() : talking.has(p.id),
       sharing: conversation.shares?.some((sh) => sh.sharer === p.id),
+      connecting: !self && !!media.tileState(p.id, p.mic, performance.now())?.showText,
     });
   }
   callPanel.render(plan.heading, tiles, convFull, 'conversation');
@@ -2130,6 +2132,7 @@ async function start() {
     }
     renderPeople();
   };
+  if (callDebugOn(location.search)) startCallDebug(media, (id) => others.get(id)?.name ?? id);
   media.onSignalOut = (to, data) => net.send({ t: 'rtc', to, data });
   media.onChange = refreshCallPanel;
   shareStage.onPick = (id) => {

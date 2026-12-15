@@ -524,6 +524,8 @@ npm run bots -- --count 25 --groups 5x5 --door meet-b   # also a Pointing Room i
 node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```
 
+Add `?calldebug` to the address to see each call's connect times (link, path found, connection up, first sound, first picture, direct or relayed) in a corner panel with a Copy button; nothing is sent anywhere.
+
 The UI sweep (`tools/e2e/ui-sweep.mjs`, options in its header) drives two real browsers through every place and open panel at several
 window sizes and writes `FINDINGS.md` and pictures to `--out`; it exits 1 on a new BLOCKER or MAJOR, or when a place or state could not be checked. Run it only against a copy of
 the app with throwaway data (a try port): it claims a desk and starts a match, and it refuses ports 5173 and 3001.
