@@ -53,6 +53,7 @@ try {
     adminToken: config.adminToken,
     allowedOrigins: config.allowedOrigins,
     ice: config.ice,
+    turn: config.turn,
     trustProxy: config.trustProxy,
     logNames: config.logNames,
     version,

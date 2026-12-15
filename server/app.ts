@@ -45,6 +45,7 @@ import { DEFAULT_LOOK, validateLook } from '../shared/wardrobe';
 import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
+import { relayIce, type TurnConfig } from './turn';
 
 export interface ServerOptions {
   port: number;
@@ -56,6 +57,8 @@ export interface ServerOptions {
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
+  /** TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts). */
+  turn?: TurnConfig;
   /** How often links are recomputed regardless of movement. */
   tickMs?: number;
   /**
@@ -956,7 +959,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
         office: office.snapshot(),
         sprites: sprites.index,
-        ice,
+        ice: opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice,
         isAdmin: c.isAdmin,
         session: c.session,
         layoutRev: layouts.current.rev,
