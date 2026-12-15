@@ -1,0 +1,50 @@
+// Whether two drafts of the office mean the same thing. Used to skip an undo step for a stroke that changed nothing and to
+// tell a builder there is nothing to publish. Order and spelling that carry no meaning are ignored: the order of objects,
+// rooms, pods, rectangles and allowed members, where a paint sits in the paint table, how a region is cut into rectangles,
+// and a field that is absent versus set to its default. The server still decides what a publish really is.
+import { paintIndex, UNPAINTED } from '../../shared/finishes';
+import type { Layout, Rect } from '../../shared/layout';
+import { DEFAULT_THEME } from '../../shared/themes';
+
+const byId = <T extends { id: string }>(list: readonly T[]) => [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+/** The paint key on each tile (empty for none), read through the paint table so its order does not matter. */
+function paintKeys(l: Layout, grid: string | undefined, plainWallsOnly: boolean): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < l.w * l.h; i++) {
+    const ch = grid?.[i];
+    const idx = ch === undefined || ch === UNPAINTED ? -1 : paintIndex(ch);
+    // A wall paint only shows on a plain wall.
+    out.push(idx >= 0 && (!plainWallsOnly || l.walls[i] === '#') ? (l.paints?.[idx] ?? '') : '');
+  }
+  return out;
+}
+
+/** The tiles a list of rectangles covers, sorted, so two ways of cutting the same area compare equal. */
+function tilesOf(rects: readonly Rect[]): string {
+  const set = new Set<string>();
+  for (const [x0, y0, x1, y1] of rects) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set.add(`${x},${y}`);
+  return [...set].sort().join(';');
+}
+
+/** A text that is the same for two layouts that mean the same thing. */
+function canonical(l: Layout): string {
+  return JSON.stringify({
+    size: [l.w, l.h],
+    floor: l.floor,
+    walls: l.walls,
+    floorPaint: paintKeys(l, l.floorPaint, false),
+    wallPaint: paintKeys(l, l.wallPaint, true),
+    spawn: [l.spawn.x, l.spawn.y],
+    theme: l.theme ?? DEFAULT_THEME,
+    seasonal: l.seasonal === true,
+    daylight: l.daylight === true,
+    objects: byId(l.objects).map((o) => [o.id, o.kind, o.x, o.y, o.rot, o.v ?? null, o.on ?? null, o.at ?? null, o.wall ?? null]),
+    rooms: byId(l.rooms).map((r) => [r.id, r.name, r.private, tilesOf(r.rects), r.capacity ?? null, r.restricted, [...r.allowed].sort(), r.highlight, r.jam === true, r.pointing === true, r.style?.theme ?? null]),
+    pods: byId(l.pods).map((p) => [p.id, p.name, p.mode, tilesOf(p.rects)]),
+  });
+}
+
+export function sameLayout(a: Layout, b: Layout): boolean {
+  return a === b || canonical(a) === canonical(b);
+}

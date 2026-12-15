@@ -1,4 +1,5 @@
 import { cloneLayout, type Layout } from '../../shared/layout';
+import { sameLayout } from './same';
 
 export const UNDO_STEPS = 100;
 
@@ -27,11 +28,11 @@ export class History {
     this.open = cloneLayout(current);
   }
 
-  /** The stroke ends: it becomes one step. Returns false when no stroke was open. */
-  endStroke(_current: Layout): boolean {
+  /** The stroke ends: it becomes one step, unless it changed nothing (then the undo and redo lists stay as they were). Returns whether a step was made. */
+  endStroke(current: Layout): boolean {
     const start = this.open;
     this.open = null;
-    if (!start) return false;
+    if (!start || sameLayout(start, current)) return false;
     this.push(start);
     return true;
   }
