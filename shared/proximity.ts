@@ -14,6 +14,17 @@ export const MAX_OPEN = 8;
 export const POD_RANGE = 6;
 /** Ambient neighbours are heard at this fraction of full volume at most. */
 export const AMBIENT_GAIN = 0.2;
+/** A new open-floor pair links only after it has kept about the same place next to each other this long, in ms. */
+export const LINK_DWELL_MS = 500;
+/**
+ * How far, in tiles, the vector from one person of a waiting pair to the other may change before the wait starts again.
+ * Each client sends its position on its own schedule (at most every 66 ms), so two people running side by side are up
+ * to two messages apart, about one tile; someone walking past a standing person changes the vector by about 1.8 tiles
+ * in the half second.
+ */
+export const STILL_DRIFT = 1.0;
+/** A pair that was in the same conversation (any context) this recently, in ms, links again without the wait. */
+export const LINK_MEMORY_MS = 2000;
 
 export interface LinkPlayer {
   id: string;
@@ -43,6 +54,35 @@ export interface LinkResult {
   conversations: ConversationGroup[];
   /** In range of a conversation that is already at the cap. */
   overflow: Set<string>;
+  /**
+   * New open-floor pairs in range being timed, by `pairKey`: pass it back as `DwellInput.waiting` on the next call.
+   * A pair whose wait is over stays here until it is linked, so one held back by the cap does not start again.
+   * Empty without a dwell.
+   */
+  waiting: Map<string, WaitEntry>;
+}
+
+/** When a waiting pair's current wait started, and the vector between the two then (see `settledSince`). */
+export interface WaitEntry {
+  since: number;
+  dx: number;
+  dy: number;
+}
+
+/** The wait before a new open-floor pair links. Time is passed in as data, so the rules stay pure. */
+export interface DwellInput {
+  /** Now, in ms, on the caller's clock. */
+  now: number;
+  /** How long a new pair waits; 0 links at once, as without a dwell. */
+  dwellMs: number;
+  /** `LinkResult.waiting` from the previous call. */
+  waiting: ReadonlyMap<string, WaitEntry>;
+  /** When each pair was last in the same conversation (see `nextRecent`). */
+  recent: ReadonlyMap<string, number>;
+  /** Default `LINK_MEMORY_MS`. */
+  memoryMs?: number;
+  /** Default `STILL_DRIFT`. */
+  drift?: number;
 }
 
 /** Desk state the link rules need. Kept as plain data so the rules stay pure. */
@@ -68,6 +108,44 @@ export const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${
 /** The conversation links of a result, as the `prev` argument for the next call. */
 export const prevFrom = (links: PairLink[]): Set<string> =>
   new Set(links.filter((l) => l.kind === 'conversation' && l.context === 'open').map((l) => pairKey(l.a, l.b)));
+
+/**
+ * The wait entry of a pair for this call: the same entry while the vector from one to the other (in `pairKey` order, so
+ * the same whichever is passed first) has changed by at most `drift` tiles since the wait started, else a new one
+ * starting at `now`. A pair that keeps about the same place relative to each other, standing or walking together,
+ * keeps its wait; someone walking past or around another keeps restarting it.
+ */
+export function settledSince(
+  entry: WaitEntry | undefined,
+  a: Pick<LinkPlayer, 'id' | 'x' | 'y'>,
+  b: Pick<LinkPlayer, 'id' | 'x' | 'y'>,
+  now: number,
+  drift = STILL_DRIFT,
+): WaitEntry {
+  const [p, q] = a.id < b.id ? [a, b] : [b, a];
+  const dx = q.x - p.x, dy = q.y - p.y;
+  if (entry && Math.hypot(dx - entry.dx, dy - entry.dy) <= drift) return entry;
+  return { since: now, dx, dy };
+}
+
+/**
+ * When each pair was last in the same conversation: every two members of each conversation are stamped `now`, and
+ * entries older than `memoryMs` are dropped.
+ */
+export function nextRecent(
+  prev: ReadonlyMap<string, number>,
+  conversations: readonly ConversationGroup[],
+  now: number,
+  memoryMs = LINK_MEMORY_MS,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [key, at] of prev) if (at >= now - memoryMs) out.set(key, at);
+  for (const c of conversations) {
+    const m = c.members;
+    for (let i = 0; i < m.length; i++) for (let j = i + 1; j < m.length; j++) out.set(pairKey(m[i], m[j]), now);
+  }
+  return out;
+}
 
 /**
  * True when no wall tile lies on the segment between the two points (tile coordinates).
@@ -133,12 +211,16 @@ function seatedPod(p: LinkPlayer, office: OfficeInput): string | null {
  * Computes every link and conversation for one tick. `players` must be in join order.
  * `prev` holds the open-floor conversation pairs from the previous tick (see `prevFrom`),
  * which stay linked out to `range + hysteresis`.
+ * With `dwell`, a new open-floor pair (not in `prev`, not in one conversation within `memoryMs`, not two match players)
+ * links only once `settledSince` has held for `dwellMs`; until then it is in `waiting` and in no conversation.
+ * Private areas, desks and ambient hearing are not affected.
  */
 export function computeLinks(
   players: LinkPlayer[],
   prev: ReadonlySet<string> = new Set(),
   opts: LinkOptions = {},
   office: OfficeInput = {},
+  dwell?: DwellInput,
 ): LinkResult {
   const range = opts.range ?? TALK_RANGE;
   const hyst = opts.hysteresis ?? HYSTERESIS;
@@ -146,6 +228,9 @@ export function computeLinks(
   const links: PairLink[] = [];
   const conversations: ConversationGroup[] = [];
   const overflow = new Set<string>();
+  const waiting = new Map<string, WaitEntry>();
+  const wait = dwell && dwell.dwellMs > 0 ? dwell : undefined;
+  const remembered = wait ? wait.now - (wait.memoryMs ?? LINK_MEMORY_MS) : 0;
 
   const inMatch = (id: string) => office.match?.has(id) ?? false;
   const open: LinkPlayer[] = [];
@@ -188,8 +273,16 @@ export function computeLinks(
       const pod = seatedPod(a, office);
       if (pod && pod === seatedPod(b, office)) continue;
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      const limit = prev.has(pairKey(a.id, b.id)) ? range + hyst : range;
+      const key = pairKey(a.id, b.id);
+      const linked = prev.has(key);
+      const limit = linked ? range + hyst : range;
       if (d > limit || !lineOfSight(a.x, a.y, b.x, b.y)) continue;
+      // A new pair waits (match players never do); until then it is in no conversation, so it gets nothing of one.
+      if (wait && !linked && !inMatch(a.id) && !((wait.recent.get(key) ?? -Infinity) >= remembered)) {
+        const entry = settledSince(wait.waiting.get(key), a, b, wait.now, wait.drift);
+        waiting.set(key, entry);
+        if (wait.now - entry.since < wait.dwellMs) continue;
+      }
       pairs.push([i, j]);
       parent[find(i)] = find(j);
     }
@@ -228,7 +321,7 @@ export function computeLinks(
     }
   }
 
-  return { links, conversations, overflow };
+  return { links, conversations, overflow, waiting };
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));

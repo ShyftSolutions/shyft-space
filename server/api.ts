@@ -5,7 +5,7 @@ import type http from 'node:http';
 import type { Catalog } from '../shared/catalog';
 import { isUuid } from '../shared/member';
 import type { AvatarChoice } from '../shared/protocol';
-import { itemAt, parseLayoutWith } from '../shared/catalog';
+import { itemAt, parseEditedLayout, parseLayoutWith } from '../shared/catalog';
 import { checkLayout, type Problem } from '../shared/layout-check';
 import { mergeLayouts } from '../shared/layout-merge';
 import { normalizeLayout, type Layout } from '../shared/layout';
@@ -215,7 +215,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       if (req.method === 'PUT') {
         const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
         if (!ratePasses('draft', ctx, who.memberId, ctx.draftCooldownMs)) throw new HttpError(429, { error: 'slow-down' });
-        const parsed = parseLayoutWith(body?.layout, catalog);
+        const parsed = parseEditedLayout(body?.layout, catalog);
         if (!parsed.ok) throw new HttpError(400, { error: 'bad-layout', details: parsed.errors });
         if (!Number.isInteger(body?.baseRev) || (body!.baseRev as number) < 1) throw new HttpError(400, { error: 'bad-request' });
         const draft = tidy(parsed.layout, catalog);
@@ -228,7 +228,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       requireBuilder(ctx, who);
       const body = (await readJson(ctx, req, MAX_LAYOUT_BYTES)) as { baseRev?: unknown; layout?: unknown } | null;
       if (!ratePasses('publish', ctx, who.memberId, ctx.publishCooldownMs)) throw new HttpError(429, { error: 'slow-down' });
-      const parsed = parseLayoutWith(body?.layout, catalog);
+      const parsed = parseEditedLayout(body?.layout, catalog);
       if (!parsed.ok) throw new HttpError(400, { error: 'bad-layout', details: parsed.errors });
       const baseRev = body?.baseRev;
       const cur = ctx.layouts.current;
@@ -237,7 +237,11 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       let final = tidy(parsed.layout, catalog);
       if (baseRev !== cur.rev) {
         const base = ctx.layouts.revision(baseRev as number)?.layout ?? null;
-        const { merged, clashes } = mergeLayouts(base, cur.layout, parsed.layout);
+        // What lost its desk here and is gone from the office too is no edit to settle, even if it was moved before that.
+        const gone = new Set(normalizeLayout(parsed.layout, catalog).removed.filter((r) => r.why === 'no-host').map((r) => r.id));
+        for (const o of cur.layout.objects) gone.delete(o.id);
+        const mine = { ...parsed.layout, objects: parsed.layout.objects.filter((o) => !gone.has(o.id)) };
+        const { merged, clashes } = mergeLayouts(base, cur.layout, mine);
         if (clashes.length) throw new HttpError(409, { error: 'clash', currentRev: cur.rev, clashes: clashes as unknown as Json });
         const again = parseLayoutWith(merged, catalog);
         if (!again.ok) {
@@ -285,7 +289,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       return reply(res, 200, { rev });
     }
 
-    if (route === 'GET /api/items') return reply(res, 200, { items: ctx.items.list() as unknown as Json, older: ctx.items.olderList() as unknown as Json });
+    if (route === 'GET /api/items') return reply(res, 200, { items: ctx.items.listFor(who.memberId) as unknown as Json, older: ctx.items.olderList() as unknown as Json });
 
     if (route === 'POST /api/items') {
       requireBuilder(ctx, who);
@@ -303,11 +307,12 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       const cur = ctx.items.get(id);
       if (!cur) throw new HttpError(404, { error: 'no-such-item' });
       if (!who.isAdmin && ctx.items.ownerOf(id) !== who.memberId) throw new HttpError(403, { error: 'not-yours' });
-      // Copies that cannot take a changed footprint or kind stay as they were, pinned to the version they have now.
+      // Copies that cannot take a changed footprint or kind, or would wall off the spawn point or a room with it, stay as
+      // they were, pinned to the version they have now.
       const kind = `item:${id}`;
       const prev = catalogFromDefinition(cur.def, { id: kind, by: cur.by.name, version: cur.version });
       const next = catalogFromDefinition(checked.item, { id: kind, by: cur.by.name, version: cur.version + 1 });
-      const { layout: pinnedLayout, pinned } = pinMisfits(ctx.layouts.current.layout, kind, prev, next, (k, v) => itemAt(k, v, catalog));
+      const { layout: pinnedLayout, pinned } = pinMisfits(ctx.layouts.current.layout, kind, prev, next, catalog);
       const r = ctx.items.change(id, checked.item, pinned > 0);
       if (!r.ok) throw new HttpError(400, { error: 'bad-item', errors: r.errors });
       ctx.itemsChanged(pinned === 0);

@@ -1,32 +1,46 @@
 // The player's heads-up display for Office Arena (a DOM overlay, hidden outside a match).
 import { GEAR, isGearId } from '../../shared/arena';
+import { phaseParts } from './scoreLine';
 import { TEAM_COLOR, TEAM_NAME, type ArenaClient } from './client';
 
-const clock = (ms: number) => {
-  const s = Math.ceil(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
 
 export class ArenaHud {
   private el: Record<string, HTMLElement> = {};
+  /** The score line. It lives in the pills zone (the one line under the top edge, in the middle), not in the full-screen layer. */
+  private top: HTMLElement;
+  /** The health box. It lives in the bottom-centre zone (next to the chat and the corner buttons), not in the full-screen layer. */
+  private bottom: HTMLElement;
 
-  constructor(private root: HTMLElement, private arena: ArenaClient, private nameOf: (id: string) => string) {
+  constructor(
+    private root: HTMLElement,
+    private arena: ArenaClient,
+    private nameOf: (id: string) => string,
+    bottomHost: HTMLElement = document.querySelector<HTMLElement>('[data-hud-zone="bottom-centre"]') ?? root,
+    topHost: HTMLElement = document.querySelector<HTMLElement>('[data-hud-zone="pills"]') ?? root,
+  ) {
     root.innerHTML = `
-      <div class="ahTop"><span id="ahBlue"></span><span id="ahPhase"></span><span id="ahOrange"></span></div>
       <div id="ahCross"><i></i></div>
       <div id="ahHit"></div>
       <div id="ahHurt"></div>
       <div id="ahFlash"></div>
       <div id="ahBanner"></div>
-      <div id="ahTagged"></div>
-      <div class="ahBottom">
-        <div class="ahBars">
-          <div class="ahBar"><b>HP</b><span><i id="ahHealth"></i></span><em id="ahHealthNum"></em></div>
-          <div class="ahBar"><b>AR</b><span><i id="ahArmour"></i></span><em id="ahArmourNum"></em></div>
-        </div>
-        <div class="ahInfo"><span id="ahGear"></span><span id="ahMoney"></span><span class="ahKeys" id="ahKeys"></span></div>
-      </div>`;
-    for (const e of root.querySelectorAll<HTMLElement>('[id]')) this.el[e.id] = e;
+      <div id="ahTagged"></div>`;
+    this.top = document.createElement('div');
+    this.top.className = 'ahTop';
+    this.top.hidden = true;
+    this.top.innerHTML = '<span id="ahBlue"></span><span id="ahPhase"></span><span id="ahClock"></span><span id="ahOrange"></span>';
+    topHost.append(this.top);
+    this.bottom = document.createElement('div');
+    this.bottom.className = 'ahBottom';
+    this.bottom.hidden = true;
+    this.bottom.innerHTML = `
+      <div class="ahBars">
+        <div class="ahBar"><b>HP</b><span><i id="ahHealth"></i></span><em id="ahHealthNum"></em></div>
+        <div class="ahBar"><b>AR</b><span><i id="ahArmour"></i></span><em id="ahArmourNum"></em></div>
+      </div>
+      <div class="ahInfo"><span id="ahGear"></span><span id="ahMoney"></span><span class="ahKeys" id="ahKeys"></span></div>`;
+    bottomHost.append(this.bottom);
+    for (const e of [...root.querySelectorAll<HTMLElement>('[id]'), ...this.top.querySelectorAll<HTMLElement>('[id]'), ...this.bottom.querySelectorAll<HTMLElement>('[id]')]) this.el[e.id] = e;
   }
 
   /** Call every frame: it only touches the page when something changed. */
@@ -34,6 +48,8 @@ export class ArenaHud {
     const a = this.arena;
     const show = a.inMatch();
     this.root.hidden = !show;
+    this.top.hidden = !show;
+    this.bottom.hidden = !show;
     if (!show || !a.match) return;
     const m = a.match;
     const set = (id: string, text: string) => {
@@ -43,11 +59,13 @@ export class ArenaHud {
     set('ahOrange', `${m.wins.orange} ${TEAM_NAME.orange}`);
     this.el.ahBlue.style.color = TEAM_COLOR.blue;
     this.el.ahOrange.style.color = TEAM_COLOR.orange;
-    const left = clock(a.endsIn(now));
-    set('ahPhase', {
-      lobby: 'Waiting for the host to begin', buy: `Round ${m.round} · Buy ${left}`, play: `Round ${m.round} · ${left}`,
-      roundEnd: `Round ${m.round} over`, matchEnd: 'Match over',
-    }[m.phase]);
+    // The words (round, phase) and the countdown are two parts: the words give way first, the clock never does.
+    const parts = phaseParts(m.phase, m.round, a.endsIn(now));
+    set('ahPhase', parts.words);
+    set('ahClock', parts.clock);
+    this.el.ahClock.hidden = parts.clock === '';
+    const full = parts.clock ? `${parts.words} ${parts.clock}` : parts.words;
+    if (this.el.ahPhase.title !== full) this.el.ahPhase.title = full; // the full text when the words are too narrow for it
 
     const y = a.you;
     const health = y?.health ?? 100, armour = y?.armour ?? 0;

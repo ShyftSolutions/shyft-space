@@ -14,13 +14,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { FAKE_MEDIA_ARGS, api, launch, sleep } from './cdp.mjs';
-import { LEVELS, MAX_REENTRIES, afterPhaseEnd, failsRun, groupFindings, isKnown, judge, knownEntries, parseKnown, splitKnown } from './ui-rules.mjs';
-import { INTENDED, OPENS, OPEN_ORDER, WHERES, reset, selectWheres, statesFor } from './ui-states.mjs';
+import { LEVELS, MAX_REENTRIES, addCanvasPieces, afterPhaseEnd, failsRun, groupFindings, hudPieces, inRects, isKnown, judge, knownEntries, parseKnown, splitKnown, walkableTilesNear } from './ui-rules.mjs';
+import { FULL_SIZES, INTENDED, OPENS, OPEN_ORDER, PHONE_SIZE, QUICK_SIZES, WHERES, inSameTalk, refusedOpens, reset, selectWheres, sizesFor, spotsNear, statesFor } from './ui-states.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WALK_SPEED = 3.6;
-const QUICK_SIZES = [[1280, 720], [1024, 768]];
-const FULL_SIZES = [...QUICK_SIZES, [1440, 900], [1920, 1080]];
 const DEV_PORTS = new Set(['5173', '3001']);
 const DEBUG = !!process.env.SWEEP_DEBUG;
 
@@ -29,7 +27,7 @@ const DEBUG = !!process.env.SWEEP_DEBUG;
 function usage(msg) {
   if (msg) console.error(msg);
   console.error('usage: node tools/e2e/ui-sweep.mjs --url http://localhost:33NN --admin <token> [--quick|--full] [--only a,b] [--out DIR] [--known FILE]');
-  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, four window sizes (long: run it as an e2e job).');
+  console.error('  --quick (default): the core places, 1280x720 and 1024x768.   --full: every place, six window sizes (1280x720, 1024x768, 1440x900, 1920x1080, 900x700, 1280x600), plus 390x844 for the Character screen (long: run it as an e2e job).');
   console.error('  --only: place ids (office, desk, private, music, fp-office, fp-private, build, studio, character, match, share-large), or open ids (status, arena, call, ...).');
   console.error('  --known FILE: a JSON list of finding keys (or {key, level}) already on a card; only new or worse findings are reported.');
   process.exit(2);
@@ -96,6 +94,7 @@ const CENTRE = (sel, text) => `(() => {
 
 /** Measures every piece of the overlay and the controls in them. See ui-rules.mjs for what is done with it. */
 const MEASURE = `(() => {
+  const hudPieces = ${hudPieces.toString()};
   const vw = innerWidth, vh = innerHeight;
   const cs = (el) => getComputedStyle(el);
   const shown = (el) => { const s = cs(el); if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -104,18 +103,13 @@ const MEASURE = `(() => {
   const add = (el, id, extra) => { if (el && shown(el)) list.push({ el, id, ...extra }); };
   const hud = document.getElementById('hud');
   if (hud && !hud.hidden) {
-    for (const c of hud.children) {
-      if (c.id === 'topright') for (const k of c.children) add(k, '#' + k.id);
-      else if (c.id === 'notices') { let i = 0; for (const k of c.children) add(k, 'notice#' + (++i)); }
-      else if (c.id === 'arenaHud') {
-        for (const k of c.children) {
-          const r = k.getBoundingClientRect();
-          if (r.width * r.height >= 0.9 * vw * vh) continue; // a full-screen flash layer, not a piece
-          add(k, '#arenaHud>' + (k.id ? '#' + k.id : '.' + String(k.className).split(' ')[0]));
-        }
-      } else add(c, c.id ? '#' + c.id : c.tagName.toLowerCase());
-    }
+    // a full-screen flash layer of the arena is not a piece; zones are not pieces, their children are
+    const flash = (k) => { const r = k.getBoundingClientRect(); return r.width * r.height >= 0.9 * vw * vh; };
+    for (const [el, id] of hudPieces(hud.children, flash)) add(el, id);
   }
+  // #notices sits outside #hud in newer builds (shown even while the HUD is hidden); inside #hud, hudPieces already has it
+  const notices = document.getElementById('notices');
+  if (notices && !(hud && hud.contains(notices))) { let n = 0; for (const k of notices.children) add(k, 'notice#' + (++n)); }
   add(document.getElementById('studio'), '#studio', { fullScreen: true });
   add(document.getElementById('join'), '#join', { fullScreen: true });
   const pieceOf = (el) => { for (const p of list) if (p.el.contains(el)) return p; return null; };
@@ -176,7 +170,7 @@ const MEASURE = `(() => {
     }
   }
 
-  const known = new Set(['hud', 'topright', 'notices', 'arenaHud', 'game']);
+  const known = new Set(['hud', 'notices', 'arenaHud', 'game']);
   const unknownFixed = [];
   for (const e of document.querySelectorAll('body *')) {
     if (known.has(e.id) || e.tagName === 'SCRIPT' || e.tagName === 'CANVAS') continue;
@@ -286,7 +280,7 @@ async function main() {
     browsers.push(A);
     const B = await launch({ port: await freePort(), width: 1280, height: 720, args: ['--no-sandbox', ...FAKE_MEDIA_ARGS] });
     browsers.push(B);
-    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}`);
+    const a = await A.page(`${opts.url}/?admin=${encodeURIComponent(opts.admin ?? '')}&uicheck`); // ?uicheck: the page publishes the canvas's room label box
     const b = await B.page(`${opts.url}/`);
     a.dialogs = []; b.dialogs = [];
     await a.join('Sweep A');
@@ -303,6 +297,8 @@ async function main() {
     // ---------------------------------------------------------------------------- the helper object the state table uses
     const g = {
       A: a, B: b, sleep, world,
+      /** A finding a state's own set-up has (not from a measurement): it lands in FINDINGS.md like the others. */
+      flag: (f) => { rawFindings.push({ ...f, window: 'set-up', state: `${curWhere?.id ?? 'sweep'}--enter` }); },
       eval: (p, js) => (typeof js === 'function' ? p.eval(`(${js})()`) : p.eval(js)),
       shown: (p, sel, text) => p.eval(SHOWN(sel, text)),
       async click(p, sel, text) {
@@ -332,11 +328,26 @@ async function main() {
         await sleep(350);
         await g.away(a);
       },
+      /**
+       * Where to stand in a room: the walkable tile (the world's own `block` grid, from `compileWorld`) nearest to the middle of the
+       * room's first rect that a path leads to from the spawn point. The middle itself can be furniture (a meeting table).
+       */
       roomCentre(id) {
         const r = world.areas.find((x) => x.id === id);
         if (!r) return null;
         const [x0, y0, x1, y1] = r.rects[0];
-        return { x: Math.floor((x0 + x1) / 2) + 0.5, y: Math.floor((y0 + y1) / 2) + 0.5 };
+        const mid = { x: Math.floor((x0 + x1) / 2) + 0.5, y: Math.floor((y0 + y1) / 2) + 0.5 };
+        const from = tile(world.spawn);
+        const tiles = walkableTilesNear(world, r.rects, mid);
+        return tiles.find((t) => bfs(world, from, tile(t))) ?? tiles[0] ?? mid;
+      },
+      /** If A stands in a private room, walks A out to the open floor, so the next place does not start with that room's call panel. */
+      async leaveRoom() {
+        const at = g.posA();
+        if (!at || !world.areas.some((r) => r.private && inRects(r.rects, at))) return;
+        const t = g.openFloor();
+        await g.parkB(t);
+        await g.goA(t.x, t.y);
       },
       /** A place on the open floor where desks are on the screen: the corridor between the first two desk pods. */
       openFloor() {
@@ -348,7 +359,7 @@ async function main() {
       },
       posA: () => posOf(b, wa.id),
       posB: () => posOf(a, wb.id),
-      bIsNear() { const p = g.posA(), q = g.posB(); return !!p && !!q && Math.hypot(p.x - q.x, p.y - q.y) <= 2.6; },
+      bIsNear() { const p = g.posA(), q = g.posB(); return !!p && !!q && inSameTalk(world, p, q); },
       async walk(mover, observer, id, to) {
         for (let attempt = 0; attempt < 14; attempt++) {
           const at = posOf(observer, id);
@@ -378,18 +389,11 @@ async function main() {
       },
       async goA(x, y) { if (!(await g.walk(a, b, wa.id, { x, y }))) throw new Error(`A could not walk to ${x},${y}`); },
       async goB(x, y) { if (!(await g.walk(b, a, wb.id, { x, y }))) throw new Error(`B could not walk to ${x},${y}`); },
-      /** B next to A. */
+      /** B next to A, where the server puts both in one conversation (at a desk: not seated in A's pod, or at A's own desk in a cubicle pod). */
       async nearB() {
         const p = g.posA();
         if (g.bIsNear()) return;
-        const here = tile(p);
-        const spots = [];
-        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-          const t = { x: here.x + dx, y: here.y + dy };
-          if ((dx || dy) && t.x >= 0 && t.y >= 0 && t.x < world.w && t.y < world.h && !world.block[t.y * world.w + t.x]) spots.push({ ...t, d: Math.hypot(dx, dy) });
-        }
-        spots.sort((m, n) => m.d - n.d);
-        for (const s of spots.slice(0, 4)) { if (await g.walk(b, a, wb.id, { x: s.x + 0.5, y: s.y + 0.5 }) && g.bIsNear()) return; }
+        for (const s of spotsNear(world, p).slice(0, 6)) { if (await g.walk(b, a, wb.id, { x: s.x, y: s.y }) && g.bIsNear()) return; }
         throw new Error('B could not get next to A');
       },
       /** B far from A (more than 9 tiles, and not in a private room A is in). Optional `keepOut`: a spot B must stay away from too. */
@@ -421,6 +425,8 @@ async function main() {
     };
 
     // ---------------------------------------------------------------------------- measuring
+    // The `when` selectors of the intended list: an entry applies in a state only when its selector matches in the page.
+    const WHEN_SELECTORS = [...new Set(INTENDED.map((e) => e[3]?.when).filter(Boolean))];
     let errorsSeen = 0;
     // The page settles on its own clock (the area name is re-placed on a quarter-second tick), so a reading right after a resize or an
     // open/close can show a position that is gone a moment later. `changedAt` is stamped by every resize and open/close; a state is
@@ -441,15 +447,14 @@ async function main() {
     async function measure(whereId, stateId, size, mode) {
       const label = `${size[0]}x${size[1]}`;
       const state = await settled();
-      if (mode === '3d') {
-        const mw = world.w * 4 + 6, mh = world.h * 4 + 6;
-        const box = { x: state.viewport.w - mw - 13, y: 13, w: mw, h: mh };
-        state.pieces.push({ id: 'minimap', box, fullScreen: false, beneath: false });
-        for (const p of state.pieces) if (p.id !== 'minimap' && !p.beneath && Math.max(p.box.x, box.x) < Math.min(p.box.x + p.box.w, box.x + box.w) && Math.max(p.box.y, box.y) < Math.min(p.box.y + p.box.h, box.y + box.h)) state.pairTop[[p.id, 'minimap'].sort().join('|')] = p.id; // drawn on the canvas: always under the page
-      }
+      // What the canvas draws (the 2D room label) comes from the page with ?uicheck. The first-person small map is the page's own #minimap, measured with the pieces.
+      const boxes = await a.eval(`(() => { const u = window.__shyftUi; return u && typeof u.canvasBoxes === 'function' ? u.canvasBoxes() : null; })()`);
+      addCanvasPieces(state, boxes);
       state.errors = a.consoleLines.slice(errorsSeen).filter((l) => l.startsWith('exception:')).map((l) => l.slice(11).trim().split('\n')[0]);
       errorsSeen = a.consoleLines.length;
-      const findings = judge(state, INTENDED).map((f) => ({ ...f, window: label, state: `${whereId}--${stateId}` }));
+      const matched = [];
+      for (const sel of WHEN_SELECTORS) if (await a.eval(`!!document.querySelector(${JSON.stringify(sel)})`)) matched.push(sel);
+      const findings = judge(state, INTENDED, matched).map((f) => ({ ...f, window: label, state: `${whereId}--${stateId}` }));
       return { state, findings, label };
     }
 
@@ -485,6 +490,7 @@ async function main() {
     const PROBE_JS = `(() => { const out = []; for (const [id, sel, min] of ${JSON.stringify(PROBES)}) { let n = 0; for (const e of document.querySelectorAll(sel)) { const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0) n++; } if (n >= min) out.push(id); } return out; })()`;
     const openNow = () => a.eval(PROBE_JS);
     let curSize = null;
+    let curWhere = { opens: [] };
     async function sizeTo(size) {
       if (curSize && curSize[0] === size[0] && curSize[1] === size[1]) return;
       await a.resize(size[0], size[1]);
@@ -495,7 +501,8 @@ async function main() {
     /** Opens what `target` names (and what those need), closes everything else, and says which wanted ones would not stay open. */
     async function goto(target) {
       await sizeTo(sizes[0]); // states are opened at the first size, then measured at each
-      const want = closure(target);
+      const refused = refusedOpens(curWhere, closure(target));
+      const want = closure(target).filter((id) => !refused.includes(id));
       let open = await openNow();
       for (const id of [...OPEN_ORDER].reverse()) if (!want.includes(id) && open.includes(id)) await OPENS[id].close(g);
       for (const id of want) if (!open.includes(id)) await OPENS[id].open(g);
@@ -504,7 +511,7 @@ async function main() {
       if (stray.length) { for (const id of stray.reverse()) await OPENS[id].close(g); open = await openNow(); }
       await sleep(40);
       changedAt = Date.now();
-      return want.filter((id) => !open.includes(id));
+      return [...refused, ...want.filter((id) => !open.includes(id))];
     }
 
     /** Closes every panel the last place left open (an open Pets panel covers the Arena button the next place needs). */
@@ -518,11 +525,13 @@ async function main() {
 
     // ---------------------------------------------------------------------------- the walk
     const wheres = selectWheres(opts.only, opts.full);
-    console.log(`sweep: ${wheres.map((w) => w.id).join(', ')} · ${sizes.map((s) => s.join('x')).join(', ')} · ${opts.url}`);
+    const runSizes = opts.full && wheres.some((w) => w.phone) ? [...sizes, PHONE_SIZE] : sizes;
+    console.log(`sweep: ${wheres.map((w) => w.id).join(', ')} · ${runSizes.map((s) => s.join('x')).join(', ')} · ${opts.url}`);
     for (const where of wheres) {
       const t0 = Date.now();
       curSize = null;
       await closeAllOpen();
+      curWhere = where;
       try { await where.enter(g); } catch (e) {
         await fail(where.id, 'enter', e);
         console.log(`  ${where.id}: cannot get there: ${e.message}`);
@@ -545,7 +554,7 @@ async function main() {
             const missing = await goto(st.opens);
             if (missing.length && where.live && !(await where.live(g))) { ended = true; break; } // the phase ended while opening: not "cannot be open together"
             if (missing.length) { exclusive.push({ where: where.id, state: st.id, missing }); todo = todo.filter((x) => x !== st); continue; }
-            for (const size of sizes) {
+            for (const size of sizesFor(where, opts.full)) {
               await sizeTo(size);
               await record(where.id, st.id, size, mode, st.opens.length <= 1);
             }
@@ -581,7 +590,7 @@ async function main() {
     const split = known ? splitKnown(groups, known) : { fresh: groups, known: [] };
     const count = (list) => Object.fromEntries(LEVELS.map((l) => [l, list.filter((x) => x.level === l).length]));
     const elapsed = Date.now() - started;
-    const header = `# UI sweep findings\n\nRun: ${new Date().toISOString()} · ${opts.url} · ${opts.full ? 'full' : 'quick'} · windows ${sizes.map((s) => s.join('x')).join(', ')} · ${stateRecords.length} measurements · took ${fmt(elapsed)}\n\n`
+    const header = `# UI sweep findings\n\nRun: ${new Date().toISOString()} · ${opts.url} · ${opts.full ? 'full' : 'quick'} · windows ${runSizes.map((s) => s.join('x')).join(', ')} · ${stateRecords.length} measurements · took ${fmt(elapsed)}\n\n`
       + `New: ${LEVELS.map((l) => `${count(split.fresh)[l]} ${l}`).join(', ')}${known ? ` · known (not shown): ${split.known.length}` : ''}\n\n`;
     const line = (x) => `- **${x.level}** ${x.window} · \`${x.states[0]}\` · ${x.text}${x.px === undefined ? '' : ` · ${x.px} px`}${x.states.length > 1 ? ` · in ${x.states.length} states` : ''}${x.pictures[0] ? ` · ${x.pictures[0]}` : ''}`;
     let md = header;
@@ -591,10 +600,10 @@ async function main() {
     }
     if (!split.fresh.length) md += 'Nothing new.\n\n';
     if (unreachable.length) md += `## Could not be reached (${unreachable.length})\n\n${unreachable.map((u) => `- ${u.where} / ${u.state}: ${u.reason}${u.picture ? ` · ${u.picture}` : ''}`).join('\n')}\n\n`;
-    if (exclusive.length) md += `## Cannot be open together (${exclusive.length})\n\n${exclusive.map((u) => `- ${u.where} / ${u.state}: ${u.missing.join(', ')} closed when the other opened`).join('\n')}\n\n`;
+    if (exclusive.length) md += `## Cannot be open together (${exclusive.length})\n\n${exclusive.map((u) => { const held = refusedOpens(WHERES.find((w) => w.id === u.where) ?? {}, u.missing); return `- ${u.where} / ${u.state}: ${held.length ? `${held.join(', ')} refuses to open here (build mode holds the side slot)` : `${u.missing.join(', ')} closed when the other opened`}`; }).join('\n')}\n\n`;
     fs.writeFileSync(path.join(opts.out, 'FINDINGS.md'), md);
     fs.writeFileSync(path.join(opts.out, 'report.json'), JSON.stringify({
-      run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: sizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },
+      run: { url: opts.url, mode: opts.full ? 'full' : 'quick', windows: runSizes.map((s) => s.join('x')), only: opts.only, ms: elapsed, at: new Date().toISOString() },
       counts: { new: count(split.fresh), known: count(split.known) },
       keys: groups.map((x) => x.key),
       groups: groups.map(({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures }) => ({ key, level, rule, a: pa, b: pb, text, px, window, states, pictures, known: known ? isKnown({ key, level }, known) : false })),

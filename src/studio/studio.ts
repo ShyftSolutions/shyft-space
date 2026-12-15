@@ -1,6 +1,7 @@
 // The studio controller: holds the design being made, changes it through the pure model, keeps an unfinished design as
 // the member's draft on the server, and saves it as an item. It draws nothing itself (see panel.ts).
 import { describeItemError, type ItemDefinition, type Kind, type Part } from '../../shared/items';
+import { isMine, madeBy, studioDefinitions } from '../items-client';
 import { api } from '../world-client';
 import * as m from './model';
 import { StudioPanel, type StudioState } from './panel';
@@ -12,11 +13,13 @@ export interface StudioDeps {
   notice(text: string): void;
   /** Runs after an item was saved or deleted, so the builder can pick it up. */
   onItemChanged(id: string | null): void;
+  /** Whether this person is an admin (admins may change any item). */
+  isAdmin(): boolean;
 }
 
 export interface Seed {
   design: m.Design;
-  /** Set when this is the member's own item and a save should change it (a new version) rather than make a copy. */
+  /** Set for any made item: a save then asks to change it (a new version) rather than make a copy. The server decides who may change it. */
   itemId?: string;
   fromHelper?: boolean;
 }
@@ -30,6 +33,8 @@ export class Studio {
   private preview: Preview3D;
   private design: m.Design = m.newDesign('floor');
   private itemId: string | undefined;
+  /** Items this person saved in this session, so their own bar is complete before the list is fetched again. */
+  private savedHere = new Set<string>();
   private fromHelper = false;
   private selected: number | null = 0;
   private undoStack: m.Design[] = [];
@@ -109,6 +114,22 @@ export class Studio {
     this.render();
   }
 
+  /** What part `i` asked for: its height and lift moved by `by` (or set to `by` when `exact`). */
+  private asked(i: number, by: { z?: number; h?: number }, exact = false): { z: number; h: number } {
+    const p = this.design.parts[i];
+    if (!p) return { z: 0, h: 0 };
+    return { z: exact ? by.z ?? p.z : p.z + (by.z ?? 0), h: exact ? by.h ?? p.h : p.h + (by.h ?? 0) };
+  }
+
+  /** Like `change`, then tells the member in plain words when the asked height had to be cut back. */
+  private changeSaying(next: m.Design, asked: { z: number; h: number }) {
+    this.change(next);
+    const note = m.heightClampNote(this.design, asked);
+    if (!note) return;
+    this.notes = [note];
+    this.render();
+  }
+
   private undo() {
     const prev = this.undoStack.pop();
     if (!prev) return;
@@ -145,9 +166,9 @@ export class Studio {
         this.render();
       }),
       select: (i: number | null) => { this.selected = i; this.render(); },
-      nudge: (dx: number, dy: number, dz = 0) => this.part((i) => this.change(m.movePart(this.design, i, dx, dy, dz))),
-      resize: (dw: number, dd: number, dh = 0) => this.part((i) => this.change(m.resizePart(this.design, i, dw, dd, dh))),
-      setPart: (patch: Partial<Part>) => this.part((i) => this.change(m.setPart(this.design, i, patch))),
+      nudge: (dx: number, dy: number, dz = 0) => this.part((i) => this.changeSaying(m.movePart(this.design, i, dx, dy, dz), this.asked(i, { z: dz }))),
+      resize: (dw: number, dd: number, dh = 0) => this.part((i) => this.changeSaying(m.resizePart(this.design, i, dw, dd, dh), this.asked(i, { h: dh }))),
+      setPart: (patch: Partial<Part>) => this.part((i) => this.changeSaying(m.setPart(this.design, i, patch), this.asked(i, patch, true))),
       setName: (n: string) => this.change(m.setName(this.design, n)),
       setGroup: (g: Parameters<typeof m.setGroup>[1]) => this.change(m.setGroup(this.design, g)),
       setSeason: (s: Parameters<typeof m.setSeason>[1]) => this.change(m.setSeason(this.design, s)),
@@ -209,17 +230,25 @@ export class Studio {
     if (this.opened) this.render();
   }
 
+  /** The names the catalog already shows, so a copy never repeats one. */
+  private takenNames = (): string[] => studioDefinitions().map((r) => r.def.name);
+
   private async save(asCopy: boolean) {
     const codes = m.problemsOf(this.design);
     if (codes.length || this.busy) return;
     this.busy = true;
     this.render();
+    // A copy is a new card in the catalog: it gets its own name, so there are never two of the same.
+    const copy = asCopy && this.itemId !== undefined;
+    const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name, this.takenNames())) : this.design;
     const r = await api<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>('/api/items', 'POST', {
-      def: this.design as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
+      def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
     });
     this.busy = false;
     if (r.status === 200 || r.status === 201) {
       this.itemId = r.body.item.id;
+      this.savedHere.add(r.body.item.id);
+      this.design = sent;
       this.fromHelper = false;
       await api('/api/studio/draft', 'DELETE');
       this.saveText = 'Saved';
@@ -227,8 +256,10 @@ export class Studio {
       this.deps.notice(r.status === 201 ? 'Item saved' : 'Item changed');
       this.deps.onItemChanged(`item:${r.body.item.id}`);
     } else if (r.body?.error === 'not-yours') {
+      // Only the maker can change it: what is here becomes a new item of the member's own, named as a copy.
       this.itemId = undefined;
-      this.notes = ['That item belongs to someone else. Press Save as copy to keep your version.'];
+      this.design = m.setName(this.design, m.copyName(this.design.name, this.takenNames()));
+      this.notes = [`That item belongs to someone else. Press Save to keep your own version, named “${this.design.name}”.`];
     } else if (r.body?.error === 'too-many') this.notes = [describeItemError('too-many')];
     else if (r.body?.error === 'slow-down') this.notes = ['Saving too fast. Wait a moment.'];
     else if (r.body?.errors) this.notes = r.body.errors.map(describeItemError);
@@ -260,6 +291,17 @@ export class Studio {
   /** Redraws, for when something outside the studio changed (the helper was switched on or off). */
   refresh() {
     if (this.opened) this.render();
+  }
+
+  /** Redraws only the bottom bar (the item list changed), so text being typed in a field is not lost. */
+  refreshBar() {
+    if (this.opened) this.panel.updateBar(this.state());
+  }
+
+  /** Whether this person may change the open item: a new design, their own item, any item for an admin, or one they just saved. */
+  private canChange(): boolean {
+    const id = this.itemId;
+    return id === undefined || this.deps.isAdmin() || this.savedHere.has(id) || isMine(id);
   }
 
   private async discard() {
@@ -300,7 +342,7 @@ export class Studio {
     const codes = m.problemsOf(this.design);
     return {
       design: this.design, selected: this.selected, problems: codes.map(describeItemError), codes, notes: this.notes, saveText: this.saveText,
-      editing: !!this.itemId, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, busy: this.busy, fromHelper: this.fromHelper,
+      editing: !!this.itemId, canChange: this.canChange(), ...(this.itemId && madeBy(this.itemId) ? { maker: madeBy(this.itemId) } : {}), canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0, busy: this.busy, fromHelper: this.fromHelper,
       ...(helperStatus() === 'on' || helperStatus() === 'unavailable' ? { helper: { status: helperStatus() as 'on' | 'unavailable', working: !!this.helperAbort, cooling: helperCooling(), message: this.helperMessage, noteRead: noteRead() } } : {}),
     };
   }

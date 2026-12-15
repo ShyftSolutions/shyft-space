@@ -59,6 +59,11 @@ async function join(server: RunningServer, names: string[], extra = {}) {
   }
   return out;
 }
+async function withAdmin(server: RunningServer) {
+  const admin = await connectClient(server.port, 'Admin', { admin: ADMIN });
+  clients.push(admin);
+  return admin;
+}
 /** Everyone starts, joins and the host begins. Resolves in the buy phase. */
 async function begin(cs: TestClient[]) {
   cs[0].send({ t: 'arena', op: 'start' });
@@ -376,6 +381,57 @@ describe('controls', () => {
     expect(Object.keys(summary(cs[2])!.teams)).not.toContain(cs[0].id);
   });
 
+  it('ends a begun match when everyone else closes their tab, and sends the last player back with a notice', async () => {
+    const server = await boot();
+    const cs = await join(server, ['A', 'B', 'W']);
+    const [A, B, W] = cs;
+    A.at(17.5, 19.5);
+    B.at(18.5, 21.5);
+    await sleep(100);
+    await begin([A, B]);
+
+    A.close();
+    expect((await B.next('notify', (n) => n.kind === 'error')).text).toBe('The match ended: everyone else left.');
+    await until(() => summary(B) === null && summary(W) === null, 'the match to end');
+    expect(last(B.all('teleport'))).toMatchObject({ x: 18.5, y: 21.5, reason: 'arena', back: true });
+    // Over for good: no more rounds come round for the empty team.
+    expect(await B.quiet('arena', 700)).toEqual([]);
+  });
+
+  it('ends a begun match when the other player leaves, and keeps one going while two are left', async () => {
+    const server = await boot();
+    const cs = await join(server, ['A', 'B', 'C']);
+    const [A, B, C] = cs;
+    await begin(cs);
+
+    C.send({ t: 'arena', op: 'leave' });
+    await until(() => Object.keys(summary(A)?.teams ?? {}).length === 2, 'C to leave');
+    expect(phase(A)).toBe('buy');
+    expect(A.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+
+    B.send({ t: 'arena', op: 'leave' });
+    expect((await A.next('notify', (n) => n.kind === 'error')).text).toBe('The match ended: everyone else left.');
+    await until(() => summary(A) === null, 'the match to end');
+    expect(last(A.all('teleport'))).toMatchObject({ reason: 'arena', back: true });
+    // The one who left is told nothing more.
+    expect(B.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+  });
+
+  it('keeps a lobby waiting when everyone else leaves before it begins', async () => {
+    const server = await boot();
+    const [A, B] = await join(server, ['A', 'B']);
+    A.send({ t: 'arena', op: 'start' });
+    await until(() => !!summary(A), 'the lobby');
+    B.send({ t: 'arena', op: 'join' });
+    await until(() => Object.keys(summary(A)?.teams ?? {}).length === 2, 'B to join');
+
+    A.close();
+    await until(() => summary(B)?.host === B.id, 'the host to pass on');
+    expect(phase(B)).toBe('lobby');
+    expect(Object.keys(summary(B)!.teams)).toEqual([B.id]);
+    expect(B.all('notify').filter((n) => n.text === 'The match ended: everyone else left.')).toEqual([]);
+  });
+
   it('is switched off by an admin: the match stops, starting is refused, and it stays off after a restart', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-arena-'));
     const opts = { port: 0, dataDir, tickMs: 50, arenaTimings: TIMINGS, arenaSpawns: SPAWNS, adminToken: ADMIN };
@@ -405,6 +461,116 @@ describe('controls', () => {
     clients.push(again);
     await until(() => again.all('adminState').length > 0, 'admin state');
     expect(last(again.all('adminState'))!.arenaEnabled).toBe(false);
+    const member = await connectClient(server.port, 'Member');
+    clients.push(member);
+    expect((await member.next('arena')).enabled).toBe(false);
+  });
+});
+
+describe('the Arena switch reaches everyone', () => {
+  const enabledOf = (c: TestClient) => last(c.all('arena'))?.enabled;
+  const off = { t: 'admin', op: 'arena', enabled: false } as const;
+  const on = { t: 'admin', op: 'arena', enabled: true } as const;
+
+  it('is on by default for a fresh connection', async () => {
+    const server = await boot();
+    const [A] = await join(server, ['A']);
+    expect((await A.next('arena')).enabled).toBe(true);
+  });
+
+  it('tells a non-admin when it is switched off with no match running', async () => {
+    const server = await boot();
+    const [B] = await join(server, ['B']);
+    await B.next('arena');
+    const admin = await withAdmin(server);
+    admin.send(off);
+    expect(await B.next('arena')).toMatchObject({ match: null, enabled: false });
+  });
+
+  it('tells a watcher outside the match when it is switched off during one', async () => {
+    const server = await boot();
+    const [A, B, C] = await join(server, ['A', 'B', 'C']);
+    await begin([A, B]);
+    const admin = await withAdmin(server);
+    admin.send(off);
+    await until(() => enabledOf(C) === false, 'the watcher to hear the switch');
+    expect(last(C.all('arena'))).toMatchObject({ match: null, enabled: false });
+  });
+
+  it('tells someone who connects while it is off, and again when it is switched back on', async () => {
+    const server = await boot();
+    const admin = await withAdmin(server);
+    admin.send(off);
+    await until(() => last(admin.all('adminState'))?.arenaEnabled === false, 'the switch');
+    const [late] = await join(server, ['Late']);
+    expect((await late.next('arena')).enabled).toBe(false);
+
+    admin.send(on);
+    expect((await late.next('arena')).enabled).toBe(true);
+    late.send({ t: 'arena', op: 'start' });
+    await until(() => summary(late)?.host === late.id, 'the match to start');
+    expect(enabledOf(late)).toBe(true);
+  });
+});
+
+describe('a refused start or join leaves a screen share alone', () => {
+  // Meeting Room A: the sharer and a linked peer; the match players stand well away.
+  const SHARER = { x: 2.5, y: 2.5 };
+  const PEER = { x: 11.5, y: 7.5 };
+  const AWAY = { x: 30.5, y: 19.5 };
+  const shareOn = { t: 'share', on: true, audio: false, w: 640, h: 480 } as const;
+
+  async function sharing(server: RunningServer) {
+    const [S, P] = await join(server, ['Sharer', 'Peer']);
+    S.at(SHARER.x, SHARER.y);
+    P.at(PEER.x, PEER.y);
+    await S.untilLinks((l) => l.some((x) => x.peer === P.id));
+    S.send(shareOn);
+    const state = await S.next('shareState');
+    expect(state.on).toBe(true);
+    await P.next('links', (m) => !!m.conversation?.shares?.some((s) => s.sharer === S.id));
+    return { S, P, shareId: state.shareId! };
+  }
+  /** The refusal comes with no share-off before it, and the peer still sees the share. */
+  async function refusedKeepingShare(S: TestClient, P: TestClient, shareId: string, text: string) {
+    expect((await S.next('notify', (n) => n.kind === 'error')).text).toBe(text);
+    expect(S.all('shareState').filter((s) => !s.on)).toEqual([]);
+    const shares = last(P.all('links'))?.conversation?.shares ?? [];
+    expect(shares.map((s) => s.shareId)).toContain(shareId);
+  }
+
+  it('while the Arena is switched off', async () => {
+    const server = await boot();
+    const admin = await withAdmin(server);
+    admin.send({ t: 'admin', op: 'arena', enabled: false });
+    await until(() => last(admin.all('adminState'))?.arenaEnabled === false, 'the switch');
+    const { S, P, shareId } = await sharing(server);
+    S.send({ t: 'arena', op: 'start' });
+    await refusedKeepingShare(S, P, shareId, 'The Arena is switched off');
+  });
+
+  it('when a match is already running', async () => {
+    const server = await boot();
+    const players = await join(server, ['A', 'B']);
+    players.forEach((c) => c.at(AWAY.x, AWAY.y));
+    const { S, P, shareId } = await sharing(server);
+    players[0].send({ t: 'arena', op: 'start' });
+    await until(() => !!summary(S), 'the lobby');
+    S.send({ t: 'arena', op: 'start' });
+    await refusedKeepingShare(S, P, shareId, 'A match is already running');
+  });
+
+  it('when the match is full', async () => {
+    const server = await boot();
+    const players = await join(server, Array.from({ length: 10 }, (_, i) => `P${i}`));
+    players.forEach((c) => c.at(AWAY.x, AWAY.y));
+    const { S, P, shareId } = await sharing(server);
+    players[0].send({ t: 'arena', op: 'start' });
+    await until(() => !!summary(players[0]), 'the lobby');
+    players.slice(1).forEach((c) => c.send({ t: 'arena', op: 'join' }));
+    await until(() => Object.keys(summary(S)?.teams ?? {}).length === 10, 'ten players');
+    S.send({ t: 'arena', op: 'join' });
+    await refusedKeepingShare(S, P, shareId, 'The match is full');
   });
 });
 

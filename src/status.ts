@@ -6,17 +6,18 @@ import {
   limitUntil,
   nextMorning,
   pushRecent,
-  statusIcon,
   statusId,
-  statusLabel,
   type RecentStatus,
 } from '../shared/status';
 import { markOn } from './a11y';
 import { notice } from './office-ui';
 import { statusBadge } from './status-badge';
 export { statusBadge };
+import { hudPanels } from './hudPanels';
+import { reachSettings } from './reach-ui';
 import { readLocal, writeLocal } from './storage';
 import { statusColor } from './types';
+import { statusButtonLabel } from './hudText';
 
 export interface StatusDeps {
   send(msg: ClientMsg): void;
@@ -26,6 +27,9 @@ export interface StatusDeps {
   apply(status: PlayerStatus, opts?: { byMe?: boolean }): void;
   /** Another person's status, for the badge on their ring and wave notices. */
   statusOf?(id: string): PlayerStatus | undefined;
+  /** Your name and your picture (a front-facing character frame): the bar's Status button shows the picture with the status dot. */
+  name?(): string;
+  avatar?(): HTMLCanvasElement | undefined;
 }
 
 const STORE_KEY = 'shyft.status.v1';
@@ -77,47 +81,25 @@ export function initStatus(d: StatusDeps) {
   deps = d;
   const btn = $<HTMLButtonElement>('statusBtn');
   const panel = $('statusPanel');
-  // Hovering the button opens the panel; moving away closes it after a moment. Clicking pins it open (and again to close), so it
-  // also works without a hover (a touch screen) and while typing a note.
-  let pinned = false;
-  let timer = 0;
-  const open = () => {
-    clearTimeout(timer);
-    if (!panel.hidden) return;
-    panel.hidden = false;
-    const cur = d.current();
-    draft = { id: statusId(cur), text: cur.text ?? '', emoji: cur.emoji ?? '', minutes: '0' };
-    customizeOpen = false;
-    renderPanel();
+  // A click opens the panel and another closes it (it never opens on hover); it shares the top-right spot with the other
+  // panels, so opening one of them closes this one (src/hudPanels.ts).
+  hudPanels.registerSide('status', {
+    open: () => {
+      panel.hidden = false;
+      const cur = d.current();
+      draft = { id: statusId(cur), text: cur.text ?? '', emoji: cur.emoji ?? '', minutes: '0' };
+      customizeOpen = false;
+      renderPanel();
+    },
+    close: () => {
+      panel.hidden = true;
+    },
+  });
+  btn.onclick = (e) => {
+    hudPanels.toggle('status');
+    if (e.detail > 0) btn.blur(); // a click leaves no focus on the button; a key press (Enter, Space) keeps it
   };
-  const close = () => {
-    clearTimeout(timer);
-    pinned = false;
-    panel.hidden = true;
-    btn.classList.remove('on');
-  };
-  const closeSoon = () => {
-    clearTimeout(timer);
-    if (pinned) return;
-    timer = window.setTimeout(() => {
-      const busy = btn.matches(':hover') || panel.matches(':hover') || panel.contains(document.activeElement);
-      if (!pinned && !busy) close();
-    }, 300);
-  };
-  btn.onmouseenter = open;
-  btn.onmouseleave = closeSoon;
-  panel.onmouseenter = () => clearTimeout(timer);
-  panel.onmouseleave = closeSoon;
-  btn.onclick = () => {
-    if (panel.hidden) {
-      open();
-      pinned = true;
-    } else if (pinned) close();
-    else pinned = true; // opened by hover: keep it
-    btn.classList.toggle('on', !panel.hidden);
-    btn.blur();
-  };
-  hideStatusPanel = close;
+  hideStatusPanel = () => hudPanels.close('status');
   // Ctrl+U (⌘+U on a Mac) flips Do Not Disturb, as in Gather. Browsers use it for "view source", so we claim it.
   window.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyU' || e.repeat) return;
@@ -170,18 +152,46 @@ export function toggleDnd() {
   if (deps) setStatus(deps.current().kind === 'dnd' ? 'available' : 'dnd');
 }
 
-/** Redraws the status button and, if open, the panel. Call whenever your status changes. */
+/** The parts of the Status button and what they show now, so a redraw that changes nothing touches nothing. */
+let statusFace: HTMLCanvasElement | null = null;
+let statusDot: HTMLElement | null = null;
+let shownFace: HTMLCanvasElement | undefined;
+let shownKey = '';
+
+/** Your picture (the head and shoulders of the front frame) into the button's round face. */
+function drawFace(face: HTMLCanvasElement, src: HTMLCanvasElement) {
+  const g = face.getContext('2d');
+  if (!g) return;
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, face.width, face.height);
+  const side = Math.round(src.width * 0.7);
+  g.drawImage(src, Math.round((src.width - side) / 2), Math.round(src.height * 0.04), side, side, 0, 0, face.width, face.height);
+}
+
+/** Redraws the status button (your picture with the status dot) and, if open, the panel. Call whenever your status or your picture changes. */
 export function refreshStatusUi() {
   if (!deps) return;
   const s = deps.current();
   const btn = $('statusBtn');
-  btn.textContent = '';
-  const dot = document.createElement('i');
-  dot.className = 'dot';
-  dot.style.background = statusColor(s);
-  let label = statusId(s) === 'available' ? 'Status' : `${statusIcon(s)} ${statusLabel(s)}`.trim();
-  if (s.until !== undefined && s.preset !== 'out') label += ` · ${Math.max(1, Math.ceil((s.until - Date.now()) / 60_000))}m`;
-  btn.append(dot, document.createTextNode(label));
+  if (!statusFace || !statusDot || !btn.contains(statusFace)) {
+    statusFace = Object.assign(document.createElement('canvas'), { className: 'meFace', width: 32, height: 32 });
+    statusDot = Object.assign(document.createElement('i'), { className: 'meDot' });
+    btn.replaceChildren(statusFace, statusDot);
+    shownFace = undefined;
+    shownKey = '';
+  }
+  const face = deps.avatar?.();
+  if (face && face !== shownFace) {
+    drawFace(statusFace, face);
+    shownFace = face;
+  }
+  const label = statusButtonLabel(deps.name?.() ?? '', s);
+  const key = `${label}|${statusColor(s)}`;
+  if (key !== shownKey) {
+    shownKey = key;
+    statusDot.style.background = statusColor(s);
+    btn.setAttribute('aria-label', label);
+  }
   renderPanel();
 }
 
@@ -301,6 +311,7 @@ function renderPanel() {
   };
   auto.append(box, document.createTextNode(' Show me as In a meeting automatically'));
   panel.append(auto);
+  panel.append(reachSettings());
 }
 
 /**

@@ -250,11 +250,23 @@ describe('removing a custom object', () => {
     expect((await api(server!.port, a, 'DELETE', `/api/objects/${id}?confirm=1`)).body).toEqual({ rev: 1 });
   });
 
-  it('will not accept a layout that uses an object that is gone', async () => {
+  it('lets a builder who still has a copy save and publish, without the copy', async () => {
     const a = await join('Ana');
+    const b = await join('Bo');
+    const id = (await upload(a)).body.object.id as string;
     const layout = cloneLayout(defaultLayout());
-    layout.objects.push({ id: 'vend-1', kind: 'custom:nope-0000', x: 15, y: 19, rot: 0 });
-    const r = await api(server!.port, a, 'POST', '/api/publish', { baseRev: 1, layout });
-    expect(r).toMatchObject({ status: 400, body: { error: 'bad-layout' } });
+    layout.objects.push({ id: 'vend-1', kind: `custom:${id}`, x: 15, y: 19, rot: 0 });
+    expect((await api(server!.port, a, 'POST', '/api/publish', { baseRev: 1, layout })).status).toBe(200);
+    // Bo has the office open with that copy, has placed one more, and has put down a plant.
+    const mine = cloneLayout(layout);
+    mine.objects.push({ id: 'vend-bo', kind: `custom:${id}`, x: 23, y: 19, rot: 0 }, { id: 'plant-bo', kind: 'plant', x: 25, y: 19, rot: 0 });
+    expect((await api(server!.port, a, 'DELETE', `/api/objects/${id}?confirm=1`)).status).toBe(200);
+
+    expect((await api(server!.port, b, 'PUT', '/api/draft', { baseRev: 2, layout: mine })).status).toBe(200);
+    const r = await api(server!.port, b, 'POST', '/api/publish', { baseRev: 2, layout: mine });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const now = (await api(server!.port, b, 'GET', '/api/layout')).body.layout.objects as { id: string; kind: string }[];
+    expect(now.some((o) => o.id === 'plant-bo')).toBe(true);
+    expect(now.some((o) => o.kind.startsWith('custom:'))).toBe(false);
   });
 });

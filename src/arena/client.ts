@@ -1,5 +1,6 @@
 // The browser's side of Office Arena: what the server last told us, and the intents we send. The server decides every outcome.
 import type { ClientMsg, Phase, ServerMsg, Team, ViewMode } from '../../shared/protocol';
+import { nextEnabled } from './panel-plan';
 
 type Summary = NonNullable<Extract<ServerMsg, { t: 'arena' }>['match']>;
 type You = Extract<ServerMsg, { t: 'arenaYou' }>;
@@ -34,10 +35,14 @@ export interface ArenaDeps {
   /** Called when anything the HUD shows changed. */
   onChange(): void;
   onSound(kind: ArenaSound): void;
+  /** Called once, when the server's summary first lists us as a player (a Start or Join was accepted). */
+  onJoined(): void;
 }
 
 export class ArenaClient {
   match: Summary | null = null;
+  /** The office's Arena switch; the last value the server sent (on until told otherwise). */
+  enabled = true;
   /** Our own state; only ever sent to players. */
   you: Pick<You, 'health' | 'armour' | 'money' | 'gear'> | null = null;
   board: BoardRow[] = [];
@@ -121,6 +126,7 @@ export class ArenaClient {
 
   onArena(msg: Extract<ServerMsg, { t: 'arena' }>) {
     const prev = this.match;
+    const wasIn = this.inMatch();
     const now = performance.now();
     if (prev && msg.match) {
       for (const id of prev.alive) {
@@ -129,6 +135,7 @@ export class ArenaClient {
       }
       if (msg.match.phase === 'buy' && prev.phase !== 'buy' && this.inMatchFor(msg.match)) this.deps.onSound('round');
     }
+    this.enabled = nextEnabled(this.enabled, msg);
     this.match = msg.match;
     this.receivedAt = now;
     if (!msg.match) {
@@ -138,6 +145,7 @@ export class ArenaClient {
     } else if (msg.match.phase === 'buy') {
       this.taggedBy = null;
     }
+    if (!wasIn && this.inMatch()) this.deps.onJoined();
     this.deps.onChange();
   }
 

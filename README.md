@@ -1,6 +1,6 @@
 # Shyft Office
 
-A virtual office in the spirit of Gather. Walk a pixel-art office in a top-down view, or press **Tab** to drop into a
+A virtual office in the spirit of Gather. Walk a pixel-art office in a top-down view, or press **V** to drop into a
 first-person view of the same space. Walk up to someone and a video call opens. Walk into a meeting room for a private
 one. Claim a desk as your home base. Draw your own character in any pixel-art tool and wear it in the office.
 
@@ -23,13 +23,22 @@ other than localhost the browser will not allow the camera, though chat and walk
 
 ## Using the office
 
+- **The screen.** One bar runs along the bottom in both views: your picture (**Status**), the microphone, camera and
+  **Share screen** buttons, **Chat**, then **Desk**, your character, Pets and plants and the Arena, then **Build**,
+  **Admin** (admins) and **Keys**. Every button has a tip with its name and key. At the top left a chip says where you are
+  (the area or room, with a lock and "Private" in a private room) and how many people are here; click it to open the people
+  list, with the ring and wave buttons. The view switch (**Map** / **First person**) is at the top right, with a small map
+  under it in first person. **Keys** (or **?**) opens a card with the keys for the view you are in; it opens by itself the
+  first time you join on a browser. **Chat** is closed to begin with, showing only the last two lines and a count of what you
+  have not read; **Enter** or the Chat button opens it and **Esc** closes it. The same one-line spot above the bar shows the one hint that matters now: *Press F* at a
+  desk you face, *Your desk · Customize desk* on your own, or *Click to look around* in first person.
 - **Meetings open by themselves.** Walk within three tiles of someone (with no wall between you) and you are in a
   conversation: you see and hear each other, fading with distance. Walk away and it closes. Anyone who comes near
   either of you joins. Your mic and camera start **off**; turn them on with **M** and **C**.
 - **Private areas** (the meeting rooms) hold one meeting for everyone inside, however far apart they stand. Nobody
   outside can hear, see or read it. A room can have a size limit, or be restricted: others can **knock** and anyone
   inside can let them in.
-- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button). **G** walks you back to your desk. You can
+- **Desks.** The open office has 12 desks in three pods of four, two desks facing two. Click a desk to claim it (or press the **Desk** button in the bar). **G** walks you back to your desk. You can
   **lock** your desk (only people you invite can join) and **invite** someone. By default you faintly overhear
   neighbours at nearby desks; an admin can switch a pod to *cubicle* mode, where each desk is private.
 - **At your desk.** Step onto a desk space (a 3×3 block: the 3-tile desk, the chair in the middle of the next row, and the floor behind it) and it lights up with a
@@ -37,10 +46,10 @@ other than localhost the browser will not allow the camera, though chat and walk
   video view opens with your own tile and mic and camera buttons, headed "Your desk", "<name>'s desk" or "Free desk", even if you are alone, like Gather's desks; walk off and it
   closes. The same one-tile view opens when you walk alone into a meeting room (headed with the room's name). Anyone invited into a locked desk appears as a tile. Your mic and camera stay off until you turn them on. Switch the
   automatic opening off in the Desk card ("Show my video view when I'm at a desk or in a meeting room"); it is remembered on that device.
-- **Screen sharing.** In a conversation, at a desk or in a meeting room, press **Share screen** in the call panel and pick a
+- **Screen sharing.** In a conversation, at a desk or in a meeting room, press **Share screen** in the bar and pick a
   screen, window or tab. Everyone in the same conversation sees it large above the tiles (up to three people can share at
   once; the newest is large and the others are thumbnails you can click). It goes only where your camera goes: a meeting
-  room, locked desk or overheard pod neighbour never sees it. It stops with **Stop sharing**, the browser's own stop bar, or
+  room, locked desk or overheard pod neighbour never sees it. It stops with the same button (it reads **Stop sharing** while you share), the browser's own stop bar, or
   when you leave the conversation or turn on Do Not Disturb. **Full window** fills the browser window. Sharing a Chrome tab
   can include its sound, with its own mute and volume for each viewer. It needs a secure (https or localhost) address.
 - **Drawing on a share.** Everyone watching a share, and the sharer, can draw on it at once. Turn on the pen (the pencil button
@@ -49,7 +58,7 @@ other than localhost the browser will not allow the camera, though chat and walk
   others draw** to switch it off. Esc puts the pen down. The sharer draws through **Open** on their banner, which shows
   their own screen large in the app (a web page can't draw over the real desktop). Ink goes only to the people who see the
   share, and nothing is stored.
-- **Status.** Click **Status** and pick one of nine in one click (Recent shows your last three): Available, Busy, Do Not
+- **Status.** Click your picture in the bar (the **Status** button) and pick one of nine in one click (Recent shows your last three): Available, Busy, Do Not
   Disturb, In a meeting, Focusing, Lunch, Coffee break, Away and Out for the day. **Customize** adds a note, an emoji and
   a time limit. The icon shows over your head in both views, and Lunch, Coffee break, Away and Out for the day fade your
   avatar. Do Not Disturb, Focusing and the four away statuses keep conversations from opening around you; Do Not Disturb
@@ -57,17 +66,32 @@ other than localhost the browser will not allow the camera, though chat and walk
   you are asked first). Available shows as **In a meeting** automatically while you share a screen, are in a conversation
   of three or more, or are in a private room with someone (turn it off in the Status menu). Nothing ever sets Away by
   itself. **Ctrl+U** (**⌘+U** on a Mac) toggles Do Not Disturb. People can still **ring** you (accept and you land
-  next to them) or **wave**: use the buttons next to a name in the people list. They are told when you are away.
-- **Office Arena.** Press **Arena** and **Start match** for a round-based team game played right in the office, in first
+  next to them) or **wave**: use the buttons next to a name in the people list (click the chip at the top left to open it). They are told when you are away.
+  **Go to** in the same list walks you to that person (hold Shift to run; any move key or Esc stops you). It goes
+  round other meeting rooms and private desks, and stops at the door of the room or desk they are in: **Go in** then
+  walks you in, and the server decides as usual (invited people only, locked desks). It works in both views.
+- **Notices while the tab is in the background.** When someone rings you, knocks at your private room or invites you to
+  their desk, and this tab is behind another window or tab, you get a desktop notice and a short two-note chime, and the tab
+  title shows what you missed (waves show in the title and the notice, without a chime). Clicking the notice brings you
+  back to the office; it never accepts anything for you, so the Accept and Decline buttons are still waiting. Do Not
+  Disturb keeps it quiet: only the tab title changes. After you join, a card asks once whether to turn desktop notices
+  on; the switches (desktop notices, sound and volume, hide names, a Test button) are in the **Status** menu and are
+  kept per device. Like the camera, notices need an https or localhost address, and each address asks once. Chrome tip:
+  Energy Saver can freeze a tab that has been in the background for about five minutes; if notices stop, add this site
+  under "Always keep these sites active" (Settings, Performance).
+- **Office Arena.** Press **Arena** in the bar and **Start match** for a round-based team game played right in the office, in first
   person. Others press **Join** (from the Arena button or the banner everyone sees). Up to 10 can play, split into the
   Blue and Orange teams. The host presses **Begin** (it needs 2 players) and can **Stop** the match (everyone goes back
-  where they stood), **Reset** it to round 1, and anyone can **Leave**. Each round has a 15 s buy phase, then a 2 min
+  where they stood), **Reset** it to round 1, and anyone can **Leave** (the red **Leave match** button in the bar does the same).
+  While you are in a match the bar is slim: microphone, camera, **Leave match** (and **Arena** for the host) and **Keys**; the
+  full bar is back when you leave or the match ends. Each round has a 15 s buy phase, then a 2 min
   play phase; **click** to fire, **B** opens the shop in the buy phase and hold **K** for the scoreboard. Tag the other
   team out (18 damage a shot with the free Stapler Popper; better blasters and a vest cost money) to win the round: first
   team to 5 round wins takes the match. Money comes from tags, and more from winning (some for losing). Players only
   meet each other: they are kept out of meeting rooms and other people's desks, can't build, share a screen or change
   character, and their voice is separate from the rest of the office. Everyone else keeps working, and is never hit or
-  told anything private; they see team rings, tracers and a banner. Admins can switch the Arena off in the Admin panel.
+  told anything private; they see team rings, tracers and a banner. Admins can switch the Arena off in the Admin panel;
+  while it's off, Start match and Join are gone for everyone and the Arena panel says so.
 - **Jam rooms.** Walk into a Jam Room (the Kitchen is one) and music starts for everyone inside, in step with each other:
   an original generated "Office Lofi" station plays by default, with no audio files, and works offline. A **Now playing**
   card shows who is listening. To queue a song, **paste a link** into the card and press Enter: YouTube links work
@@ -104,16 +128,26 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Look | n/a | mouse (click to lock): look around, up and down to about 60°; ←/→, Q/E turn |
 | Run | Shift | Shift |
 | Jump | Space | Space |
-| Switch view | Tab or V | Tab or V |
+| Switch view | V (or the Map / First person switch) | V (or the switch) |
+| Move between the bar's buttons | Tab, Shift+Tab (Space or Enter presses the focused one) | Tab, Shift+Tab (not while the mouse is locked) |
+| Keys card | ? or the Keys button | ? or the Keys button |
 | Chat | Enter (to *Nearby* or the whole office) | Enter |
 | Mic / camera | M / C | M / C |
-| Desk | click a desk · G walks to yours | F opens the desk in front of you · G |
+| Desk | click a desk · G takes you to yours | F opens the desk in front of you · G |
+| Walk to a person | people list: Go to (Stop, any move key or Esc ends it) | people list: Go to; the view turns to face the way |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
+| Pointing board (in a Pointing Room) | P (or the cue's button) | P |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
+| Close the open panel | Esc (one at a time: Status, Pets, Arena or Admin, the Keys card, the people list or chat; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
 | Arena (in a match) | overview only: no moving or firing | click fires · B shop · hold K scoreboard |
 
-Looking up and down is mouse only. "Invert mouse up/down" is in the "Click to look around" hint.
+With a bar button focused by Tab, Space and Enter press that button (they do not jump or open chat); walking, **M**, **C**, **G**, **V**
+and the other letter keys still work, and Esc puts the focus back in the game. Click a button with the mouse and the keys are the
+game's again at once.
+
+Looking up and down is mouse only. "Invert mouse up/down" is in the "Click to look around" hint. The interface font (Inter) is
+bundled with the app, so the page asks no outside font service for anything.
 
 ## Making your own characters
 
@@ -206,7 +240,7 @@ view (alone in the room, there is no row). Closing the board brings the usual pa
 
 Keys while the board is open: you do not walk and typing never moves you; **Tab** moves between the board's buttons;
 **V** switches the view, **M** and **C** still switch your mic and camera; **Esc**, **P** or the **✕** close the board and
-give walking back. Whatever the board sits on (the office chat, the help line, the Build button) stays behind it while it is open. A screen share shows as
+give walking back. The board sits between the place chip and the hint line over the bar, so the bar (mic, camera, Share screen), the view switch and the small map stay usable while it is open; whatever it does sit on (the office chat, the Keys card) stays behind it while it is open. A screen share shows as
 a bar in the call panel ("Ana is sharing · Show"); **Show** closes the board and brings the share back.
 
 ## Customizing the look
@@ -263,7 +297,7 @@ The office's look is data in the layout, on top of what the builder places, and 
 Start the server with a secret and open the app with it in the URL:
 
 ```sh
-ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/?admin=letmein
+ADMIN_TOKEN=letmein npm run dev     # then open http://localhost:5173/#admin=letmein
 ```
 
 Admins get an **Admin** button: switch desk pods between ambient and cubicle, choose who may walk into restricted
@@ -328,22 +362,25 @@ for trying and testing only: never use it in production.
 | `DATA_DIR` | Where saved state lives (default `data/` in the repository). A relative value resolves against the folder the server is started from, not the repository. The folder is created if missing; if the server cannot write to it, it stops at start with one line naming the folder |
 | `SPRITES_DIR` | The folder of character sheets (default `sprites/` in the repository). When set, it must already exist |
 | `PUBLIC_URL` | Optional: the address people open the office at, such as `https://office.example`. It must start with `http://` or `https://` and carry no user name, password, query or `#` part. Shown in the start line, and its origin is accepted like an entry in `ALLOWED_ORIGINS` |
-| `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It only decides whose address the per-address limit on character lookups counts, behind a proxy every visitor would otherwise look like one. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
+| `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It decides whose address the two per-address limits count: character lookups and open connections (`MAX_SOCKETS_PER_ADDRESS`). Behind a proxy with it off, every visitor looks like the proxy's one address, so the whole office would stop at 100 open connections. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
-| `ADMIN_TOKEN` | Enables the admin role for `?admin=<token>` |
+| `ADMIN_TOKEN` | Enables the admin role for `#admin=<token>`: the part after `#` is not sent to the server or written in a proxy log, and the page takes it out of the address and remembers it for this tab (`?admin=<token>` still works) |
 | `SIGN_IN` | `oidc` switches sign-in on (see Signing in); unset, empty or `off` (the default) leaves it off, and then the four settings below are ignored. With it on, `PUBLIC_URL` is required and must use `https://` (`http://` only on `localhost`, `127.0.0.1` or `[::1]`) |
 | `OIDC_ISSUER_URL` | With sign-in on: the provider's issuer URL, copied exactly (trailing slash included). `https://`, or `http://` only on a loopback host |
 | `OIDC_CLIENT_ID` | With sign-in on: the client id the provider gave the office |
 | `OIDC_CLIENT_SECRET` | With sign-in on: the client secret. Never shown in the log |
 | `SESSION_SECRET` | With sign-in on: the key that signs sign-in cookies, at least 32 characters (for example `openssl rand -hex 32`). Changing it signs everyone out. Never shown in the log |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
+| `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
+| `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
+| `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
 | `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
 | `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
-| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
+| `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`, and an open page is sent a new one every half of that time; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
 | `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
@@ -368,6 +405,18 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   container and checks the desk is still claimed, then removes everything it made. It publishes nothing but
   `127.0.0.1:3390` (`SMOKE_PORT` changes the port), or, with `SMOKE_NET=<a docker network>`, joins that network and publishes no
   port. `SMOKE_PLATFORM=linux/amd64` only builds for that platform.
+- **Check an image you built.** `SMOKE_IMAGE=<name:tag> npm run docker:smoke` runs the same checks on an image already on this
+  machine (build it with `--build-arg GIT_SHA=$(git rev-parse --short HEAD)`: the check expects that commit in `/health`)
+  instead of building one. It reports the image's architecture and size, and never removes it. It cannot be combined with
+  `SMOKE_PLATFORM`.
+- **The image on every merge.** The workflow `.github/workflows/image.yml` runs on every push to `main` (and by hand from the
+  Actions tab): it installs from the lockfile, runs the typecheck and the tests, builds the image for `linux/amd64`, runs
+  `npm run docker:smoke` on that very image, and then pushes it to a private Amazon ECR repository tagged with the full commit
+  SHA. The push needs two repository secrets, `IMAGE_REPOSITORY` (the repository address, no tag) and `IMAGE_PUSH_ROLE` (the
+  role to assume; the push job logs in with GitHub's OIDC token, so no keys are stored). Without them the push is skipped with a
+  note in the run summary and everything else still runs. The run logs are public, so the push job masks what it reads from the
+  two settings, and the summary shows the tag and digest only. A commit that already has its tag in the registry is not pushed
+  again.
 - **Health.** `GET /health` answers `{"ok":true,"version":…,"commit":…,"uptime_s":…}` without reading the disk. `GET /ready` answers
   200, or 503 once the server has been told to stop. Point a cluster's readiness probe at `/ready`.
 - **One copy only.** Every live thing (who is where, calls being set up, a Pointing Room, the arena) lives in the one process,
@@ -376,14 +425,18 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   reconnect by themselves, so a restart costs everyone a few seconds, and a call in progress is cut off for that moment. Give
   the container a stop grace of at least 15 seconds.
 - **The data volume.** Mount a volume on `/data` (the image sets `DATA_DIR=/data`); everything saved is there. The image runs
-  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). Back the volume up like any
-  other disk. An older image refuses state written by a newer one, so keep the previous image and a copy of the volume
-  before upgrading if you may want to go back.
+  as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). See Backups and going
+  back below.
 - **Read-only.** Nothing is written outside `/data`, so the container runs with `--read-only`.
 - **Logs.** The image logs ids only (`LOG_NAMES=0`); set `LOG_NAMES=1` to see display names. Chat text is never logged. The
   start line lists the settings in use, never a secret.
 - **Behind a proxy.** Set `PUBLIC_URL` to the address people open, and `TRUST_PROXY` only when a proxy you control sits in
   front (see Settings). A proxy must pass WebSocket upgrades on `/ws`.
+- **Safety headers.** Every answer tells the browser not to guess file types, to tell other sites only the office's own address, never the page or anything after it, to let only the office use
+  the camera, microphone and screen, and to show the office in a frame only on its own pages and those in `FRAME_ANCESTORS`.
+  HSTS (browsers then use https only) is sent only when `PUBLIC_URL` starts with `https://`.
+- **Connection limits.** `MAX_SOCKETS` (500) and `MAX_SOCKETS_PER_ADDRESS` (100) cap open connections; a refusal is logged at
+  most once a minute per reason, naming the setting to raise.
 - **Calls.** Calls go directly between browsers over public STUN. People on networks that block direct connections
   (strict company or hotel firewalls) need a TURN relay, a server that passes their audio and video along; without one
   their calls may not connect. The office does not run the relay: run one such as coturn next to it. The safer way is a
@@ -404,14 +457,94 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   ```
 
   Every page that connects then gets its own login (a name made of its expiry and a random tag, never a person's name or
-  id) that stops working `TURN_TTL_S` after the page connected (24 hours by default). A page left open longer needs a
-  reload before it can start a new call through the relay; a restart of the office reconnects every page and renews them
-  all. Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
+  id) that stops working `TURN_TTL_S` after it was made (24 hours by default). Every half of that time the office sends
+  each open page a new one, so a page left open can still start calls through the relay without a reload. A running call
+  is not restarted for this; if it has to reconnect later, it uses the new login. coturn's code checks the expiry when a
+  relay session starts, so a running call should outlive the login it began with (read in the code of 4.6.1, not tried
+  on a running relay). Another relay may check again during a call: a call running through it then drops when the login
+  it is using runs out, and should reconnect by itself with the new one (some seconds, up to about half a minute).
+  Whenever a page reconnects (the office restarted, the computer slept, the network changed) it also gets a new login.
+  Open ports 3478 (UDP and TCP) and 5349 (TLS, for `turns:`, which also needs coturn's `cert=` and `pkey=` pointing at
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
 - **Sign-in.** Take `OIDC_CLIENT_SECRET` and `SESSION_SECRET` from your secret store, set an `https://` `PUBLIC_URL`, and
   start on a fresh data volume (see Signing in).
+
+### Backups and going back
+
+Everything the office saves is in its data folder (`DATA_DIR`; `data/` in the repository, `/data` in the image): desk
+claims, rooms and settings (`office-state.json`), the published office and its drafts (`layout.json`), custom objects
+(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`). Saved characters
+are inside `office-state.json`.
+
+**Make a copy.** It is safe while the office runs: every file is written beside itself and renamed into place, so each
+file copied is whole.
+
+```sh
+npm run backup -- --to /path/to/backups
+npm run backup -- --to /path/to/backups --keep 7
+```
+
+This makes `/path/to/backups/office-<YYYYMMDDTHHMMSSZ>/` with the data folder's files and a `MANIFEST.json` (the time,
+the version, the commit, and each file's size and sha256). The manifest is written last: a folder without one is an
+unfinished copy. `--keep 7` then removes the oldest finished copies beyond the newest 7 and nothing else. `--from <folder>`
+copies another data folder than `DATA_DIR`. The copy leaves out a save that is half-way (`*.tmp`), a top-level
+`lost+found`, and files the office set aside as unreadable, so those are not in a copy. `<data folder>/backups` is always
+left out of the copy; it is also the only `--to` inside the data folder that is allowed (folders are compared as they
+really are, symlinks followed). Each step prints one line; the command ends 0, or 1 with one line saying what went wrong.
+
+**Check a copy.** This proves a copy can be started from:
+
+```sh
+npm run backup -- --check /path/to/backups/office-20261215T015500Z
+```
+
+It checks every file against the manifest, starts the office from a throwaway copy in the temp folder on a free port, asks
+`/health`, looks for a file the office could not read or set aside while starting, then stops it and removes the
+throwaway copy, also when it is stopped with Ctrl+C. The copy itself is only read. It prints `PASS` or `FAIL` lines
+naming the file, and ends 0 or 1. It needs a writable temp folder (`TMPDIR`): in a read-only container give it one
+(`--tmpfs /tmp` on `docker run`) or check a copy of the copy outside the container. A copy made at the very moment a
+custom object was removed can fail the check on that object; make a new copy.
+
+**Go back to a copy.**
+
+1. Stop the office (`docker stop office`, or Ctrl+C on `npm start`).
+2. Move the data folder aside, for example `mv data data.before-restore`; keep it until the office runs well again.
+3. Copy the chosen copy's contents in, without its manifest:
+
+   ```sh
+   mkdir data
+   cp -a /path/to/backups/office-20261215T015500Z/. data/
+   rm data/MANIFEST.json
+   ```
+
+4. Start the office and read its start line. A copy written by a newer version is refused with one line saying so: an
+   older image refuses data written by a newer one, so keep the previous image too when you upgrade.
+
+**In a container.** `docker exec office npm run backup -- --to /data/backups --keep 7` keeps copies on the data volume
+itself. That protects against a bad change (a broken office published, desks lost), not against losing the disk: also
+snapshot or copy the volume somewhere else, as for any other disk. Copies on the data volume use up to (keep + 1) times
+the data, since a new copy is made before the oldest is removed: size the volume for it, or point `--to` at another disk.
+
+To go back to a copy kept on the named volume (`-v office-data:/data`), stop the office and run a one-off container on
+the same volume. It moves everything except `backups` into a dated `before-restore-<time>` folder, copies the chosen copy
+in and removes its manifest; the copies in `/data/backups` stay where they are:
+
+```sh
+docker stop office
+docker run --rm -v office-data:/data -e COPY=office-20261215T015500Z --entrypoint sh shyft-office -c '
+  set -e; cd /data
+  test -f "backups/$COPY/MANIFEST.json" || { echo "no finished copy backups/$COPY"; exit 1; }
+  aside=before-restore-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$aside"
+  for f in *; do case "$f" in backups|before-restore-*|lost+found) ;; *) mv "$f" "$aside/" ;; esac; done
+  cp -a "backups/$COPY/." .
+  rm MANIFEST.json'
+docker start office
+```
+
+Read the start line, and once the office runs well remove the `before-restore-<time>` folder (otherwise the next copies
+carry it too).
 
 ## How it's put together
 
@@ -422,7 +555,9 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
 - `shared/finishes.ts`, `shared/themes.ts`, `shared/room-kits.ts`, `shared/desk-look.ts`, `shared/season.ts`: the look of the office as pure data and rules (finish list and paint keys, themes and light, room kits, desk looks, seasons). `src/finish.ts` paints a finish into pixels with no canvas; `src/surfaces.ts` picks what each tile draws in both views; `src/seasonal.ts`, `src/light.ts`, `src/desk-look/` and `src/builder/{themes,kits}.ts` are seasonal touches, light tint, the Customize desk panel and the two builder tabs.
 - `shared/arena.ts`: every rule of Office Arena (teams, phases, damage, money, shots, spawns) as pure functions; `server/arena.ts`
   runs the one match and `src/arena/` draws its HUD, shop, scoreboard and panel.
-- `shared/proximity.ts`: who is linked to whom (distance, walls, private areas, desks, status). Pure functions.
+- `shared/proximity.ts`: who is linked to whom (distance, walls, private areas, desks, status). Pure functions. An
+  open-floor call starts once two people have kept about the same place next to each other for about half a second
+  (standing or walking together), so walking past someone opens nothing; leaving a call, rooms and desks are instant.
 - `shared/protocol.ts`: WebSocket message types. `shared/sprites.ts`, `shared/status.ts`: the sprite-sheet format and
   status rules, shared by the server, the browser and the command-line tools.
 - `server/app.ts`: the server. It decides who can see, hear and message whom; browsers only play the calls.
@@ -448,6 +583,8 @@ npm run bots -- --count 25 --groups 5x5        # 25 headless players: checks lin
 npm run bots -- --count 25 --groups 5x5 --door meet-b   # also a Pointing Room in Meeting Room B: 500 imported tickets, bots walking in and out (its own server only)
 node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```
+
+Add `?calldebug` to the address to see each call's connect times (link, path found, connection up, first sound, first picture, direct or relayed) in a corner panel with a Copy button; nothing is sent anywhere.
 
 The UI sweep (`tools/e2e/ui-sweep.mjs`, options in its header) drives two real browsers through every place and open panel at several
 window sizes and writes `FINDINGS.md` and pictures to `--out`; it exits 1 on a new BLOCKER or MAJOR, or when a place or state could not be checked. Run it only against a copy of

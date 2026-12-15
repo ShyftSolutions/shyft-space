@@ -36,6 +36,9 @@ describe('server settings from the environment', () => {
     expect(config.revision).toBe('unknown');
     expect(config.fakeDate).toBeUndefined();
     expect(config.turn).toBeUndefined();
+    expect(config.frameAncestors).toEqual([]);
+    expect(config.maxSockets).toBe(500);
+    expect(config.maxSocketsPerAddress).toBe(100);
   });
 
   it('treats an empty PORT as unset', () => {
@@ -170,6 +173,20 @@ describe('server settings from the environment', () => {
     expect(clientAddress('10.42.0.7', '203.0.113.9', trust)).toBe('203.0.113.9');
   });
 
+  it('reads FRAME_ANCESTORS as plain origins separated by spaces', () => {
+    expect(ok({ FRAME_ANCESTORS: '' }).frameAncestors).toEqual([]);
+    expect(ok({ FRAME_ANCESTORS: 'https://portal.example http://intranet.example:8080' }).frameAncestors).toEqual([
+      'https://portal.example',
+      'http://intranet.example:8080',
+    ]);
+  });
+
+  it('reads MAX_SOCKETS and MAX_SOCKETS_PER_ADDRESS as whole numbers from 1 to 10000', () => {
+    expect(ok({ MAX_SOCKETS: '', MAX_SOCKETS_PER_ADDRESS: '' })).toMatchObject({ maxSockets: 500, maxSocketsPerAddress: 100 });
+    expect(ok({ MAX_SOCKETS: '1', MAX_SOCKETS_PER_ADDRESS: '10000' })).toMatchObject({ maxSockets: 1, maxSocketsPerAddress: 10000 });
+    expect(ok({ MAX_SOCKETS: ' 3 ', MAX_SOCKETS_PER_ADDRESS: '2' })).toMatchObject({ maxSockets: 3, maxSocketsPerAddress: 2 });
+  });
+
   it('does not read the names reserved for sign-in', () => {
     const config = ok({ OIDC_ISSUER_URL: 'not a url', SESSION_SECRET: 'x', OFFICE_ADMIN_GROUP: 'g' });
     expect(JSON.stringify(config)).not.toContain('not a url');
@@ -191,6 +208,15 @@ describe('server settings from the environment', () => {
     ['APP_REVISION slash', { APP_REVISION: 'x/y' }],
     ['APP_REVISION too long', { APP_REVISION: 'a'.repeat(65) }],
     ['OFFICE_FAKE_DATE', { OFFICE_FAKE_DATE: 'soon' }],
+    ['MAX_SOCKETS 0', { MAX_SOCKETS: '0' }],
+    ['MAX_SOCKETS 10001', { MAX_SOCKETS: '10001' }],
+    ['MAX_SOCKETS 2.5', { MAX_SOCKETS: '2.5' }],
+    ['MAX_SOCKETS words', { MAX_SOCKETS: 'lots' }],
+    ['MAX_SOCKETS_PER_ADDRESS 0', { MAX_SOCKETS_PER_ADDRESS: '0' }],
+    ['MAX_SOCKETS_PER_ADDRESS -5', { MAX_SOCKETS_PER_ADDRESS: '-5' }],
+    ['MAX_SOCKETS_PER_ADDRESS 99999', { MAX_SOCKETS_PER_ADDRESS: '99999' }],
+    ['FRAME_ANCESTORS with a path', { FRAME_ANCESTORS: 'https://portal.example/app' }],
+    ['FRAME_ANCESTORS wildcard', { FRAME_ANCESTORS: 'https://*.portal.example' }],
     ['SPRITES_DIR missing', { SPRITES_DIR: path.join(root, 'no-such-folder') }],
     ['SPRITES_DIR a file', { SPRITES_DIR: path.join(root, 'package.json') }],
     ['TURN_URL not a relay', { TURN_URL: 'https://a.example:3478' }],
@@ -232,12 +258,14 @@ describe('server settings from the environment', () => {
       LOG_NAMES: 'maybe',
       APP_REVISION: 'sentinel/rev',
       TRUST_PROXY: 'nope',
+      FRAME_ANCESTORS: 'https://fa-user:fa-pass@portal.example',
     };
     const text = errors(env).join('\n');
     for (const [key, value] of Object.entries(env)) {
       if (/(_SECRET|_KEY|_PASS|_TOKEN)$/.test(key)) expect(text).not.toContain(value);
     }
     expect(text).not.toContain('u:p');
+    expect(text).not.toContain('fa-pass');
     expect(text).not.toContain('https://u');
     expect(errors({ PUBLIC_URL: 'not a url' })[0]).not.toContain('not a url');
     expect(errors({ PUBLIC_URL: 'ftp://x' })[0]).not.toContain('ftp://x');

@@ -21,7 +21,7 @@ import type { PlayerStatus } from '../shared/protocol';
 import { placeMapLabel, type Box } from './hudLayout';
 import { RING_RADIUS, easeToward, hearingState } from './hearing';
 
-export const UI_FONT = '"Nunito", system-ui, sans-serif';
+export const UI_FONT = '"Inter", system-ui, sans-serif';
 
 export function dirFromAngle(a: number): Dir {
   const c = Math.cos(a), s = Math.sin(a);
@@ -78,6 +78,19 @@ function imageOf(tex: Texture): ImageData {
   return img;
 }
 
+let scratch: ReturnType<typeof makeCanvas> | undefined;
+/**
+ * Copies a rectangle of a finished (opaque) picture onto `ctx` at (dx, dy). It goes through one scratch canvas and drawImage,
+ * not putImageData, because putImageData ignores the clip a partial repaint relies on. One scratch, not one canvas per picture:
+ * the legacy floors have a different picture for every tile.
+ */
+function drawPicture(ctx: CanvasRenderingContext2D, tex: Texture, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number) {
+  const [c, cctx] = (scratch ??= makeCanvas(tex.w, tex.h));
+  if (c.width !== tex.w || c.height !== tex.h) { c.width = tex.w; c.height = tex.h; cctx.imageSmoothingEnabled = false; }
+  cctx.putImageData(imageOf(tex), 0, 0);
+  ctx.drawImage(c, sx, sy, sw, sh, dx, dy, sw, sh);
+}
+
 /** The office theme and room styles. When they change the whole map is painted again. */
 const themeSignature = (w: World) => JSON.stringify([w.layout.theme, w.layout.seasonal === true, w.layout.rooms.map((r) => [r.id, r.rects, r.style?.theme ?? ''])]);
 /** What a tile's floor and wall are painted with, so a repaint touches only the tiles whose paint changed. */
@@ -90,7 +103,7 @@ const paintSignature = (w: World, x: number, y: number) => {
 function paintTile(ctx: CanvasRenderingContext2D, w: World, x: number, y: number, pass: 'floor' | 'top', drawn: Set<string>) {
   const t = gridAt(w, x, y);
   if (pass === 'floor') {
-    ctx.putImageData(imageOf(floorPixels(w, x, y)), x * TILE, y * TILE);
+    drawPicture(ctx, floorPixels(w, x, y), 0, 0, TILE, TILE, x * TILE, y * TILE);
     if (t === 'S') drawWelcomeMat(ctx, x * TILE, y * TILE);
     // Floor art lies on the floor, in list order, so the later piece is on top.
     for (const a of w.floorArt) {
@@ -106,7 +119,7 @@ function paintTile(ctx: CanvasRenderingContext2D, w: World, x: number, y: number
     const paint = w.wallFacePaint(x, y, 's');
     const plaster = paint.finish.painter === 'legacy-plaster';
     const pal = plaster ? legacyPalette(paint.finish, paint.color, base) : base;
-    const face = plaster || t !== '#' ? undefined : (c: CanvasRenderingContext2D, fx: number, fy: number) => c.putImageData(imageOf(wallFaceTexture(w, x, y, 's')), fx, fy - 12, 0, 12, TILE, 20);
+    const face = plaster || t !== '#' ? undefined : (c: CanvasRenderingContext2D, fx: number, fy: number) => drawPicture(c, wallFaceTexture(w, x, y, 's'), 0, 12, TILE, 20, fx, fy);
     const faceVisible = !WALLS.has(gridAt(w, x, y + 1));
     withPalette(pal, () => drawWall2D(ctx, t, x * TILE, y * TILE, faceVisible, y > 0 && !WALLS.has(gridAt(w, x, y - 1)), face));
     // Seasonal touches go over the finished face: frost on a window, a garland along a plain wall.
@@ -246,13 +259,33 @@ type StatusLike = Pick<PlayerStatus, 'kind' | 'preset' | 'emoji'>;
  * about three quarters of it but never below 14 CSS px, which reads as large as the old pixel font did.
  * `dotOrStatus` adds a small status circle before the name: a color, or a status (which also adds its icon).
  */
+/** The look of a name tag, in both views: a dark rounded tag with white text, a status dot and a small tail (FR15). */
+export const NAME_TAG = { fill: '#27252a', text: '#ffffff', radius: 8, tail: 4, weight: 600 } as const;
+
+// Measuring text is the costly part of a tag, and a name is drawn every frame: widths are kept by font and text. They are measured with
+// whatever font is loaded at the time, so main.ts clears them once Inter has loaded (clearNameTagWidths) and the next frame measures again.
+const tagWidths = new Map<string, number>();
+const TAG_WIDTHS_MAX = 400;
+
+/** Drops every kept name width: the interface font has loaded, so the ones measured with the fallback are wrong. */
+export function clearNameTagWidths() {
+  tagWidths.clear();
+}
+
 /** The box of a name tag (and its text size), measured with the tag font. */
 export function nameTagBox(ctx: CanvasRenderingContext2D, text: string, size: number, withDot: boolean) {
   const px = Math.max(14, Math.round(size * 0.78));
-  ctx.font = `700 ${px}px ${UI_FONT}`;
+  ctx.font = `${NAME_TAG.weight} ${px}px ${UI_FONT}`;
+  const key = `${px}|${text}`;
+  let textW = tagWidths.get(key);
+  if (textW === undefined) {
+    textW = Math.ceil(ctx.measureText(text).width);
+    if (tagWidths.size >= TAG_WIDTHS_MAX) tagWidths.clear();
+    tagWidths.set(key, textW);
+  }
   const d = Math.round(px * 0.55);
   const h = px + 8;
-  const w = Math.ceil(ctx.measureText(text).width) + 18 + (withDot ? d + 5 : 0);
+  const w = textW + 18 + (withDot ? d + 5 : 0);
   return { px, w, h, d };
 }
 
@@ -266,8 +299,14 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
   const { w, h, d } = nameTagBox(ctx, text, size, !!dot);
   const dotW = dot ? d + 5 : 0;
   const x = Math.round(cx - w / 2), y = Math.round(bottom - h);
-  ctx.fillStyle = 'rgba(20, 22, 40, 0.82)';
-  roundedRect(ctx, x, y, w, h, h / 2);
+  ctx.fillStyle = NAME_TAG.fill;
+  roundedRect(ctx, x, y, w, h, NAME_TAG.radius);
+  ctx.fill();
+  ctx.beginPath(); // the small tail, pointing down at the person
+  ctx.moveTo(Math.round(cx) - NAME_TAG.tail, y + h - 1);
+  ctx.lineTo(Math.round(cx) + NAME_TAG.tail, y + h - 1);
+  ctx.lineTo(Math.round(cx), y + h + NAME_TAG.tail);
+  ctx.closePath();
   ctx.fill();
   if (dot) {
     ctx.fillStyle = dot;
@@ -275,7 +314,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
     ctx.arc(x + 9 + d / 2, y + h / 2, d / 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = NAME_TAG.text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, cx + dotW / 2, y + h / 2 + 1);
@@ -289,7 +328,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, text: string, cx: num
 export function drawWhyNot(ctx: CanvasRenderingContext2D, text: string, cx: number, tagBottom: number) {
   ctx.font = `600 12px ${UI_FONT}`;
   const w = Math.ceil(ctx.measureText(text).width) + 12;
-  ctx.fillStyle = 'rgba(20, 22, 40, 0.72)';
+  ctx.fillStyle = 'rgba(39, 37, 42, 0.92)'; // NAME_TAG.fill, a little see-through
   roundedRect(ctx, Math.round(cx - w / 2), Math.round(tagBottom + 2), w, 16, 8);
   ctx.fill();
   ctx.fillStyle = '#fff';
@@ -337,7 +376,7 @@ export function drawBubble(ctx: CanvasRenderingContext2D, text: string, cx: numb
   ctx.closePath();
   ctx.fill();
   ctx.restore();
-  ctx.fillStyle = '#1a1c2c';
+  ctx.fillStyle = '#141414';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   shown.forEach((l, i) => ctx.fillText(l, cx, y + 6 + i * lh));
@@ -374,6 +413,10 @@ export class Renderer2D {
   areaLabel: string | null = null;
   /** Page boxes (CSS pixels) the room label keeps clear of, such as the call panel. */
   labelAvoid: readonly Box[] = [];
+  /** Boxes the room label only steps sideways around: the side panel and the chat (main.ts measures them). */
+  labelAside: readonly Box[] = [];
+  /** The box (CSS pixels) the room label was last drawn in, or null when none is drawn; read by `?uicheck`. */
+  mapLabelBox: Box | null = null;
   /** Claimed desks to label and highlight. */
   deskTags: DeskTag[] = [];
   /** The desk space you are standing in, drawn with a strong fill and an edge; null when you are in none. */
@@ -674,9 +717,10 @@ export class Renderer2D {
       const [x0, y0, x1] = zone.rects[0];
       // Kept on the page, under the top bar and out from under the call panel.
       const { w: lw, h: lh } = nameTagBox(ctx, this.areaLabel, 22, false);
-      const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64);
+      const at = placeMapLabel({ cx: (ox + ((x0 + x1 + 1) / 2) * s) / dpr, bottom: (oy + y0 * s) / dpr + 30, w: lw, h: lh }, { w: w / dpr, h: h / dpr }, this.labelAvoid, 64, 8, this.labelAside);
       drawNameTag(ctx, this.areaLabel, at.cx, at.bottom, 22);
-    }
+      this.mapLabelBox = { x: Math.round(at.cx - lw / 2), y: Math.round(at.bottom - lh), w: lw, h: lh };
+    } else this.mapLabelBox = null;
 
     for (const tag of this.deskTags) {
       if (tag.show) drawNameTag(ctx, tag.text, (ox + tag.anchor.x * s) / dpr, (oy + (tag.anchor.y - 0.35) * s) / dpr, 16, tag.dot);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { currentCatalog } from '../../shared/catalog';
+import { currentCatalog, parseEditedLayout, parseLayoutWith } from '../../shared/catalog';
 import { normalizeLayout, type Layout, type PlacedObject } from '../../shared/layout';
 import { itemDef, part, withItems } from './fixtures/items';
 import { emptyLayout, withObject } from './fixtures/layouts';
@@ -87,5 +87,31 @@ describe('normalizeLayout', () => {
     expect(a.removed).toEqual([]);
     expect(norm(a.layout).layout).toEqual(a.layout);
     expect(l.objects[0].on).toBe('desk-1'); // the input is not changed
+  });
+});
+
+describe('parseEditedLayout', () => {
+  const ghost = (kind: string): PlacedObject => ({ id: 'ghost', kind, x: 3, y: 3, rot: 0 });
+
+  it.each(['item:nope', 'custom:nope-0000'])('leaves out %s, which the strict read refuses', (kind) => {
+    const l = add(emptyLayout(), desk(), ghost(kind), lamp('l1', 'desk-1'), lamp('l2', 'ghost'));
+    expect(parseLayoutWith(l)).toEqual({ ok: false, errors: [`unknown-kind: ${kind}`] });
+    const r = parseEditedLayout(l);
+    if (!r.ok) throw new Error(r.errors.join());
+    expect(ids(r.layout)).toEqual(['desk-1', 'l1', 'l2']);
+    expect(ids(norm(r.layout).layout)).toEqual(['desk-1', 'l1']); // the lamp that stood on it goes the usual way
+  });
+
+  it('reads a layout with nothing deleted exactly as the strict read does', () => {
+    const l = add(emptyLayout(), desk(), lamp('l1', 'desk-1'), poster('p1', 5, 0, 's'));
+    expect(parseEditedLayout(l)).toEqual(parseLayoutWith(l));
+  });
+
+  it.each(['sofa-bed', 'item:rm-nope', 'item:', 'item:No', 'custom:../x', ''])('still refuses the unknown kind "%s"', (kind) => {
+    expect(parseEditedLayout(add(emptyLayout(), ghost(kind)))).toEqual({ ok: false, errors: [`unknown-kind: ${kind}`] });
+  });
+
+  it('still refuses a deleted item that uses an id twice', () => {
+    expect(parseEditedLayout(add(emptyLayout(), ghost('item:nope'), ghost('item:nope')))).toEqual({ ok: false, errors: ['bad-object-id: ghost'] });
   });
 });

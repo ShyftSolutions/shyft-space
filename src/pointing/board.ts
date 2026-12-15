@@ -1,7 +1,8 @@
 // The Pointing board's overlay and the cue that opens it. This is the shell: where the board sits, what it covers, who may
 // reach what while it is open, and the banner. It draws what `boardModel` says and sends nothing by itself; every button is
 // one op through the client, and the board changes only when the server's patch arrives.
-import { boardBox, boxesOverlap } from './layout';
+import type { Box } from '../hudLayout';
+import { boardBox, boardReserves, boxesOverlap } from './layout';
 import { boardModel, type BoardModel, type ControlId } from './model';
 import type { ChangeKind, PointingClient } from './client';
 import { Confirm, button, cancelConfirm, el, setText } from './dom';
@@ -21,9 +22,15 @@ export interface BoardDeps {
   guest(): boolean;
   /** An office admin may End or Discard a session without being its host. */
   admin(): boolean;
-  /** The call panel and the top-right buttons: the board never starts under them. */
+  /** The call panel: the board never starts under it. */
   callPanel: HTMLElement;
-  topBar: HTMLElement;
+  /** The top line (the place chip, the arena pills): the board starts under it. */
+  topLine: HTMLElement[];
+  /** The view switch and the small map (first person): the board never covers them (src/pointing/layout.ts). */
+  viewSwitch: HTMLElement;
+  minimap: HTMLElement;
+  /** The side zone (the open side panel is its one visible piece): the board ends left of it and is placed again when it changes. */
+  side: HTMLElement;
   /** The picture of a player (by the id the office already broadcasts), for the people list. */
   avatarOf(player: string): HTMLCanvasElement | undefined;
   /** What the board may cover: each one that the open board actually overlaps is made `inert`, so keys and focus cannot reach it. */
@@ -131,8 +138,7 @@ export class PointingBoard {
     window.addEventListener('resize', () => this.place());
     if (typeof ResizeObserver !== 'undefined') {
       const watch = new ResizeObserver(() => this.place());
-      watch.observe(deps.callPanel);
-      watch.observe(deps.topBar);
+      for (const e of [deps.callPanel, deps.viewSwitch, deps.minimap, deps.side, ...deps.topLine]) watch.observe(e);
     }
   }
 
@@ -321,14 +327,25 @@ export class PointingBoard {
     for (const id of SESSION_CONTROLS) this.bar.append(this.buttons.get(id)!.root);
   }
 
-  /** Puts the board below the call panel and the top bar, whatever they hold. */
+  /**
+   * Puts the board between the place chip row and the hint line over the bar, under the call panel, and (src/pointing/layout.ts) left of the top-right
+   * column in first person or under the switch row in the map view, and left of the open side panel. Reads boxes only while the board is open and one of them changed.
+   */
   place() {
     if (!this.opened) return;
     const rect = (e: HTMLElement) => {
       const r = e.getBoundingClientRect();
       return e.hidden || r.width <= 0 || r.height <= 0 ? null : { x: r.left, y: r.top, w: r.width, h: r.height };
     };
-    const b = boardBox({ w: window.innerWidth, h: window.innerHeight }, rect(this.deps.callPanel), rect(this.deps.topBar));
+    const top = this.deps.topLine.map(rect).filter((r): r is NonNullable<typeof r> => r !== null);
+    const lowest = top.reduce<Box | null>((a, r) => (!a || r.y + r.h > a.y + a.h ? r : a), null);
+    const reserves = boardReserves({
+      chip: lowest,
+      viewSwitch: rect(this.deps.viewSwitch),
+      minimap: rect(this.deps.minimap),
+      side: rect(this.deps.side),
+    });
+    const b = boardBox({ w: window.innerWidth, h: window.innerHeight }, rect(this.deps.callPanel), reserves);
     const key = `${b.x},${b.y},${b.w},${b.h}`;
     if (key === this.lastBox) return;
     this.lastBox = key;

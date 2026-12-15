@@ -8,6 +8,7 @@ import { studioDefinitions } from '../items-client';
 import { validateObjectMeta, validateObjectSheet } from '../../shared/objects';
 import { NO_WALL, cloneLayout, rotFootprint, type Face, type Layout, type PlacedObject } from '../../shared/layout';
 import { checkLayout, type Problem } from '../../shared/layout-check';
+import { withBoxedInSpawn } from './spawn';
 import { mergeLayouts, type Clash, type Side } from '../../shared/layout-merge';
 import { compileWorld, type World } from '../../shared/world';
 import { buildMapCanvas, type MapView, type Renderer2D } from '../render2d';
@@ -16,10 +17,12 @@ import { session } from '../session';
 import { api, published } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
+import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
 import * as tools from './tools';
+import { hudPanels } from '../hudPanels';
 
 export interface BuilderHost {
   canvas: HTMLCanvasElement;
@@ -122,6 +125,8 @@ export class Builder {
   private readonly listeners: [EventTarget, string, (e: never) => void, AddEventListenerOptions?][] = [];
 
   constructor(private host: BuilderHost) {
+    // Build mode owns the top-right spot while it runs (src/hudPanels.ts): entering closes the open panel.
+    hudPanels.registerSide('builder', { open: () => {}, close: () => this.exit() });
     this.panel = new BuilderPanel(host.panel, {
       setTab: (t) => {
         this.tab = t;
@@ -235,6 +240,7 @@ export class Builder {
 
   async enter() {
     if (this._active || this.busy) return;
+    if (!hudPanels.canOpen('builder')) return; // Customize desk holds the spot
     this.busy = true;
     const r = await api('/api/draft');
     this.busy = false;
@@ -248,6 +254,7 @@ export class Builder {
       this.baseRev = r.body.baseRev;
       this.host.notice('Picked up your saved draft.', 3000);
     }
+    if (!hudPanels.open('builder')) return;
     this._active = true;
     document.body.classList.add('building');
     this.host.panel.hidden = false;
@@ -273,6 +280,7 @@ export class Builder {
     if (!this._active) return;
     if (this.saveTimer) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
     this._active = false;
+    hudPanels.close('builder');
     this.detach();
     document.body.classList.remove('building');
     this.host.panel.hidden = true;
@@ -324,7 +332,7 @@ export class Builder {
   private setLayout(layout: Layout, save = true) {
     this.layout = layout;
     this.world = compileWorld(layout, currentCatalog());
-    this.problems = checkLayout(layout, currentCatalog(), this.world);
+    this.problems = withBoxedInSpawn(checkLayout(layout, currentCatalog(), this.world), layout, this.world.block);
     this.size = { w: layout.w, h: layout.h };
     this.host.renderer.setWorld(this.world);
     if (this.selected && !layout.objects.some((o) => o.id === this.selected)) this.selected = null;
@@ -419,6 +427,8 @@ export class Builder {
 
   private async publish() {
     if (this.busy) return;
+    // A draft that means the same as the office, with the office still at that version, would only make a copy of it.
+    if (nothingToPublish(published, this.baseRev, this.layout, this.merge !== null)) return this.tell(NOTHING_TO_PUBLISH);
     if (this.merge && this.clashes.length) {
       if (this.clashes.some((c) => !this.resolve[c.key])) return;
       const { base, theirs, rev } = this.merge;
@@ -449,7 +459,7 @@ export class Builder {
     } else if (r.status === 409) {
       await this.beginMerge(r.body.currentRev);
     } else if (r.status === 422) {
-      this.problems = r.body.problems;
+      this.problems = withBoxedInSpawn(r.body.problems, this.layout, this.world.block);
       this.tell('The office can’t be published yet.');
     } else if (r.status === 429) {
       this.tell('Wait a moment before publishing again.');
@@ -597,6 +607,8 @@ export class Builder {
     on<MouseEvent>(this.host.canvas, 'mousedown', (e) => this.down(e));
     on<MouseEvent>(window, 'mousemove', (e) => this.move(e));
     on<MouseEvent>(window, 'mouseup', () => this.up());
+    // The window lost the pointer (switched away, or the button came up where no mouseup reached us): the stroke is over.
+    on<Event>(window, 'blur', () => this.up());
     on<Event>(this.host.canvas, 'contextmenu', (e) => e.preventDefault());
   }
 
@@ -644,12 +656,12 @@ export class Builder {
       else this.tell(r.error);
     } else if (this.tool === 'region') {
       if (!this.region) return this.tell('Pick or create a room or pod first.');
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
     } else if (this.tool === 'floor' || this.tool === 'wall' || this.tool === 'erase') {
-      this.history.push(this.layout);
+      this.history.beginStroke(this.layout);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
@@ -689,6 +701,7 @@ export class Builder {
 
   private move(e: MouseEvent) {
     if (!this._active) return;
+    if (this.stroke && e.buttons === 0) this.up();
     const t = this.tileOf(e);
     this.hover = t;
     this.point = this.pointOf(e);
@@ -728,6 +741,7 @@ export class Builder {
   private up() {
     if (this.stroke) {
       this.stroke = false;
+      this.history.endStroke(this.layout);
       this.strokeGone = 0;
       this.lastTile = null;
       this.scheduleSave();
@@ -780,7 +794,7 @@ export class Builder {
       this.message = `${this.strokeGone} ${this.strokeGone === 1 ? 'item' : 'items'} went with ${this.strokeGone === 1 ? 'its' : 'their'} desk or wall`;
     }
     if (JSON.stringify(next.rooms) !== JSON.stringify(this.layout.rooms) || JSON.stringify(next.pods) !== JSON.stringify(this.layout.pods)) this.setLayout(next, false);
-    else if (next.floor !== this.layout.floor || next.walls !== this.layout.walls || next.floorPaint !== this.layout.floorPaint || next.wallPaint !== this.layout.wallPaint || next.objects.length !== this.layout.objects.length) {
+    else if (tilesChanged(this.layout, next)) {
       this.setLayout(next, false);
     }
   }
@@ -927,7 +941,7 @@ export class Builder {
         for (const [x0, y0, x1, y1] of rects) ctx.strokeRect(ox + x0 * s + line, oy + y0 * s + line, (x1 - x0 + 1) * s - 2 * line, (y1 - y0 + 1) * s - 2 * line);
       }
       if (rects[0] && label) {
-        ctx.font = `800 ${Math.round(12 * v.dpr)}px "Nunito", system-ui, sans-serif`;
+        ctx.font = `800 ${Math.round(12 * v.dpr)}px "Inter", system-ui, sans-serif`;
         ctx.textBaseline = 'top';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.fillText(label, ox + rects[0][0] * s + 4 * v.dpr, oy + rects[0][1] * s + 3 * v.dpr);

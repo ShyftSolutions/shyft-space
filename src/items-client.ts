@@ -10,6 +10,8 @@ interface Record_ {
   def: ItemDefinition;
   by: { name: string };
   version: number;
+  /** Whether the person asking made this item (the server says so; the maker's id never reaches the browser). */
+  mine?: boolean;
 }
 
 /** The definitions as last fetched, by id without the `item:` prefix. */
@@ -34,3 +36,12 @@ export async function syncItems(index: readonly ItemInfo[]): Promise<void> {
   recompile();
   listeners.forEach((fn) => fn());
 }
+
+/** Pure lookups over a list of records, so they can be tested without the browser. */
+export const mineIn = (list: readonly Pick<Record_, 'id' | 'mine'>[], id: string): boolean => list.find((r) => r.id === id)?.mine === true;
+export const madeByIn = (list: readonly Pick<Record_, 'id' | 'by'>[], id: string): string | undefined => list.find((r) => r.id === id)?.by.name;
+
+/** Whether I made the item `id` (false when it is not in the list, e.g. before the list has arrived). */
+export const isMine = (id: string): boolean => mineIn(have, id);
+/** The name of whoever made the item `id`, or undefined when it is not in the list. */
+export const madeBy = (id: string): string | undefined => madeByIn(have, id);

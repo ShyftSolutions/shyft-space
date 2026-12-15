@@ -1,0 +1,41 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { MAX_SHARES_NOTE, shareUnavailable, type ShareUnavailableInput } from '../../src/hudText';
+
+const main = fs.readFileSync(path.resolve(__dirname, '../..', 'src/main.ts'), 'utf8');
+const ok: ShareUnavailableInput = { secure: true, canCapture: true, inConversation: true, atDeskOrRoom: false, shares: 0, inMatch: false };
+const at = (over: Partial<ShareUnavailableInput> = {}) => shareUnavailable({ ...ok, ...over });
+
+describe('shareUnavailable (why the Share screen button is greyed, or null)', () => {
+  it('is null in a conversation', () => {
+    expect(at()).toBeNull();
+  });
+  it('is greyed alone on the open floor: no conversation, no desk view, no room view', () => {
+    expect(at({ inConversation: false })).toBe('Walk up to someone to share');
+  });
+  it('is idle alone at your desk and alone in a meeting room, as on main (the call panel shows there and the server accepts it)', () => {
+    expect(at({ inConversation: false, atDeskOrRoom: true })).toBeNull();
+  });
+  it('keeps the other reasons: https, the browser, three shares running', () => {
+    expect(at({ secure: false })).toBe('Screen sharing needs a secure (https) address');
+    expect(at({ canCapture: false })).toBe("Your browser can't share screens");
+    expect(at({ shares: 3 })).toBe(MAX_SHARES_NOTE);
+    expect(at({ inConversation: false, atDeskOrRoom: true, shares: 3 })).toBe(MAX_SHARES_NOTE);
+  });
+  it('a match wins over every other reason', () => {
+    expect(at({ inMatch: true })).toBe('Not during a match');
+    expect(at({ inMatch: true, secure: false, inConversation: false })).toBe('Not during a match');
+  });
+});
+
+describe('the Share button in src/main.ts', () => {
+  it('asks shareUnavailable, with the desk view and the room view counted as a place to share', () => {
+    expect(main).toMatch(/shareUnavailable\(\{[^}]*atDeskOrRoom: !!deskView \|\| !!roomView/);
+  });
+  it('is refreshed when the desk view or the room view opens or closes', () => {
+    const at = main.indexOf('if (view !== deskView || room !== roomView) {');
+    expect(at).toBeGreaterThan(-1);
+    expect(main.slice(at, at + 400)).toMatch(/refreshShare\(\)/);
+  });
+});
