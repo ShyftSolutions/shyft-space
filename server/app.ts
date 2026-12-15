@@ -57,7 +57,10 @@ export interface ServerOptions {
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
-  /** TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts). */
+  /**
+   * TURN_SECRET's relay: every welcome adds one fresh time-limited login for it after `ice` (server/turn.ts), and every
+   * half of its lifetime each page is sent a new one.
+   */
   turn?: TurnConfig;
   /** How often links are recomputed regardless of movement. */
   tickMs?: number;
@@ -304,6 +307,8 @@ function guarded<A extends unknown[]>(source: string, fn: (...args: A) => void):
 export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const distDir = opts.distDir ?? path.resolve(import.meta.dirname, '../dist');
   const ice = opts.ice ?? [{ urls: 'stun:stun.l.google.com:19302' }];
+  /** The list for one page. With a relay secret each call makes a new login, so a list is never sent to two pages. */
+  const iceList = () => (opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice);
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
   const startedAt = Date.now();
@@ -632,6 +637,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const moveLogTimer = setInterval(guarded('move check log', () => logMoveRefused(false)), 60_000);
   moveLogTimer.unref();
+  // An open page's relay login is replaced at half its lifetime, long before it stops working.
+  const relayTimer = opts.turn && setInterval(guarded('relay login refresh', () => {
+    for (const ws of conns.keys()) send(ws, { t: 'ice', ice: iceList() });
+  }), opts.turn.ttlS * 500);
+  relayTimer?.unref();
   const MATCH_REFUSED = 'Not during a match';
   const arena = new MatchEngine({
     pose: (id) => {
@@ -974,7 +984,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
         office: office.snapshot(),
         sprites: sprites.index,
-        ice: opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice,
+        ice: iceList(),
         isAdmin: c.isAdmin,
         session: c.session,
         layoutRev: layouts.current.rev,
@@ -1574,6 +1584,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     clearInterval(pointingTimer);
     clearInterval(seasonTimer);
     clearInterval(moveLogTimer);
+    clearInterval(relayTimer);
     logMoveRefused(true);
     const open = [...wss.clients];
     for (const ws of open) ws.close(1012, 'office restarting');
@@ -1605,6 +1616,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(pointingTimer);
       clearInterval(seasonTimer);
       clearInterval(moveLogTimer);
+      clearInterval(relayTimer);
       reject(err); // e.g. the port is already in use
     });
     server.listen(opts.port, () => {
