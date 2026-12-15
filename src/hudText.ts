@@ -61,7 +61,7 @@ export function chatBadgeDelta(kind: ChatLineKind, chatOpen: boolean): 0 | 1 {
 export function deviceBlockedReason(error?: string): string {
   if (error === 'NotAllowedError') return 'blocked in your browser settings';
   if (error === 'NotFoundError') return 'none found';
-  if (error === 'TypeError') return 'needs a secure connection';
+  if (error === 'insecure' || error === 'TypeError') return 'needs a secure connection';
   return 'could not start';
 }
 

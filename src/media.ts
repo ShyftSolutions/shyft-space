@@ -1,3 +1,4 @@
+import { deviceHelp } from './deviceHelp';
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
@@ -160,6 +161,33 @@ export async function shareScreen(): Promise<ShareResult> {
   return { ok: true, video, audio: stream.getAudioTracks()[0] ?? null, w: width, h: height };
 }
 
+/**
+ * Browsers only offer cameras and microphones on a secure address (https, or localhost). On plain http at a LAN
+ * address `navigator.mediaDevices` does not exist, so say so before asking.
+ */
+export function deviceSupportError(env: { isSecureContext: boolean; mediaDevices?: { getUserMedia?: unknown } }): 'insecure' | undefined {
+  return env.isSecureContext && typeof env.mediaDevices?.getUserMedia === 'function' ? undefined : 'insecure';
+}
+
+export { deviceHelp };
+
+/** The device-help line last shown in the chat, so a second refusal (mic, then camera) does not repeat it. */
+export interface DeviceLineShown { text: string; at: number }
+
+/** How long the same device-help line stays unrepeated; a retry after that (say, after fixing site settings) shows it again. */
+export const DEVICE_LINE_QUIET_MS = 30_000;
+
+/**
+ * Whether to show a device-help line: not when the same line was shown within the quiet time (mic, then camera), but
+ * again after it, so a later click still says why.
+ */
+export function shouldShowDeviceLine(last: DeviceLineShown | undefined, error: string | undefined, now: number): boolean {
+  if (!last) return true;
+  const text = deviceHelp(error);
+  if (last.text !== text) return true;
+  return now - last.at >= DEVICE_LINE_QUIET_MS;
+}
+
 /** One RTCPeerConnection per linked peer, using the "perfect negotiation" pattern. */
 export class MeshTransport implements MediaTransport {
   onSignalOut: (to: string, data: unknown) => void = () => {};
@@ -296,6 +324,13 @@ export class MeshTransport implements MediaTransport {
 
   async setLocal(state: { mic: boolean; cam: boolean }) {
     let error: string | undefined;
+    if ((state.mic && !this.audioTrack) || (state.cam && !this.videoTrack)) {
+      const unsupported = deviceSupportError({ isSecureContext: window.isSecureContext, mediaDevices: navigator.mediaDevices });
+      if (unsupported) {
+        this.onChange();
+        return { ok: false, error: unsupported };
+      }
+    }
     if (state.mic && !this.audioTrack) {
       try {
         const s = await navigator.mediaDevices.getUserMedia({ audio: true });

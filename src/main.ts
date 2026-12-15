@@ -11,7 +11,7 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, showJoinScreen } from './join';
-import { MeshTransport, shareScreen } from './media';
+import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
@@ -1024,6 +1024,8 @@ function setDeviceBlocked(which: 'mic' | 'cam', reason: string | null) {
 }
 
 /** Turns devices on or off, and tells everyone so their panels show the right icons. */
+let lastDeviceLine: DeviceLineShown | undefined;
+
 async function applyDevices() {
   const r = await media.setLocal({ mic: wantMic, cam: wantCam });
   const on = media.local();
@@ -1042,8 +1044,9 @@ async function applyDevices() {
   if (!r.ok) {
     const last = chatLog.lastElementChild;
     const lastText = last?.classList.contains('sys') ? (last.textContent ?? undefined) : undefined;
-    // Same message already on the last line: show a short notice instead of a second identical row.
-    const added = postDeviceHelp(r.error, lastText, systemLine);
+    // The same help within the quiet time (mic, then camera), or already on the last line: a short notice instead of a second identical row.
+    const added = shouldShowDeviceLine(lastDeviceLine, r.error, Date.now()) && postDeviceHelp(r.error, lastText, systemLine);
+    if (added) lastDeviceLine = { text: deviceHelp(r.error), at: Date.now() };
     // With the chat closed only its last two lines show, so the help is also a notice there; open, the new line is the help.
     if (deviceHelpNeedsNotice(added, chatOpen)) notice(deviceHelp(r.error), { key: 'devices-help', ttlMs: 6000 });
   }

@@ -156,6 +156,7 @@ describe('a blocked microphone or camera', () => {
     expect(deviceBlockedReason('NotAllowedError')).toBe('blocked in your browser settings');
     expect(deviceBlockedReason('NotFoundError')).toBe('none found');
     expect(deviceBlockedReason('TypeError')).toBe('needs a secure connection');
+    expect(deviceBlockedReason('insecure')).toBe('needs a secure connection'); // a plain http address, found before asking
     expect(deviceBlockedReason(undefined)).toBe('could not start');
     expect(deviceBlockedReason('SomethingElse')).toBe('could not start');
   });
