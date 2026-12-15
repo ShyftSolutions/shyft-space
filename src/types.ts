@@ -1,6 +1,7 @@
 import type { AvatarChoice, Look, PlayerStatus, ViewMode } from '../shared/protocol';
 import { STATUS_PRESETS, statusId } from '../shared/status';
 import type { Avatar, Dir } from './art';
+import type { Motion } from './remote-motion';
 
 export interface Player {
   id: string;
@@ -29,6 +30,8 @@ export interface Player {
   jumpAt?: number;
   /** Client-only: the side of this person the first-person view showed last, so a slow turn does not flicker at a border. */
   face3d?: Dir;
+  /** Client-only: this person's recent places with arrival times; others are drawn from it (`updateOthers`). */
+  samples?: Motion;
 }
 
 /** Someone who is not connected has no status, so their dot is grey. */

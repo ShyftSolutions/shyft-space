@@ -24,6 +24,7 @@ import { Renderer2D, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena
 import { Raycaster, type Fx3D } from './render3d';
 import { defaultZoom, rescale, stepZoom } from './scale';
 import { handleSocialNotify, initStatus, refreshStatusUi, statusPrefs } from './status';
+import { DELAY_MS, MOVING_SPEED, createMotion, pushSample, sampleAt, type MotionOut } from './remote-motion';
 import type { Player } from './types';
 import { statusBadge } from './status-badge';
 import { updateCustomObjects } from './custom-objects';
@@ -1089,7 +1090,7 @@ function onMessage(msg: ServerMsg) {
       p.tx = msg.x;
       p.ty = msg.y;
       p.ta = msg.a;
-      p.moving = msg.moving;
+      pushSample((p.samples ??= createMotion()), performance.now(), msg.x, msg.y, msg.a, msg.moving);
       if (p.mode !== msg.mode) {
         p.mode = msg.mode;
         renderPeople();
@@ -1533,18 +1534,28 @@ function update(dt: number) {
   sendState();
 }
 
-/** Eases other people toward where the server last saw them. */
+/** Where `sampleAt` put the person being updated; reused, so a frame allocates nothing. */
+const shownOther: MotionOut = { x: 0, y: 0, a: 0, speed: 0 };
+
+/**
+ * Other people are shown `DELAY_MS` in the past, interpolated between the places the server reported, so they glide
+ * evenly. Their legs follow their speed. Someone with no place yet is drawn at the last one known (`tx`, `ty`, `ta`).
+ */
 function updateOthers(dt: number) {
-  const ease = Math.min(1, dt * 12);
+  const at = performance.now() - DELAY_MS;
   for (const p of others.values()) {
-    if (Math.hypot(p.tx - p.x, p.ty - p.y) > 3) {
+    if (p.samples && sampleAt(p.samples, at, shownOther)) {
+      p.x = shownOther.x;
+      p.y = shownOther.y;
+      p.a = shownOther.a;
+    } else {
       p.x = p.tx;
       p.y = p.ty;
+      p.a = p.ta;
+      shownOther.speed = 0;
     }
-    p.x += (p.tx - p.x) * ease;
-    p.y += (p.ty - p.y) * ease;
-    p.a += Math.atan2(Math.sin(p.ta - p.a), Math.cos(p.ta - p.a)) * ease;
-    if (p.moving) p.animT += dt;
+    p.moving = shownOther.speed > MOVING_SPEED;
+    if (p.moving) p.animT += (dt * shownOther.speed) / WALK_SPEED;
   }
 }
 

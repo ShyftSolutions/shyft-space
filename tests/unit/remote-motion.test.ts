@@ -315,8 +315,9 @@ describe('hysteresisDir', () => {
   it('never flips within 8 degrees of 45 or 135', () => {
     for (const sign of [1, -1]) {
       const side: Dir = sign > 0 ? 'left' : 'right';
+      const starts: Dir[] = ['down', side, 'up'];
       for (const border of [45, 135]) {
-        for (const start of ['down', side, 'up'] as Dir[]) {
+        for (const start of starts) {
           // Settle on `start` well inside its own region, then wobble around the border.
           let last: Dir = start;
           const home = start === 'down' ? 0 : start === 'up' ? 180 : 90 * sign;
