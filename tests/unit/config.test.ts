@@ -37,6 +37,8 @@ describe('server settings from the environment', () => {
     expect(config.fakeDate).toBeUndefined();
     expect(config.turn).toBeUndefined();
     expect(config.frameAncestors).toEqual([]);
+    expect(config.maxSockets).toBe(500);
+    expect(config.maxSocketsPerAddress).toBe(100);
   });
 
   it('treats an empty PORT as unset', () => {
@@ -179,6 +181,12 @@ describe('server settings from the environment', () => {
     ]);
   });
 
+  it('reads MAX_SOCKETS and MAX_SOCKETS_PER_ADDRESS as whole numbers from 1 to 10000', () => {
+    expect(ok({ MAX_SOCKETS: '', MAX_SOCKETS_PER_ADDRESS: '' })).toMatchObject({ maxSockets: 500, maxSocketsPerAddress: 100 });
+    expect(ok({ MAX_SOCKETS: '1', MAX_SOCKETS_PER_ADDRESS: '10000' })).toMatchObject({ maxSockets: 1, maxSocketsPerAddress: 10000 });
+    expect(ok({ MAX_SOCKETS: ' 3 ', MAX_SOCKETS_PER_ADDRESS: '2' })).toMatchObject({ maxSockets: 3, maxSocketsPerAddress: 2 });
+  });
+
   it('does not read the names reserved for sign-in', () => {
     const config = ok({ OIDC_ISSUER_URL: 'not a url', SESSION_SECRET: 'x', OFFICE_ADMIN_GROUP: 'g' });
     expect(JSON.stringify(config)).not.toContain('not a url');
@@ -200,6 +208,13 @@ describe('server settings from the environment', () => {
     ['APP_REVISION slash', { APP_REVISION: 'x/y' }],
     ['APP_REVISION too long', { APP_REVISION: 'a'.repeat(65) }],
     ['OFFICE_FAKE_DATE', { OFFICE_FAKE_DATE: 'soon' }],
+    ['MAX_SOCKETS 0', { MAX_SOCKETS: '0' }],
+    ['MAX_SOCKETS 10001', { MAX_SOCKETS: '10001' }],
+    ['MAX_SOCKETS 2.5', { MAX_SOCKETS: '2.5' }],
+    ['MAX_SOCKETS words', { MAX_SOCKETS: 'lots' }],
+    ['MAX_SOCKETS_PER_ADDRESS 0', { MAX_SOCKETS_PER_ADDRESS: '0' }],
+    ['MAX_SOCKETS_PER_ADDRESS -5', { MAX_SOCKETS_PER_ADDRESS: '-5' }],
+    ['MAX_SOCKETS_PER_ADDRESS 99999', { MAX_SOCKETS_PER_ADDRESS: '99999' }],
     ['FRAME_ANCESTORS with a path', { FRAME_ANCESTORS: 'https://portal.example/app' }],
     ['FRAME_ANCESTORS wildcard', { FRAME_ANCESTORS: 'https://*.portal.example' }],
     ['SPRITES_DIR missing', { SPRITES_DIR: path.join(root, 'no-such-folder') }],

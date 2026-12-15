@@ -131,6 +131,10 @@ export interface ServerOptions {
   publicUrl?: string;
   /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame. Default none. */
   frameAncestors?: string[];
+  /** MAX_SOCKETS: all open sockets; one more is refused with 503. Default 500. */
+  maxSockets?: number;
+  /** MAX_SOCKETS_PER_ADDRESS: open sockets from one client address (as `trustProxy` reads it); one more is refused with 429. Default 100. */
+  maxSocketsPerAddress?: number;
 }
 
 export interface RunningServer {
@@ -428,16 +432,37 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
   const allowedOrigins = opts.allowedOrigins ?? [];
   const refusedOrigins = new Set<string>();
+  // Open sockets, all and per client address. ws finishes an accepted upgrade at once, so the counts are exact.
+  const maxSockets = opts.maxSockets ?? 500;
+  const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 100;
+  const socketsByAddress = new Map<string, number>();
+  const socketAddress = (req: http.IncomingMessage) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /** One line per reason a minute at most. */
+  const limitLog = new Cooldown(60_000);
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
     if (draining) return done(false, 503); // the office is stopping: the page reconnects to the next process
     const origin = info.req.headers.origin;
     const host = info.req.headers.host;
-    if (originAllowed(origin, host, allowedOrigins)) return done(true);
-    if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
-      refusedOrigins.add(origin);
-      console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
+    if (!originAllowed(origin, host, allowedOrigins)) {
+      if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
+        refusedOrigins.add(origin);
+        console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
+      }
+      return done(false, 403);
     }
-    done(false, 403);
+    if (wss.clients.size >= maxSockets) {
+      if (limitLog.ready('total')) console.warn(`connection refused: ${maxSockets} connections are open, the most MAX_SOCKETS allows (raise MAX_SOCKETS if the office needs more)`);
+      return done(false, 503);
+    }
+    const address = socketAddress(info.req);
+    if ((socketsByAddress.get(address) ?? 0) >= maxSocketsPerAddress) {
+      if (limitLog.ready('address')) {
+        const from = logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
+        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)`);
+      }
+      return done(false, 429);
+    }
+    done(true);
   };
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient });
   const conns = new Map<WebSocket, Conn>();
@@ -852,8 +877,15 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     const socketNo = ++socketCount;
+    const address = socketAddress(req);
+    socketsByAddress.set(address, (socketsByAddress.get(address) ?? 0) + 1);
+    ws.on('close', () => {
+      const left = (socketsByAddress.get(address) ?? 1) - 1;
+      if (left > 0) socketsByAddress.set(address, left);
+      else socketsByAddress.delete(address);
+    });
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     // ws closes the socket itself after an error (an oversized or malformed frame); without a listener
