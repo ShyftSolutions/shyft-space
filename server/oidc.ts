@@ -67,6 +67,17 @@ const SUBJECT_PAGE = "This office needs the sign-in provider's subject mode set 
 
 type FailReason = 'state' | 'exchange' | 'provider-error' | 'flow-cookie';
 
+const ERROR_WORD = /^[A-Za-z_]{1,60}$/;
+/**
+ * The library's fixed error code (OAUTH_…) and, for an answer from the provider, its error word (invalid_client,
+ * invalid_grant…), as ` (CODE word)`, each only when it is a plain word. Never the message or error_description.
+ */
+export function errorWords(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; error?: unknown };
+  const words = [e.code, e.error].filter((w): w is string => typeof w === 'string' && ERROR_WORD.test(w));
+  return words.length ? ` (${words.join(' ')})` : '';
+}
+
 export function createSignIn(opts: SignInOptions): SignInRuntime {
   const now = opts.now ?? Date.now;
   const publicUrl = opts.publicUrl;
@@ -143,8 +154,9 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
     let config: client.Configuration;
     try {
       config = await configuration();
-    } catch {
-      warn('unreachable', 'sign-in: the sign-in provider cannot be reached (discovery failed)');
+    } catch (err) {
+      const words = errorWords(err);
+      warn(`unreachable${words}`, `sign-in: the sign-in provider cannot be reached (discovery failed)${words}`);
       return plain(res, 503, UNREACHABLE_PAGE);
     }
     const verifier = client.randomPKCECodeVerifier();
@@ -164,8 +176,8 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
   }
 
   async function callback(req: http.IncomingMessage, res: http.ServerResponse) {
-    const fail = (reason: FailReason) => {
-      warn(`fail:${reason}`, `sign-in failed: ${reason}`);
+    const fail = (reason: FailReason, words = '') => {
+      warn(`fail:${reason}${words}`, `sign-in failed: ${reason}${words}`);
       seeOther(res, [clearFlowCookie(publicUrl), setNoteCookie(publicUrl, 'failed')]);
     };
     // The address the provider sent the browser back to, built from PUBLIC_URL, never from Host or X-Forwarded-*.
@@ -185,8 +197,8 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
         idTokenExpected: true,
       });
       claims = tokens.claims() as Record<string, unknown> | undefined;
-    } catch {
-      return fail('exchange');
+    } catch (err) {
+      return fail('exchange', errorWords(err));
     }
     if (!claims) return fail('exchange');
     if (!isUuid(claims.sub)) {

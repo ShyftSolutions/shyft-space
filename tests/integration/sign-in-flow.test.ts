@@ -104,7 +104,16 @@ describe('signing in', () => {
     office = await startSignedInOffice({ clientSecret: 'wrong-secret' });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expectFailed(await walkSignIn(office.port, 'alex'), office.port);
-    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('sign-in failed: exchange');
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(['sign-in failed: exchange (OAUTH_RESPONSE_BODY_ERROR invalid_client)']);
+  });
+
+  it('names only the fixed error words in the log, never the provider\'s description', async () => {
+    office = await startSignedInOffice();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const walk = await walkSignIn(office.port, 'alex');
+    await fetch(walk.callbackUrl, { redirect: 'manual', headers: { cookie: walk.flowCookie } });
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toEqual(['sign-in failed: exchange (OAUTH_RESPONSE_BODY_ERROR invalid_grant)']);
   });
 
   it('refuses a subject that is not a UUID with a plain page and one log line naming the fix', async () => {
@@ -127,6 +136,7 @@ describe('signing in', () => {
     expect(down.status).toBe(503);
     expect(await down.text()).toBe("Shyft sign-in can't be reached right now. Try again in a minute.");
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toBe('sign-in: the sign-in provider cannot be reached (discovery failed) (OAUTH_RESPONSE_IS_NOT_CONFORM)');
     office.issuer.setDown(false);
     expect((await meOf(office.port, await signInAs(office.port, 'alex'))).body.signedIn).toBe(true);
   });
