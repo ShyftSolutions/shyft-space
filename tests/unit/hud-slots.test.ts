@@ -13,6 +13,7 @@ import {
   matchEntry,
   openCentre,
   openSide,
+  sideWithoutOpener,
   visibleCentre,
   type BarButtonId,
   type BarContext,
@@ -278,13 +279,25 @@ describe('the slim match bar wiring', () => {
     expect(main).toMatch(/const inMatch = arena\.inMatch\(\);[\s\S]{0,200}isHost/);
   });
   it('runs when the match changes, when the welcome tells your rights and when building rights change', () => {
-    expect(main).toMatch(/function refreshArenaLocks\(\) \{[\s\S]{0,200}applyBar\(\)/);
+    expect(main).toMatch(/function refreshArenaLocks\(\) \{[\s\S]{0,300}applyBar\(\)/);
     expect(main).toMatch(/onWelcome\(\);\s*applyBar\(true\)/);
-    expect(main).toMatch(/case 'building':[\s\S]{0,120}applyBar\(\)/);
+    expect(main).toMatch(/case 'building':[\s\S]{0,200}applyBar\(\)/);
     expect(main).not.toMatch(/buildBtn\.hidden = /);
   });
   it('closes a side panel whose button the slim bar took away', () => {
-    expect(main).toMatch(/hudPanels\.close\(owner\)/);
+    expect(main).toMatch(/hudPanels\.close\(orphan\)/);
+  });
+  it('asks sideWithoutOpener which one, so build mode is never closed by the bar (it has its own exit and its own notice)', () => {
+    expect(main).toMatch(/sideWithoutOpener\(hudPanels\.sideOwner\(\), \(id\) => \$\(id\)\.hidden\)/);
+  });
+  it('building going off tells the builder before the bar changes, and a match closes build mode through its own exit', () => {
+    const at = main.indexOf("case 'building':");
+    const body = main.slice(at, main.indexOf('break;', at));
+    expect(body.indexOf('builder.buildingOff()')).toBeGreaterThan(-1);
+    expect(body.indexOf('builder.buildingOff()')).toBeLessThan(body.indexOf('applyBar()'));
+    expect(main).toMatch(/if \(locked && builder\.active\) toggleBuild\(\)/);
+    const locks = main.slice(main.indexOf('function refreshArenaLocks'));
+    expect(locks.indexOf('toggleBuild()')).toBeLessThan(locks.indexOf('applyBar()'));
   });
   it('Leave match uses the arena panel\'s own leave path, and the panel exposes it', () => {
     expect(main).toMatch(/leaveMatchBtn[\s\S]{0,120}arenaPanel\.leave\(\)/);
@@ -293,5 +306,19 @@ describe('the slim match bar wiring', () => {
   it('Leave match is a filled red button with a white label that stays whole', () => {
     expect(css).toMatch(/#bar button#leaveMatchBtn \{[^}]*background: var\(--red-fill\)[^}]*color: #fff/);
     expect(html).toMatch(/id="leaveMatchBtn"[^>]*hidden/);
+  });
+});
+
+describe('sideWithoutOpener (a plain panel whose button the bar took away is closed; the held panels have their own exits)', () => {
+  const gone = (...ids: string[]) => (id: string) => ids.includes(id);
+  it('names a plain panel whose opener is hidden, and none whose opener shows', () => {
+    expect(sideWithoutOpener('arena', gone('arenaBtn'))).toBe('arena');
+    expect(sideWithoutOpener('admin', gone('adminBtn'))).toBe('admin');
+    expect(sideWithoutOpener('arena', gone('adminBtn'))).toBeNull();
+    expect(sideWithoutOpener(null, gone('arenaBtn'))).toBeNull();
+  });
+  it('leaves build mode and Customize desk alone: building going off ends build mode through builder.buildingOff, which says why', () => {
+    expect(sideWithoutOpener('builder', gone('buildBtn'))).toBeNull();
+    expect(sideWithoutOpener('deskLook', gone('buildBtn'))).toBeNull();
   });
 });

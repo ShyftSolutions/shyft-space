@@ -115,6 +115,17 @@ export function focusTarget(id: SideId): string | null {
   return OPENER[id];
 }
 
+/**
+ * The side panel the bar must close because its opener button is gone (the slim bar of a match, or no building right), or null. Build mode
+ * and Customize desk are never named: they are held panels with their own exits (builder.buildingOff says "An admin turned building off",
+ * a match ends build mode, Customize desk refuses the match), and closing them from here would end build mode without a word.
+ */
+export function sideWithoutOpener(owner: SideId | null, openerHidden: (buttonId: string) => boolean): SideId | null {
+  if (!owner || owner === 'builder' || owner === 'deskLook') return null;
+  const opener = focusTarget(owner);
+  return opener && openerHidden(opener) ? owner : null;
+}
+
 /** Start match / Join with a held Customize desk would drop its unsaved changes: refuse. */
 export function matchEntry(
   state: SlotState,

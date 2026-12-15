@@ -44,7 +44,7 @@ import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
-import { barButtons, focusTarget, type BarButtonId } from './hudSlots';
+import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
@@ -290,17 +290,17 @@ function applyBar(force = false) {
     if (g.hidden !== hide) g.hidden = hide;
   }
   document.body.toggleAttribute('data-match', inMatch);
-  // A side panel whose button the slim bar took away would be left without its opener: close it.
-  const owner = hudPanels.sideOwner();
-  const opener = owner ? focusTarget(owner) : null;
-  if (owner && opener && $(opener).hidden) hudPanels.close(owner);
+  // A side panel whose button the slim bar took away would be left without its opener: close it (build mode and Customize desk have their own exits).
+  const orphan = sideWithoutOpener(hudPanels.sideOwner(), (id) => $(id).hidden);
+  if (orphan) hudPanels.close(orphan);
   updateHints();
   scheduleHudLayout();
 }
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
-  applyBar();
   const locked = arena.inMatch();
+  if (locked && builder.active) toggleBuild(); // before the bar changes: build mode leaves through its own exit
+  applyBar();
   const why = locked ? 'Not during a match' : '';
   buildBtn.disabled = locked;
   // The name (and the reason, while locked) is the button's tip; a bar button never has a title.
@@ -308,7 +308,6 @@ function refreshArenaLocks() {
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
   characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
-  if (locked && builder.active) toggleBuild();
   if (locked) document.exitPointerLock?.();
   arenaPanel.update();
   updateHints();
@@ -1511,9 +1510,9 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'building':
       session.canBuild = msg.canBuild;
+      if (!msg.canBuild) builder.buildingOff(); // before the bar changes: it says why build mode ended
       applyBar();
       setBuilding(msg.enabled);
-      if (!msg.canBuild) builder.buildingOff();
       break;
     case 'correct':
       me.x = msg.x;
