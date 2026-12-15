@@ -3,7 +3,10 @@ import { Net } from '../../src/net';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
 
 class FakeWebSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
   static instances: FakeWebSocket[] = [];
   readyState = 0;
   sent: string[] = [];
@@ -13,8 +16,12 @@ class FakeWebSocket {
   constructor(public url: string) {
     FakeWebSocket.instances.push(this);
   }
+  closeCalls = 0;
   send(data: string) {
     this.sent.push(data);
+  }
+  close() {
+    this.closeCalls++;
   }
 }
 
@@ -117,5 +124,88 @@ describe('Net reconnect backoff', () => {
     net.connect(JOIN);
     last().onclose!();
     expect(rnd).toHaveBeenCalled();
+  });
+});
+
+describe('Net.drop and Net.checkNow', () => {
+  const connected = (net: Net) => {
+    const status: boolean[] = [];
+    net.onStatus = (v) => status.push(v);
+    net.connect(JOIN);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    status.length = 0;
+    return status;
+  };
+
+  it('drop closes the socket and acts like a lost connection: status false once, retry scheduled', () => {
+    const net = new Net({ random: () => 1 });
+    const status = connected(net);
+    const first = last();
+    net.drop();
+    expect(first.closeCalls).toBe(1);
+    expect(status).toEqual([false]);
+    first.onclose!(); // the real close event arrives later and must not repeat the news
+    expect(status).toEqual([false]);
+    const count = FakeWebSocket.instances.length;
+    vi.advanceTimersByTime(500);
+    expect(FakeWebSocket.instances.length).toBe(count + 1);
+  });
+
+  it('drop with no socket does nothing', () => {
+    const net = new Net();
+    const status: boolean[] = [];
+    net.onStatus = (v) => status.push(v);
+    net.drop();
+    expect(status).toEqual([]);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('checkNow does not open a second socket while one is open or connecting', () => {
+    const net = new Net();
+    net.connect(JOIN);
+    net.checkNow(); // connecting
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    net.checkNow();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('checkNow before connect does nothing', () => {
+    const net = new Net();
+    net.checkNow();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('checkNow while waiting to retry opens at once, cancels the pending retry and resets the step', () => {
+    const net = new Net({ random: () => 1 });
+    net.connect(JOIN);
+    for (let i = 0; i < 3; i++) {
+      last().onclose!();
+      vi.advanceTimersByTime(10000);
+    }
+    last().onclose!(); // waiting for a long retry now
+    const count = FakeWebSocket.instances.length;
+    net.checkNow();
+    expect(FakeWebSocket.instances.length).toBe(count + 1);
+    vi.advanceTimersByTime(20000); // the cancelled retry must not open another socket
+    expect(FakeWebSocket.instances.length).toBe(count + 1);
+    last().onclose!(); // the step starts again from 500 ms
+    vi.advanceTimersByTime(499);
+    expect(FakeWebSocket.instances.length).toBe(count + 1);
+    vi.advanceTimersByTime(1);
+    expect(FakeWebSocket.instances.length).toBe(count + 2);
+  });
+
+  it('checkNow after drop connects without waiting for the backoff', () => {
+    const net = new Net({ random: () => 1 });
+    const status = connected(net);
+    net.drop();
+    net.checkNow();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    expect(status).toEqual([false, true]);
   });
 });
