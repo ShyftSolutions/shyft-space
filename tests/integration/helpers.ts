@@ -39,7 +39,7 @@ export async function connectClient(
   name: string,
   extra: Partial<Extract<ClientMsg, { t: 'join' }>> = {},
   /** Pass `{ autoPong: false }` for a client that goes silent: it stops answering the server's pings. */
-  wsOptions: { autoPong?: boolean } = {},
+  wsOptions: { autoPong?: boolean; headers?: Record<string, string> } = {},
 ): Promise<TestClient> {
   const ws = new WebSocket(`ws://localhost:${port}/ws`, wsOptions);
   const log: ServerMsg[] = [];

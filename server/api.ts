@@ -33,6 +33,8 @@ export interface ApiCaller {
 }
 
 export interface ApiContext {
+  /** With sign-in on: the member id of the request's signed-in account (undefined when none). Unset when sign-in is off. */
+  signedInMember?(req: http.IncomingMessage): string | undefined;
   layouts: LayoutStore;
   objects: ObjectsStore;
   items: ItemsStore;
@@ -170,7 +172,8 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
     // returns only the look saved for the id asked about, which is what others see in the office anyway.
     if (req.method === 'GET' && url.pathname === '/api/character') {
       const id = req.headers['x-shyft-member'];
-      const memberId = typeof id === 'string' ? id.toLowerCase() : '';
+      // With sign-in on, only the signed-in account's own look; the header is ignored.
+      const memberId = ctx.signedInMember ? (ctx.signedInMember(req) ?? '') : typeof id === 'string' ? id.toLowerCase() : '';
       // Limited per member id, not per address: behind an HTTPS tunnel every member arrives from the same address. A looser
       // per-address limit still bounds someone cycling through made-up ids.
       if (!perMinute('character', ctx, `id:${memberId}`, 10) || !perMinute('character', ctx, `ip:${ctx.clientAddress(req)}`, ctx.characterIpPerMinute)) {

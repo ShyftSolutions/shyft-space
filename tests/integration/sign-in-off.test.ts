@@ -118,7 +118,22 @@ describe('sign-in off is today', () => {
     expect(fs.readFileSync(path.join(dataDir, 'office-state.json'), 'utf8')).toContain(id);
   });
 
-  it.todo('answers /api/me with {"signIn":"off"}');
+  it('answers /api/me with {"signIn":"off"}', async () => {
+    server = await startTestServer();
+    const res = await fetch(`http://localhost:${server.port}/api/me`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('{"signIn":"off"}');
+  });
 
-  it.todo('never loads the sign-in library');
+  it('never loads the sign-in library', async () => {
+    let loaded = 0;
+    server = await startTestServer({
+      signInLoader: () => {
+        loaded++;
+        throw new Error('the sign-in module must not load with sign-in off');
+      },
+    });
+    await join('Ana', { memberId: newMemberId() });
+    expect(loaded).toBe(0);
+  });
 });

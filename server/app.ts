@@ -46,6 +46,8 @@ import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
 import { relayIce, type TurnConfig } from './turn';
+import { isOpenPath, meAnswer, type Identity, type SignInConfig } from './sign-in';
+import type { SignInRuntime } from './oidc';
 
 export interface ServerOptions {
   port: number;
@@ -123,6 +125,10 @@ export interface ServerOptions {
   characterIpPerMinute?: number;
   /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
   logNames?: boolean;
+  /** SIGN_IN=oidc: who people are comes from a signed cookie (README, Signing in). Unset = off, today's behaviour. */
+  signIn?: SignInConfig & { now?: () => number };
+  /** Loads the sign-in module; tests replace it. Only called when `signIn` is set. */
+  signInLoader?: () => Promise<typeof import('./oidc')>;
 }
 
 export interface RunningServer {
@@ -343,6 +349,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' }).end(bytes);
   }
 
+  /** Set before the server listens, and only when sign-in is on (server/oidc.ts is loaded only then). */
+  let signIn: SignInRuntime | undefined;
+  /** Who a socket is, from the upgrade request's cookie, while sign-in is on. */
+  const upgradeIds = new WeakMap<http.IncomingMessage, Identity>();
+  const socketIds = new WeakMap<WebSocket, Identity>();
+
   // Serves the built client in production; during development Vite serves it.
   const server = http.createServer((req, res) => {
     // One bad request must never take the office down for everyone.
@@ -365,6 +377,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // Before every other route: the page fallback below answers any path.
     if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
+    if (urlPath === '/api/me' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const me = signIn ? signIn.me(req) : meAnswer('off', null, undefined);
+      res.writeHead(me.status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify(me.body));
+      return;
+    }
+    if (signIn?.route(req, res, urlPath)) return;
+    if (signIn && !isOpenPath(urlPath) && !signIn.identifyHttp(req)) {
+      res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: 'signed-out' }));
+      return;
+    }
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
     if (urlPath.startsWith('/api/')) {
@@ -403,7 +425,14 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (draining) return done(false, 503); // the office is stopping: the page reconnects to the next process
     const origin = info.req.headers.origin;
     const host = info.req.headers.host;
-    if (originAllowed(origin, host, allowedOrigins)) return done(true);
+    if (originAllowed(origin, host, allowedOrigins)) {
+      if (signIn) {
+        const identity = signIn.identifyUpgrade(info.req);
+        if (!identity) return done(false, 401);
+        upgradeIds.set(info.req, identity);
+      }
+      return done(true);
+    }
     if (origin !== undefined && !refusedOrigins.has(origin) && refusedOrigins.size < 1000) {
       refusedOrigins.add(origin);
       console.warn(`connection refused: origin ${JSON.stringify(origin.slice(0, 200))} is not host ${JSON.stringify((host ?? '').slice(0, 200))} (set ALLOWED_ORIGINS if a proxy rewrites Host)`);
@@ -505,6 +534,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const apiContext: ApiContext = {
     clientAddress: (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy),
     characterIpPerMinute: opts.characterIpPerMinute ?? 300,
+    signedInMember: opts.signIn ? (req) => signIn?.identifyHttp(req)?.memberId : undefined,
     layouts,
     objects,
     objectsChanged: () => {
@@ -818,8 +848,15 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     const socketNo = ++socketCount;
+    const identity = upgradeIds.get(req);
+    if (signIn && identity) {
+      const runtime = signIn;
+      socketIds.set(ws, identity);
+      runtime.socketOpened(ws, identity);
+      ws.on('close', () => runtime.socketClosed(ws));
+    }
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
     // ws closes the socket itself after an error (an oversized or malformed frame); without a listener
@@ -911,12 +948,15 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (msg.t === 'join') {
       if (conn) return;
       const look = cleanLook(msg.look);
+      // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's are ignored.
+      const identity = socketIds.get(ws);
+      const typed = String(msg.name ?? '').trim().slice(0, 24);
       const p: PlayerState = {
         id: String(nextId++),
-        name: cleanName(msg.name),
+        name: identity ? typed || cleanName(identity.name) : cleanName(msg.name),
         look,
         // Members without a valid id are guests for this session and cannot claim desks.
-        memberId: isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
+        memberId: identity ? identity.memberId : isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
         avatar: validateAvatarChoice(msg.avatar, sprites.index, look),
         status: { kind: 'available' },
         mic: false,
@@ -1581,7 +1621,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   return new Promise((resolve, reject) => {
     // The WebSocket server re-emits the HTTP server's errors (listen failures included) and would throw
     // them if nobody listened, so listen there.
-    wss.once('error', (err) => {
+    const fail = (err: unknown) => {
       links.stop();
       clearInterval(pinger);
       clearInterval(pruner);
@@ -1591,16 +1631,35 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(seasonTimer);
       clearInterval(moveLogTimer);
       reject(err); // e.g. the port is already in use
-    });
-    server.listen(opts.port, () => {
-      const port = (server.address() as AddressInfo).port;
-      resolve({
-        port,
-        linkStats: () => links.stats(),
-        moveStats: () => ({ ...moveRefused }),
-        pointingStats: () => pointing.stats(),
-        close: () => (closing ??= shutDown()),
+    };
+    wss.once('error', fail);
+    const listen = () =>
+      server.listen(opts.port, () => {
+        const port = (server.address() as AddressInfo).port;
+        resolve({
+          port,
+          linkStats: () => links.stats(),
+          moveStats: () => ({ ...moveRefused }),
+          pointingStats: () => pointing.stats(),
+          close: () => (closing ??= shutDown()),
+        });
       });
-    });
+    if (!opts.signIn) {
+      listen();
+      return;
+    }
+    // Sign-in on: its module (and the OpenID library) is loaded now, before the first request can arrive.
+    const config = opts.signIn;
+    const load = opts.signInLoader ?? (() => import('./oidc'));
+    Promise.resolve()
+      .then(load)
+      .then((mod) => {
+        signIn = mod.createSignIn({
+          ...config,
+          clientAddress: (req) => apiContext.clientAddress(req),
+          allowedOrigins,
+        });
+        listen();
+      }, fail);
   });
 }

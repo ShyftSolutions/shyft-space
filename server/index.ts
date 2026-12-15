@@ -62,6 +62,7 @@ try {
     drafter: helper.drafter,
     helperTimeoutMs: helper.timeoutMs,
     clock: { startAt: config.fakeDate, hemisphere: config.hemisphere },
+    signIn: config.signIn,
   });
 } catch (err) {
   cannotStart((err as Error).message);
