@@ -48,7 +48,8 @@ import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
 import { relayIce, type TurnConfig } from './turn';
-import { isOpenPath, meAnswer, overStay, SIGNED_OUT_CLOSE, type Identity, type SignInConfig } from './sign-in';
+import { renderPage, stripPrefix } from './page';
+import { appRoles, isOpenPath, meAnswer, overStay, SIGNED_OUT_CLOSE, type Identity, type SignInConfig } from './sign-in';
 import type { SignInRuntime } from './oidc';
 
 export { cleanName };
@@ -136,10 +137,15 @@ export interface ServerOptions {
   characterIpPerMinute?: number;
   /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
   logNames?: boolean;
-  /** SIGN_IN=oidc: who people are comes from a signed cookie (README, Signing in). Unset = off, today's behaviour. */
+  /**
+   * SIGN_IN: who people are comes from a signed cookie (`oidc`; README, Signing in) or from the token a company portal
+   * sends with every request (`portal`; server/portal.ts). Unset = off, today's behaviour.
+   */
   signIn?: SignInConfig & { now?: () => number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
-  /** Loads the sign-in module; tests replace it. Only called when `signIn` is set. */
+  /** Loads the sign-in module; tests replace it. Only called when `signIn` is set to `oidc`. */
   signInLoader?: () => Promise<typeof import('./oidc')>;
+  /** The same for `portal`. */
+  portalLoader?: () => Promise<typeof import('./portal')>;
   /** PUBLIC_URL: when it is https, every answer also carries HSTS (server/safety-headers.ts). */
   publicUrl?: string;
   /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame. Default none. */
@@ -180,6 +186,11 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** A refused socket behind a portal is cut this long after its goodbye, and at most this many wait at once. */
+const REFUSED_GRACE_MS = 2000;
+const MAX_REFUSED = 20;
+const NOT_SIGNED_IN_PAGE = "You're not signed in. Open the office from the portal to sign in.";
+const CANNOT_CHECK_PAGE = "Shyft sign-in can't be reached right now. Try again in a minute.";
 /** On close, how long pages get to answer the goodbye before they are cut (well inside the 10 s the process allows). */
 const CLOSE_GRACE_MS = 2000;
 /** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
@@ -345,7 +356,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Serves the sprite index, valid sheets, the guide template and the format doc. Nothing else. */
   function serveSprites(name: string, res: http.ServerResponse) {
     const send = (type: string, body: Buffer | string) => {
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' }).end(body);
+      res.writeHead(200, { 'content-type': type, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(body);
     };
     if (name === 'index.json') return send('application/json', JSON.stringify(sprites.index));
     if (name === 'template.png' || name === 'FORMAT.md') {
@@ -377,21 +388,30 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Who a socket is, from the upgrade request's cookie, while sign-in is on. */
   const upgradeIds = new WeakMap<http.IncomingMessage, Identity>();
   const socketIds = new WeakMap<WebSocket, Identity>();
-  const safety = Object.entries(safetyHeaders({ publicUrl: opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
+  /** Behind a portal: its settings, and the office's path there. The path comes from the setting, never from a header. */
+  const portal = opts.signIn?.mode === 'portal' ? opts.signIn : undefined;
+  const prefix = portal ? `/apps/${portal.slug}` : '';
+  // No HSTS behind a portal: the header would speak for the portal's address and every other app on it.
+  const safety = Object.entries(safetyHeaders({ publicUrl: portal ? undefined : opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
 
   // Serves the built client in production; during development Vite serves it.
   const server = http.createServer((req, res) => {
     // First, so every answer has them: files, the API, the probes and errors alike.
     for (const [name, value] of safety) res.setHeader(name, value);
-    // One bad request must never take the office down for everyone.
+    req.url = stripPrefix(req.url ?? '/', prefix);
+    answer(res, () => serveHttp(req, res));
+  });
+
+  /** One bad request must never take the office down for everyone. */
+  function answer(res: http.ServerResponse, serve: () => void) {
     try {
-      serveHttp(req, res);
+      serve();
     } catch (err) {
       console.warn('http request failed:', (err as Error).message);
       if (!res.headersSent) res.writeHead(500);
       res.end();
     }
-  });
+  }
 
   function serveHttp(req: http.IncomingMessage, res: http.ServerResponse) {
     let urlPath: string;
@@ -403,6 +423,35 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // Before every other route: the page fallback below answers any path.
     if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
+    if (portal && urlPath === '/.well-known/app-roles') return serveAppRoles(req, res);
+    if (!signIn?.prepare) return serveKnown(req, res, urlPath);
+    // Behind a portal everything else needs its token, the page and its files too. Checking it may wait for the
+    // portal's keys; from then on this request's person is a lookup.
+    void signIn.prepare(req).then((check) => {
+      if (res.destroyed) return; // gone while it was checked
+      answer(res, () => (check === 'ok' ? serveKnown(req, res, urlPath) : refuseHttp(req, res, urlPath, check)));
+    });
+  }
+
+  function serveAppRoles(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, { allow: 'GET, HEAD' }).end();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify(appRoles(portal!.slug, portal!.adminRole)));
+  }
+
+  /** Behind a portal: no good token (401), or one that cannot be checked now (503, so nobody is told to sign in again). */
+  function refuseHttp(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string, check: 'refused' | 'unavailable') {
+    const status = check === 'refused' ? 401 : 503;
+    const forPage = isOpenPath(urlPath) && urlPath !== '/api/me';
+    const body = forPage
+      ? check === 'refused' ? NOT_SIGNED_IN_PAGE : CANNOT_CHECK_PAGE
+      : JSON.stringify(check === 'unavailable' ? { error: 'sign-in-unavailable' } : urlPath === '/api/me' ? meAnswer('on', null, undefined).body : { error: 'signed-out' });
+    res.writeHead(status, { 'content-type': forPage ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  /** Every route but the open ones above. */
+  function serveKnown(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string) {
     if (urlPath === '/api/me' && (req.method === 'GET' || req.method === 'HEAD')) {
       const me = signIn ? signIn.me(req) : meAnswer('off', null, undefined);
       res.writeHead(me.status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify(me.body));
@@ -437,21 +486,48 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // The page is always checked for a new version; Vite's hashed assets never change under their name.
     const headers: Record<string, string> = { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' };
-    if (file === path.join(distDir, 'index.html')) headers['cache-control'] = 'no-cache';
-    else if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = 'public, max-age=31536000, immutable';
+    if (file === path.join(distDir, 'index.html')) {
+      fs.readFile(file, 'utf8', (err, html) => {
+        if (err) return void res.destroy();
+        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, portal ? 'portal' : ''));
+      });
+      return;
+    }
+    // Behind a portal the files need its token too, so no shared cache may keep them.
+    if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = `${portal ? 'private' : 'public'}, max-age=31536000, immutable`;
     res.writeHead(200, headers);
     // A file that cannot be read (removed mid-request, a disk error) ends this one response, not the server.
     fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
-  const allowedOrigins = opts.allowedOrigins ?? [];
+  // Behind a portal pages come from the portal's address, and the portal rewrites Host.
+  const allowedOrigins = [...(opts.allowedOrigins ?? []), ...(portal ? [new URL(portal.issuerUrl).origin] : [])];
   const refusedOrigins = new Set<string>();
   // Open sockets, all and per client address. ws finishes an accepted upgrade at once, so the counts are exact.
   const maxSockets = opts.maxSockets ?? 500;
   const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 100;
   const socketsByAddress = new Map<string, number>();
-  const socketAddress = (req: http.IncomingMessage) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /** What the per-address limits count: the client's address or, behind a portal (which names none), the person. */
+  const limitKey = (req: http.IncomingMessage) =>
+    (portal && signIn?.identifyHttp(req)?.memberId) || clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /**
+   * Behind a portal: upgrades without a good token. A browser cannot read why an upgrade was refused, so the socket is
+   * opened and closed with 4401. It does nothing else and does not count against the limits; only a few wait at once.
+   */
+  const refusedUpgrades = new WeakSet<http.IncomingMessage>();
+  const refusedSockets = new Set<WebSocket>();
+  function closeRefused(ws: WebSocket) {
+    ws.on('error', () => {}); // first: a broken or oversized frame must not reach the process or the log
+    refusedSockets.add(ws);
+    const cut = setTimeout(() => ws.terminate(), REFUSED_GRACE_MS);
+    cut.unref();
+    ws.on('close', () => {
+      clearTimeout(cut);
+      refusedSockets.delete(ws);
+    });
+    ws.close(SIGNED_OUT_CLOSE, 'sign in');
+  }
   /** One line per reason a minute at most. */
   const limitLog = new Cooldown(60_000);
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
@@ -465,25 +541,42 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       return done(false, 403);
     }
+    if (!signIn?.prepare) return admit(info.req, done);
+    void signIn.prepare(info.req).then((check) => {
+      if (draining || check === 'unavailable') return done(false, 503);
+      if (check === 'ok') return admit(info.req, done);
+      if (refusedSockets.size >= MAX_REFUSED) return done(false, 401);
+      refusedUpgrades.add(info.req);
+      done(true);
+    });
+  };
+  /** The last step of an upgrade, all in one go: who it is, the limits, and the answer. */
+  const admit = (req: http.IncomingMessage, done: (ok: boolean, code?: number) => void) => {
     if (signIn) {
-      const identity = signIn.identifyUpgrade(info.req);
+      const identity = signIn.identifyUpgrade(req);
       if (!identity) return done(false, 401);
-      upgradeIds.set(info.req, identity);
+      upgradeIds.set(req, identity);
     }
-    if (wss.clients.size >= maxSockets) {
+    if (wss.clients.size - refusedSockets.size >= maxSockets) {
       if (limitLog.ready('total')) console.warn(`connection refused: ${maxSockets} connections are open, the most MAX_SOCKETS allows (raise MAX_SOCKETS if the office needs more)`);
       return done(false, 503);
     }
-    const address = socketAddress(info.req);
+    const address = limitKey(req);
     if ((socketsByAddress.get(address) ?? 0) >= maxSocketsPerAddress) {
       if (limitLog.ready('address')) {
-        const from = logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
-        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)`);
+        const from = portal ? ` from one person (${address})` : logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
+        const advice = portal ? '' : ' (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)';
+        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows${advice}`);
       }
       return done(false, 429);
     }
     done(true);
   };
+  // Before the WebSocket server's own listener, which compares the path: it must see the bare one.
+  const bareUpgrade = (req: http.IncomingMessage) => {
+    req.url = stripPrefix(req.url ?? '/', prefix);
+  };
+  if (prefix) server.on('upgrade', bareUpgrade);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient });
   const conns = new Map<WebSocket, Conn>();
   const byId = new Map<string, Conn>();
@@ -577,9 +670,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const canBuild = (c: Conn) => !c.p.memberId.startsWith('eph-') && (c.isAdmin || office.buildingEnabled);
   const trustProxy = opts.trustProxy ?? null;
   const apiContext: ApiContext = {
-    clientAddress: (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy),
+    clientAddress: limitKey,
     characterIpPerMinute: opts.characterIpPerMinute ?? 300,
     signedInMember: opts.signIn ? (req) => signIn?.identifyHttp(req)?.memberId : undefined,
+    sessionOfSignedIn: Boolean(portal),
     layouts,
     objects,
     objectsChanged: () => {
@@ -901,6 +995,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 
   wss.on('connection', (ws, req) => {
+    if (refusedUpgrades.has(req)) return closeRefused(ws);
     const socketNo = ++socketCount;
     const identity = upgradeIds.get(req);
     if (signIn && !identity) {
@@ -914,7 +1009,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       runtime.socketOpened(ws, identity);
       ws.on('close', () => runtime.socketClosed(ws));
     }
-    const address = socketAddress(req);
+    const address = limitKey(req);
     socketsByAddress.set(address, (socketsByAddress.get(address) ?? 0) + 1);
     ws.on('close', () => {
       const left = (socketsByAddress.get(address) ?? 1) - 1;
@@ -1011,12 +1106,13 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (msg.t === 'join') {
       if (conn) return;
       const look = cleanLook(msg.look);
-      // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's are ignored.
+      // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's are
+      // ignored. Behind a portal the name is always the account's.
       const identity = socketIds.get(ws);
       const typed = String(msg.name ?? '').trim().slice(0, 24);
       const p: PlayerState = {
         id: String(nextId++),
-        name: identity ? typed || cleanName(identity.name) : cleanName(msg.name),
+        name: identity ? (!portal && typed) || cleanName(identity.name) : cleanName(msg.name),
         look,
         // Members without a valid id are guests for this session and cannot claim desks.
         memberId: identity ? identity.memberId : isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
@@ -1033,7 +1129,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const c: Conn = {
         ws,
         p,
-        isAdmin: !!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken,
+        isAdmin: identity?.admin === true || (!!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken),
         session: crypto.randomBytes(16).toString('hex'),
         moveFrom: { x: p.x, y: p.y, at: Date.now() },
         allowance: freshAllowance(p.x, p.y, Date.now()),
@@ -1654,6 +1750,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
   const pinger = setInterval(guarded('ping', () => {
     for (const ws of wss.clients) {
+      if (refusedSockets.has(ws)) continue; // closing already, and cut soon
       if (!alive.has(ws)) {
         ws.terminate();
         continue;
@@ -1701,6 +1798,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
     for (const ws of wss.clients) ws.terminate();
     server.closeAllConnections();
+    server.off('upgrade', bareUpgrade); // alone it would leave a late upgrade hanging
     await new Promise<void>((resolve) => wss.close(() => server.close(() => resolve())));
   }
 
@@ -1736,10 +1834,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       listen();
       return;
     }
-    // Sign-in on: its module (and the OpenID library) is loaded now, before the first request can arrive.
+    // Sign-in on: its module (and its library) is loaded now, before the first request can arrive.
     const config = opts.signIn;
-    if (config.mode !== 'oidc') {
-      fail(new Error('SIGN_IN=portal is not available in this build'));
+    if (config.mode === 'portal') {
+      Promise.resolve()
+        .then(opts.portalLoader ?? (() => import('./portal')))
+        .then((mod) => {
+          signIn = mod.createPortal(config);
+          listen();
+        })
+        .catch(fail);
       return;
     }
     const load = opts.signInLoader ?? (() => import('./oidc'));

@@ -49,6 +49,8 @@ export interface SignInOptions extends OidcConfig {
 }
 
 export interface SignInRuntime {
+  /** Only behind a portal (server/portal.ts): checks the request, once, before the functions below are asked about it. */
+  prepare?(req: http.IncomingMessage): Promise<'ok' | 'refused' | 'unavailable'>;
   /** Answers /auth/* and returns true; false for any other path. */
   route(req: http.IncomingMessage, res: http.ServerResponse, path: string): boolean;
   /** What GET /api/me answers. */
