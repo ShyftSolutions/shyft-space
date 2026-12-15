@@ -27,6 +27,7 @@ import { readConfig } from './config';
 export class BackupError extends Error {}
 
 export const MANIFEST = 'MANIFEST.json';
+const KEEP_RANGE = '--keep must be a whole number from 1 to 9999';
 const COPY_RE = /^office-\d{8}T\d{6}Z$/;
 
 /**
@@ -73,6 +74,25 @@ const isInside = (parent: string, child: string) => {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
 
+/** The real path of `p` (symlinks resolved), also when it does not exist yet: its nearest existing parent's, plus the rest. */
+function realPathOf(p: string): string {
+  const rest: string[] = [];
+  let cur = path.resolve(p);
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(cur), ...rest.reverse());
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(p);
+      rest.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/** A top-level folder of the data folder that is never copied: a fresh disk's `lost+found`, which only root can read. */
+const LEFT_OUT_DIRS = new Set(['lost+found']);
+
 export interface CopyOptions {
   from: string;
   to: string;
@@ -100,7 +120,11 @@ export function makeCopy(opts: CopyOptions): CopyResult {
   }
   if (!isDir) throw new BackupError(`the data folder ${from} does not exist or is not a folder`);
   const ownBackups = path.join(from, 'backups');
-  if (isInside(from, to) && to !== ownBackups) {
+  // Compared as real folders: a --from or --to through a symlink must not put the copy inside the folder being copied.
+  const fromReal = fs.realpathSync(from);
+  const ownBackupsReal = path.join(fromReal, 'backups');
+  const toReal = realPathOf(to);
+  if (isInside(fromReal, toReal) && toReal !== ownBackupsReal) {
     throw new BackupError(`${to} is inside the data folder ${from}; use ${ownBackups} or a folder outside it`);
   }
 
@@ -114,6 +138,7 @@ export function makeCopy(opts: CopyOptions): CopyResult {
     throw new BackupError(`cannot make ${dir} (${(err as Error).message})`);
   }
 
+  const dirReal = fs.realpathSync(dir);
   const files: ManifestFile[] = [];
   let skipped = 0;
   const walk = (src: string, dest: string) => {
@@ -127,7 +152,19 @@ export function makeCopy(opts: CopyOptions): CopyResult {
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const s = path.join(src, e.name);
       if (e.isDirectory()) {
-        if (s === ownBackups) continue;
+        if (src === from && LEFT_OUT_DIRS.has(e.name)) {
+          skipped++;
+          continue;
+        }
+        // Never into the copies kept in the data folder, nor (a second guard) into the copy being written.
+        let real: string;
+        try {
+          real = fs.realpathSync(s);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while copying
+          throw err;
+        }
+        if (real === ownBackupsReal || real === dirReal) continue;
         fs.mkdirSync(path.join(dest, e.name));
         walk(s, path.join(dest, e.name));
         continue;
@@ -163,11 +200,13 @@ export function makeCopy(opts: CopyOptions): CopyResult {
   return { dir, files, skipped };
 }
 
-/** A folder named `office-<stamp>` holding a manifest: a copy that finished. */
+/** A folder (not a symlink) named `office-<stamp>` holding a manifest this version reads: a copy that finished. */
 export function isFinishedCopy(dir: string): boolean {
   if (!COPY_RE.test(path.basename(dir))) return false;
   try {
-    return fs.statSync(dir).isDirectory() && fs.statSync(path.join(dir, MANIFEST)).isFile();
+    if (!fs.lstatSync(dir).isDirectory()) return false;
+    readManifest(dir);
+    return true;
   } catch {
     return false;
   }
@@ -175,7 +214,7 @@ export function isFinishedCopy(dir: string): boolean {
 
 /** Removes the oldest finished copies in `to` beyond the `n` newest, and returns their names. Nothing else is touched. */
 export function keepNewest(to: string, n: number): string[] {
-  if (!Number.isInteger(n) || n < 1) throw new BackupError('--keep must be a whole number of at least 1');
+  if (!Number.isInteger(n) || n < 1 || n > 9999) throw new BackupError(KEEP_RANGE);
   let names: string[];
   try {
     names = fs.readdirSync(to);
@@ -264,9 +303,9 @@ export interface CheckResult {
 }
 
 /** A log line fit to repeat: the first argument only, cut before any quoted text (a parse error quotes the file). */
-function plainLine(args: unknown[], throwaway: string): string {
+export function plainLine(args: unknown[], throwaway: string): string {
   const first = typeof args[0] === 'string' ? args[0] : String(args[0]);
-  return first.split('"')[0].split(throwaway).join('<copy>').trim().slice(0, 200);
+  return first.split(/["']/)[0].split(throwaway).join('<copy>').trim().slice(0, 200);
 }
 
 /**
@@ -386,7 +425,7 @@ export async function main(argv: string[], opts: MainOptions): Promise<number> {
     if (args.to === undefined) throw new BackupError(`--to is required; ${USAGE}`);
     let keep: number | undefined;
     if (args.keep !== undefined) {
-      if (!/^\d{1,4}$/.test(args.keep) || Number(args.keep) < 1) throw new BackupError('--keep must be a whole number of at least 1');
+      if (!/^\d{1,4}$/.test(args.keep) || Number(args.keep) < 1) throw new BackupError(KEEP_RANGE);
       keep = Number(args.keep);
     }
     const read = readConfig(opts.env, ROOT);
