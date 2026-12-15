@@ -12,6 +12,8 @@ export const FAILING = ['BLOCKER', 'MAJOR'];
 export const MIN_GAP = 8;
 /** An overlap of at least this share of the smaller piece is a MAJOR finding. */
 export const MAJOR_SHARE = 0.1;
+/** Rounding room (CSS pixels): pieces over a page edge, or short of MIN_GAP, by no more than this are not findings. */
+export const TOLERANCE = 0.5;
 /** Controls smaller than this (CSS pixels) in either direction are a NOTE. */
 export const MIN_TARGET = 24;
 
@@ -44,6 +46,11 @@ export function offscreen(b, vw, vh) {
   const total = area(b);
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
   return { share: total > 0 ? 1 - (inside ? area(inside) : 0) / total : 0, centre: cx < 0 || cy < 0 || cx > vw || cy > vh };
+}
+
+/** How far (CSS pixels) a box reaches past any edge of the page; 0 when it is inside. */
+export function overhang(b, vw, vh) {
+  return Math.max(0, -b.x, -b.y, b.x + b.w - vw, b.y + b.h - vh);
 }
 
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -98,13 +105,14 @@ export function judge(state, intended = [], matched = []) {
         add(level, 'overlap', over.id, under.id, `${over.id} covers ${under.id} (${Math.round(share * 100)}% of the smaller)`, Math.sqrt(area(inter)));
       } else {
         const gap = gapBetween(p.box, q.box);
-        if (gap < MIN_GAP) add('MINOR', 'close', p.id, q.id, `${p.id} and ${q.id} are ${px(gap)} apart`, gap);
+        if (gap < MIN_GAP - TOLERANCE) add('MINOR', 'close', p.id, q.id, `${p.id} and ${q.id} are ${px(gap)} apart`, gap);
       }
     }
   }
 
   for (const p of pieces) {
     if (p.fullScreen) continue;
+    if (overhang(p.box, vw, vh) <= TOLERANCE) continue;
     const off = offscreen(p.box, vw, vh);
     if (off.share >= MAJOR_SHARE) add('MAJOR', 'offscreen-piece', p.id, undefined, `${p.id} is ${Math.round(off.share * 100)}% off the page`, off.share * area(p.box));
     else if (off.share > 0) add('MINOR', 'offscreen-piece', p.id, undefined, `${p.id} sticks out of the page a little`, off.share * area(p.box));

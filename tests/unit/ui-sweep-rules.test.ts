@@ -46,6 +46,24 @@ describe('judge: pieces', () => {
     expect(judge(state({ pieces: [a, { id: '#b', box: box(105, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
     expect(judge(state({ pieces: [a, { id: '#b', box: box(108, 0, 100, 100) }] }))).toEqual([]);
   });
+  it('does not call a gap of 7.99 px close (rounding), but 7 px and 4 px are', () => {
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107.99, 0, 100, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107.5, 0, 100, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(107, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
+    expect(judge(state({ pieces: [a, { id: '#b', box: box(104, 0, 100, 100) }] })).map((x) => x.rule)).toEqual(['close']);
+  });
+  it('does not call a piece flush with the page edge sticking out, whatever the fractions', () => {
+    expect(judge(state({ pieces: [{ id: '#a', box: box(33.3, 10.1, 966.7, 100.3) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [{ id: '#a', box: box(960.4, 0, 40, 100) }] }))).toEqual([]);
+    expect(judge(state({ pieces: [{ id: '#a', box: box(-0.4, -0.3, 100, 100) }] }))).toEqual([]);
+  });
+  it('reports a piece 1 px over the page edge as MINOR and one 30% off as MAJOR', () => {
+    const one = judge(state({ pieces: [{ id: '#a', box: box(961, 0, 40, 100) }] }));
+    expect(one).toHaveLength(1);
+    expect(one[0]).toMatchObject({ level: 'MINOR', rule: 'offscreen-piece' });
+    const big = judge(state({ pieces: [{ id: '#a', box: box(930, 0, 100, 100) }] }));
+    expect(big[0]).toMatchObject({ level: 'MAJOR', rule: 'offscreen-piece' });
+  });
   it('lets a listed intended overlap through, in either order', () => {
     const s = state({ pieces: [a, { id: '#b', box: box(50, 0, 100, 100) }] });
     expect(judge(s, [['#b', '#a', 'the card sits on the panel on purpose']])).toEqual([]);
