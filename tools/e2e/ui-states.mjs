@@ -7,7 +7,7 @@ const need = (ok, why) => { if (!ok) throw new Unreachable(why); };
 
 /** The order opens are tried in. Things that need the helper player (a notice, a call, a share, chat lines) come first so they are
  *  set up once per round of pairs instead of once per pair. */
-export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'people', 'keys', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board'];
+export const OPEN_ORDER = ['notice', 'call', 'share', 'chat', 'music', 'people', 'keys', 'status', 'admin', 'arena', 'pets', 'deskLook', 'deskCard', 'shop', 'board', 'pointing'];
 
 const toggleButton = (button, panel) => ({
   button,
@@ -211,6 +211,23 @@ export const OPENS = {
     async close(g) { if (await g.shown(g.A, '#arenaShop')) { await g.A.key('Escape', 'Escape'); await g.waitGone(g.A, '#arenaShop', 800); } },
   },
 
+  pointing: {
+    label: 'Pointing board (P)',
+    probe: { sel: '#pointingBoard' },
+    isOpen: (g) => g.shown(g.A, '#pointingBoard'),
+    async open(g) {
+      need(await g.eval(g.A, `document.getElementById('pointingCue') && !document.getElementById('pointingCue').hidden`), 'no Pointing room cue (not in the Pointing room)');
+      await g.A.key('KeyP', 'p');
+      need(await g.waitFor(g.A, '#pointingBoard', 1500), 'the P key did not open the Pointing board');
+      await g.away(g.A);
+    },
+    async close(g) {
+      if (!(await g.shown(g.A, '#pointingBoard'))) return;
+      await g.A.key('Escape', 'Escape');
+      await g.waitGone(g.A, '#pointingBoard', 800);
+    },
+  },
+
   board: {
     label: 'Arena scoreboard (hold K)',
     probe: { sel: '#arenaBoard' },
@@ -348,6 +365,8 @@ export const WHERES = [
   },
   { id: 'private', label: 'top-down, in a private room', opens: COMMON, async enter(g) { await reset(g); await inRoom('meet-a')(g); } },
   { id: 'music', label: 'top-down, in the music room', opens: [...COMMON, 'music'], async enter(g) { await reset(g); await inRoom('kitchen')(g); } },
+  { id: 'pointing', label: 'top-down, in the Pointing room', opens: [...COMMON, 'pointing'], async enter(g) { await reset(g); await inRoom('meet-b')(g); } },
+  { id: 'fp-pointing', label: 'first person, in the Pointing room', opens: [...COMMON, 'pointing'], async enter(g) { await reset(g); await inRoom('meet-b')(g, '3d'); } },
   { id: 'fp-office', label: 'first person, open office', quick: true, opens: COMMON, async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); await g.setMode('3d'); } },
   { id: 'fp-private', label: 'first person, in a private room', opens: COMMON, async enter(g) { await reset(g); await inRoom('meet-a')(g, '3d'); } },
   {

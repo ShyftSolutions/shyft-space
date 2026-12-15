@@ -113,7 +113,7 @@ describe('the UI sweep state table', () => {
 
   it('covers the places the sweep is for: top-down, first person, a match, the studio and the Character screen', () => {
     const ids = WHERES.map((w) => w.id);
-    for (const id of ['office', 'desk', 'private', 'music', 'fp-office', 'fp-private', 'build', 'studio', 'character', 'match-lobby', 'match-buy', 'match-play', 'share-large']) expect(ids).toContain(id);
+    for (const id of ['office', 'desk', 'private', 'music', 'pointing', 'fp-office', 'fp-private', 'fp-pointing', 'build', 'studio', 'character', 'match-lobby', 'match-buy', 'match-play', 'share-large']) expect(ids).toContain(id);
   });
 });
 

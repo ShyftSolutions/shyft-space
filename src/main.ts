@@ -159,11 +159,13 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   admin: () => session.isAdmin,
   avatarOf: (id) => (id === me.id ? me : others.get(id))?.avatar.frames.down[0], // the character the call panel draws
   callPanel: $('callPanel'),
-  topBar: $('viewToggle'), // the old top-right buttons are gone: the view switch stands in until Task 4.10 gives the board the new reserves
+  topLine: [$('placeChip'), document.querySelector<HTMLElement>('[data-hud-zone="pills"]')!], // the board starts under them (a zone of the page's own markup)
+  viewSwitch: $('viewToggle'), // the view switch and the small map are never under the board
+  minimap: $('minimap'),
   notice: (text) => notice(text, { key: 'pointing-import', ttlMs: 4000 }),
-  // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open (also the Build button).
-  // The call panel, the top-right buttons and the notices stay usable.
-  covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue', 'buildBtn'].map((id) => $(id)),
+  // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
+  // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
+  covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue'].map((id) => $(id)),
   onOpenChange: (open) => {
     if (open) {
       keys.clear(); // held keys stop at once
@@ -384,7 +386,7 @@ function dropHudFocus() {
 }
 /** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
 function hudOverlayOpen(): boolean {
-  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor;
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
 }
 
 /** Closes the Admin or Status panel when one is open (their own buttons toggle them; the first click on a hover-opened Status panel only pins it). */

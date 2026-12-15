@@ -41,6 +41,10 @@ describe('keysCardRows (the keys for the view you are in, and in a match)', () =
     expect(rows).toContain('F: Desk menu');
     expect(rows.some((r) => r.startsWith('+/-'))).toBe(false); // zoom is the map's
   });
+  it('lists P for the Pointing board in both views (not in a match)', () => {
+    for (const view of ['2d', '3d'] as const) expect(said(keysCardRows(view, false)), view).toContain('P: Pointing board (in a Pointing room)');
+    expect(said(keysCardRows('3d', true)).some((r) => r.startsWith('P:'))).toBe(false);
+  });
   it('lists the match keys: shop, scoreboard, overview, and how to leave', () => {
     const rows = said(keysCardRows('3d', true));
     expect(rows.some((r) => r.startsWith('B'))).toBe(true);

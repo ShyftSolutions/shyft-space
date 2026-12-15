@@ -91,7 +91,12 @@ function pass() {
   const switchW = size(byId('viewToggle')).width;
   const jam = byId('jamCard');
   const jamBox = size(jam);
-  const card = jam && !jam.hidden ? { side: jam.classList.contains('right') ? ('right' as const) : ('left' as const), h: jamBox.height } : null;
+  // The Pointing room's cue sits in the music card's place (left, above the chat; a room is never both), so it is the card here while the music card is hidden.
+  const cue = byId('pointingCue');
+  const cueBox = size(cue);
+  const card = jam && !jam.hidden
+    ? { side: jam.classList.contains('right') ? ('right' as const) : ('left' as const), w: jamBox.width, h: jamBox.height }
+    : cue && !cue.hidden ? { side: 'left' as const, w: cueBox.width, h: cueBox.height } : null;
   const notices = byId('notices');
   // The widest pill's natural width (what it would take on one line), not the width it has been given.
   let pillsNatural = 0;
@@ -120,7 +125,7 @@ function pass() {
   // The side slot's left edge is the open panel's left edge (the slot is as wide as its one visible panel).
   const sides = {
     viewW, peopleW, peopleH: peopleBox.height,
-    card: card ? { side: card.side, w: jamBox.width, h: card.h } : null,
+    card,
     sidePanelLeft: sideOwned ? (zone('side')?.getBoundingClientRect().left ?? null) : null,
   };
   const band = topBand({
@@ -177,7 +182,7 @@ function pass() {
 export function initHudZones(d: HudZonesDeps) {
   deps = d;
   const ro = new ResizeObserver(() => scheduleHudLayout());
-  for (const e of [byId('placeChip'), byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
+  for (const e of [byId('placeChip'), byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), byId('pointingCue'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
     if (e) ro.observe(e);
   }
   for (const e of [zone('pills'), byId('callPanel')]) {
@@ -207,6 +212,8 @@ export function initHudZones(d: HudZonesDeps) {
   const box = byId('notices');
   // A capped notices box keeps its size when a notice arrives (it scrolls), so its content is watched as well.
   if (box) new MutationObserver(() => scheduleHudLayout()).observe(box, { childList: true });
+  const cueEl = byId('pointingCue');
+  if (cueEl) new MutationObserver(() => scheduleHudLayout()).observe(cueEl, { attributes: true, attributeFilter: ['hidden'] });
   const jam = byId('jamCard');
   if (jam) new MutationObserver(() => scheduleHudLayout()).observe(jam, { attributes: true, attributeFilter: ['class', 'hidden'] });
   window.addEventListener('resize', scheduleHudLayout);

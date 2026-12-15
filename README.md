@@ -122,6 +122,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Mic / camera | M / C | M / C |
 | Desk | click a desk · G walks to yours | F opens the desk in front of you · G |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
+| Pointing board (in a Pointing Room) | P (or the cue's button) | P |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
 | Close the open panel | Esc (one at a time: Status, Pets, Arena or Admin, the Keys card, the people list or chat; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
@@ -225,7 +226,7 @@ view (alone in the room, there is no row). Closing the board brings the usual pa
 
 Keys while the board is open: you do not walk and typing never moves you; **Tab** moves between the board's buttons;
 **V** switches the view, **M** and **C** still switch your mic and camera; **Esc**, **P** or the **✕** close the board and
-give walking back. Whatever the board sits on (the office chat, the help line, the Build button) stays behind it while it is open. A screen share shows as
+give walking back. The board sits between the place chip and the hint line over the bar, so the bar (mic, camera, Share screen), the view switch and the small map stay usable while it is open; whatever it does sit on (the office chat, the Keys card) stays behind it while it is open. A screen share shows as
 a bar in the call panel ("Ana is sharing · Show"); **Show** closes the board and brings the share back.
 
 ## Customizing the look
