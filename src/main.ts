@@ -28,7 +28,7 @@ import type { Player } from './types';
 import { statusBadge } from './status-badge';
 import { updateCustomObjects } from './custom-objects';
 import { deskCueText, deskPresenceNow, roomViewNow } from './desk-presence';
-import { icon } from './icons';
+import { icon, type IconName } from './icons';
 import { canJump } from '../shared/jump';
 import { panelPlan } from '../shared/desk-presence';
 import { syncItems, onItemsChanged } from './items-client';
@@ -46,6 +46,7 @@ import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
 import { HUD_GAP, cameraKey, canvasBoxes, createMeasureGate, jamCardSide, minimapBox } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
+import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
 import { JamPlayer } from './jam/player';
@@ -214,10 +215,11 @@ function refreshArenaLocks() {
   const locked = arena.inMatch();
   const why = locked ? 'Not during a match' : '';
   buildBtn.disabled = locked;
-  buildBtn.title = why || 'Rearrange the office (B)';
+  // The name (and the reason, while locked) is the button's tip; a bar button never has a title.
+  buildBtn.setAttribute('aria-label', locked ? `Build: ${why}` : 'Build');
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
-  characterBtn.title = why || 'Change your character';
+  characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
   if (locked && builder.active) toggleBuild();
   if (locked) document.exitPointerLock?.();
   arenaPanel.update();
@@ -276,6 +278,31 @@ function typingInField(target: EventTarget | null) {
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 }
 
+/** Which part of the overlay has focus: a bar button, the place chip, the view switch, the small map or the people list (src/hudKeys.ts). */
+function hudFocusKind(): HudFocus {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === document.body) return 'none';
+  if (el.closest('#bar')) return 'bar';
+  if (el.closest('#placeChip')) return 'chip';
+  if (el.closest('#viewToggle')) return 'switch';
+  if (el.closest('#minimap')) return 'minimap';
+  if (el.closest('#people')) return 'people';
+  return 'none';
+}
+/** The focus got there by the keyboard (Tab...): the browser calls that :focus-visible; a click that left focus on a button does not. */
+function hudFocusFromKeyboard(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && el.matches(':focus-visible');
+}
+/** Takes the focus off an overlay control, so the keys are the game's again. */
+function dropHudFocus() {
+  if (hudFocusKind() !== 'none') (document.activeElement as HTMLElement).blur(); // an HTMLElement: hudFocusKind checked it
+}
+/** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
+function hudOverlayOpen(): boolean {
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || !keysCard.hidden || selfLarge || shareStage.penOn || !!pets.menuFor;
+}
+
 window.addEventListener('keydown', (e) => {
   if (studio.isOpen) return; // the studio handles its own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
@@ -285,6 +312,24 @@ window.addEventListener('keydown', (e) => {
   }
   if (typingInField(e.target)) {
     if (e.key === 'Escape') (e.target as HTMLElement).blur();
+    return;
+  }
+  // Who gets this key: a bar button, the chip or the view switch that has keyboard focus (Space and Enter press it), or the game (rule F1, src/hudKeys.ts).
+  const pointerLocked = document.pointerLockElement === canvas;
+  if (pointerLocked && e.code === 'Tab') e.preventDefault(); // the mouse is locked: nothing visible takes keys, so Tab moves nothing
+  const who = keyTarget({
+    key: e.code,
+    focus: hudFocusKind(),
+    focusFromKeyboard: hudFocusFromKeyboard(),
+    pointerLocked,
+    typing: false, // typing in a field returned above
+    builderActive: builder.active,
+    overlayOpen: hudOverlayOpen(),
+  });
+  if (who === 'control') return;
+  if (who === 'blur') {
+    dropHudFocus();
+    e.preventDefault();
     return;
   }
   if (e.key === 'Escape') {
@@ -367,9 +412,16 @@ window.addEventListener('keydown', (e) => {
     closeDeskCard();
     return;
   }
+  // The keys card closes with Esc, and the focus goes back to the Keys button.
+  if (e.key === 'Escape' && !keysCard.hidden) {
+    setKeysCard(false);
+    keysBtn.focus({ preventScroll: true });
+    return;
+  }
   // Then the open panel at the top right (never build mode or Customize desk); focus goes back to its button.
   if (e.key === 'Escape' && hudPanels.escape()) return;
-  if (e.code === 'Tab' || e.code === 'KeyV') {
+  // V switches the view. Tab no longer does: it moves focus along the bar (rule F1).
+  if (viewSwitchKey(e.code)) {
     e.preventDefault();
     setMode(mode === '2d' ? '3d' : '2d');
     return;
@@ -539,7 +591,10 @@ invertBox.addEventListener('change', () => {
   invertBox.blur(); // otherwise the keys keep going to the checkbox
 });
 $('invertLookLabel').addEventListener('click', (e) => e.stopPropagation()); // ticking it must not capture the mouse
-document.addEventListener('pointerlockchange', updateHints);
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) dropHudFocus(); // a locked mouse: nothing visible takes keys
+  updateHints();
+});
 
 chatInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
@@ -565,30 +620,36 @@ function toggleBuild() {
   if (!builder.active && mode === '3d') setMode('2d');
   builder.toggle();
   buildBtn.classList.toggle('on', builder.active);
-  buildBtn.blur();
 }
-buildBtn.onclick = toggleBuild;
+/** A click with the mouse leaves no focus on the button (the keys go back to the game); a press with the keyboard (Enter, Space) keeps it (rule F1). */
+function blurAfterMouse(e: MouseEvent) {
+  if (e.detail > 0 && e.currentTarget instanceof HTMLElement) e.currentTarget.blur();
+}
+buildBtn.onclick = (e) => {
+  toggleBuild();
+  blurAfterMouse(e);
+};
 
 document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
-  b.onclick = () => {
+  b.onclick = (e) => {
     setMode(b.dataset.mode as ViewMode);
-    b.blur();
+    blurAfterMouse(e);
   };
 });
 
 $<HTMLButtonElement>('petsBtn').onclick = (e) => {
   petsPanel.toggle();
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
 };
 
 $<HTMLButtonElement>('arenaBtn').onclick = (e) => {
   arenaPanel.toggle();
   arenaPanel.update();
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
 };
 
 $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
-  (e.currentTarget as HTMLElement).blur();
+  blurAfterMouse(e);
   if (arena.inMatch()) return;
   keys.clear();
   document.exitPointerLock();
@@ -602,16 +663,32 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   joinMsg.avatar = next.avatar;
 };
 
-micBtn.innerHTML = icon('mic');
-camBtn.innerHTML = icon('cam');
-buildBtn.innerHTML = `${icon('build')}<span>Build</span>`;
-micBtn.onclick = () => {
-  toggleDevice('mic');
-  micBtn.blur();
+// The pictures of the bar's buttons (the Status button gets your own picture from src/status.ts).
+const BAR_ICONS: Record<string, IconName> = {
+  micBtn: 'mic', camBtn: 'cam', shareBtn: 'screen', chatBtn: 'chat', leaveMatchBtn: 'leave', deskBtn: 'desk', characterBtn: 'face',
+  petsBtn: 'paw', arenaBtn: 'flag', buildBtn: 'build', adminBtn: 'admin', keysBtn: 'keys',
 };
-camBtn.onclick = () => {
+for (const [id, name] of Object.entries(BAR_ICONS)) $(id).innerHTML = icon(name);
+micBtn.onclick = (e) => {
+  toggleDevice('mic');
+  blurAfterMouse(e);
+};
+camBtn.onclick = (e) => {
   toggleDevice('cam');
-  camBtn.blur();
+  blurAfterMouse(e);
+};
+// The Keys button opens the keys card above the bar (4.6 makes it the Keys card of the redesign: first-time, P, per-view text).
+const keysBtn = $<HTMLButtonElement>('keysBtn');
+const keysCard = $('keysCard');
+function setKeysCard(open: boolean) {
+  keysCard.hidden = !open;
+  keysBtn.setAttribute('aria-expanded', String(open));
+  keysBtn.classList.toggle('on', open);
+  scheduleHudLayout(); // the bottom-right column's height is the notices' floor
+}
+keysBtn.onclick = (e) => {
+  setKeysCard(keysCard.hidden);
+  blurAfterMouse(e);
 };
 chatScopeBtn.onclick = () => {
   chatTo = chatTo === 'nearby' ? 'office' : 'nearby';
@@ -954,11 +1031,11 @@ function setMode(next: ViewMode) {
 }
 
 function updateHints() {
-  $('help').innerHTML = arena.inMatch()
-    ? '<b>WASD</b> move · <b>mouse</b> look · <b>click</b> fire · <b>B</b> shop (buy phase) · hold <b>K</b> scoreboard · <b>Tab</b> overview · <b>Enter</b> chat · Arena button to leave'
+  keysCard.innerHTML = arena.inMatch()
+    ? '<b>WASD</b> move · <b>mouse</b> look · <b>click</b> fire · <b>B</b> shop (buy phase) · hold <b>K</b> scoreboard · <b>V</b> overview · <b>Enter</b> chat · Arena button to leave'
     : mode === '2d'
-      ? '<b>WASD</b>/arrows move · <b>Shift</b> run · <b>Space</b> jump · <b>Tab</b> first person · <b>Enter</b> chat · <b>+/-</b> zoom · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · click a desk · <b>X</b> pet or plant'
-      : '<b>WASD</b> move · <b>mouse</b> look around · <b>←→</b> turn · <b>Shift</b> run · <b>Space</b> jump · <b>Tab</b> top-down · <b>Enter</b> chat · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · <b>F</b> desk menu · <b>X</b> pet or plant';
+      ? '<b>WASD</b>/arrows move · <b>Shift</b> run · <b>Space</b> jump · <b>V</b> first person · <b>Enter</b> chat · <b>+/-</b> zoom · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · click a desk · <b>X</b> pet or plant'
+      : '<b>WASD</b> move · <b>mouse</b> look around · <b>←→</b> turn · <b>Shift</b> run · <b>Space</b> jump · <b>V</b> top-down · <b>Enter</b> chat · <b>M</b> mic · <b>C</b> camera · <b>G</b> my desk · <b>F</b> desk menu · <b>X</b> pet or plant';
   updateLockHint();
 }
 
@@ -1310,7 +1387,7 @@ function renderPeople() {
 const measureGate = createMeasureGate();
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => measureGate.invalidate());
-  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'modes', 'viewToggle']) observer.observe($(id));
+  for (const id of ['callPanel', 'jamCard', 'zone', 'people', 'bar', 'viewToggle']) observer.observe($(id));
   // The overlay's zones (src/hudZones.ts) move the pills and the call panel: a zone that changes size changes the map label's room.
   for (const zone of document.querySelectorAll<HTMLElement>('[data-hud-zone]')) observer.observe(zone);
 }

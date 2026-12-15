@@ -111,7 +111,7 @@ function mediaBlocks(text: string): string[] {
 }
 
 describe('the zones place the pieces; no special case does', () => {
-  const placed = ['#zone', '#areaBanner', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#topright', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#buildBtn', '#help'];
+  const placed = ['#zone', '#areaBanner', '#arenaBanner', '#deskCue', '.ahTop', '#callPanel', '#deskCard', '#arenaShop', '#arenaBoard', '#lockHint', '#statusPanel', '#adminPanel', '#arenaPanel', '#petsPanel', '#deskLookPanel', '#builderPanel', '#people', '#chat', '#jamCard', '#notices', '#keysCard', '#bar'];
   const placing = /(^|[;\s{])(top|right|bottom|left|inset|max-height)\s*:/;
   const mentions = (selector: string) =>
     selector.split(',').some((part) => placed.some((id) => new RegExp(`${id}(?![\\w-])`).test(part)));
@@ -163,20 +163,18 @@ describe('the overlay markup (index.html)', () => {
 
   it('the music card, chat and the two small columns are in the bottom grid; the music card is a direct child of it', () => {
     const grid = html.slice(at('data-hud-zone="bottom"'), at('data-hud-zone="centre"'));
-    for (const id of ['jamCard', 'chat', 'deskHint', 'buildBtn', 'help']) expect(grid, id).toContain(`id="${id}"`);
+    for (const id of ['jamCard', 'chat', 'deskHint', 'keysCard']) expect(grid, id).toContain(`id="${id}"`);
     expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="deskHint"/);
-    expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="buildBtn"[\s\S]*id="help"/);
+    expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="keysCard"/);
   });
 
-  it('the bar is static markup: #modes holds two groups (mic, camera; then Desk to Admin) around the separator, #viewToggle follows it', () => {
-    expect(html).not.toMatch(/id="more/);
-    const bar = html.slice(at('<div id="topright">'), at('data-hud-zone="side"'));
-    expect(bar).toMatch(/<div id="modes"[^>]*>\s*<div id="meGroup"[\s\S]*id="micBtn"[\s\S]*id="camBtn"[\s\S]*<\/div>\s*<span class="sep"><\/span>\s*<div id="placesGroup"/);
-    const places = bar.slice(bar.indexOf('id="placesGroup"'), bar.indexOf('id="viewToggle"'));
-    const order = ['deskBtn', 'characterBtn', 'statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn'].map((id) => places.indexOf(`id="${id}"`));
-    expect(order.every((i) => i > -1)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(bar).toMatch(/<div id="viewToggle" class="pill" role="group" aria-label="View">/);
+  it('the bar is its own zone after the centre zone (its tips stand over the dialogs); the view switch heads the top-right zone, above the side slot', () => {
+    expect(at('data-hud-zone="bar"')).toBeGreaterThan(at('data-hud-zone="centre"'));
+    expect(at('data-hud-zone="bar"')).toBeLessThan(at('id="join"'));
+    const right = html.slice(at('data-hud-zone="top-right"'), at('data-hud-zone="pills"'));
+    expect(right.indexOf('id="viewToggle"')).toBeGreaterThan(-1);
+    expect(right.indexOf('id="viewToggle"')).toBeLessThan(right.indexOf('data-hud-zone="side"'));
+    expect(right).toMatch(/<div id="viewToggle" class="pill" role="group" aria-label="View">/);
   });
 
   it('the pills, the call panel and the centre dialogs are in their zones, in static markup (ids unchanged)', () => {
@@ -252,54 +250,11 @@ describe('the overlay markup (index.html)', () => {
 });
 
 
-describe('the top bar takes clicks only on its pills (N4)', () => {
-  it('#topright lets clicks through; its two pills take them, and so do the two groups of #modes (they are the pills below 1150 px)', () => {
+describe('the overlay takes clicks only on its pieces', () => {
+  it('a zone lets clicks through; its children take them (the bar and the view switch included)', () => {
     const r = rules(css);
-    expect(r.some((x) => x.selector === '#topright' && /pointer-events\s*:\s*none/.test(x.body))).toBe(true);
-    expect(r.some((x) => x.selector === '#topright > *' && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
-    expect(r.some((x) => x.selector === '#modes > .pill' && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
-  });
-});
-
-describe('the top bar below 1150 px (two rows by meaning, no menu)', () => {
-  const narrow = () => mediaBlocks(css.slice(Math.max(0, css.indexOf('@media (max-width: 1149px)'))))[0] ?? '';
-  it('has a media block that only changes display, order, flex and margins, never an offset', () => {
-    const block = narrow();
-    expect(block).not.toBe('');
-    for (const r of rules(block)) {
-      expect(r.body, r.selector).not.toMatch(/(^|[;\s{])(top|right|bottom|left|inset|max-height|position)\s*:/);
-    }
-  });
-  it('turns the two groups into pills and #modes into no box of its own; from 1150 px the groups are not boxes', () => {
-    const wide = rules(css).filter((r) => r.selector === '#meGroup, #placesGroup');
-    expect(wide.some((r) => /display\s*:\s*contents/.test(r.body))).toBe(true);
-    const r = rules(narrow());
-    expect(r.some((x) => x.selector === '#modes' && /display\s*:\s*contents/.test(x.body))).toBe(true);
-    expect(r.some((x) => x.selector === '#meGroup, #placesGroup' && /display\s*:\s*flex/.test(x.body))).toBe(true);
-  });
-  it('puts the places on the first row (they are the wide row) and mic, camera and the 2D/3D switch on the second', () => {
-    const r = rules(narrow());
-    const order = (sel: string) => Number(/order\s*:\s*(\d+)/.exec(r.find((x) => x.selector === sel)?.body ?? '')?.[1]);
-    expect(order('#placesGroup')).toBeLessThan(order('#topright::after'));
-    expect(order('#topright::after')).toBeLessThan(order('#meGroup'));
-    expect(order('#meGroup')).toBeLessThan(order('#viewToggle'));
-    expect(r.find((x) => x.selector === '#topright::after')?.body).toMatch(/flex\s*:\s*0 0 100%/);
-  });
-  it('pins the row order (2b-6, one flip): places first, then the break, then mic and camera, then the 2D/3D switch', () => {
-    // The other choice is mic, camera and the 2D/3D switch on top: #meGroup 1, #viewToggle 2, #topright::after 3, #placesGroup 4.
-    const r = rules(narrow());
-    const order = (sel: string) => Number(/order\s*:\s*(\d+)/.exec(r.find((x) => x.selector === sel)?.body ?? '')?.[1]);
-    expect([order('#placesGroup'), order('#topright::after'), order('#meGroup'), order('#viewToggle')]).toEqual([1, 2, 3, 4]);
-  });
-  it('the Status button ends in an ellipsis, and its width is capped only where the bar is tight (a window under 1440 px)', () => {
-    const cap = mediaBlocks(css).filter((b) => rules(b).some((x) => x.selector === '#statusBtn' && /max-width\s*:\s*120px/.test(x.body)));
-    expect(cap).toHaveLength(1);
-    expect(rules(css).filter((x) => x.selector === '#statusBtn' && /max-width/.test(x.body))).toHaveLength(1); // the one inside that block
-  });
-  it('the Status button ends in an ellipsis', () => {
-    const body = rules(css).find((x) => x.selector === '#statusBtn')?.body ?? '';
-    expect(body).toMatch(/text-overflow\s*:\s*ellipsis/);
-    expect(body).toMatch(/overflow\s*:\s*hidden/);
+    expect(r.some((x) => x.selector === '[data-hud-zone]' && /pointer-events\s*:\s*none/.test(x.body))).toBe(true);
+    expect(r.some((x) => /:where\(#hud > \*, \[data-hud-zone\] > \*\)/.test(x.selector) && /pointer-events\s*:\s*auto/.test(x.body))).toBe(true);
   });
 });
 

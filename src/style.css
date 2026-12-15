@@ -36,6 +36,7 @@
   --radius: 14px;
   --radius-sm: 10px;
   --radius-pill: 999px;
+  --bar-h: 56px; /* BAR_H in src/hudLayout.ts */
   --shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
   /* the one z-index scale (src/hudSlots.ts Z_SCALE); every z-index below uses one of these */
   --z-world: 0;
@@ -113,7 +114,7 @@ html, body {
 [data-hud-zone="side"] > .panel { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 /* The bottom band: the music card (a class picks its column; it is never moved in the page), the chat, and two small columns. */
 [data-hud-zone="bottom"] {
-  position: absolute; left: 16px; right: 16px; bottom: 16px;
+  position: absolute; left: 16px; right: 16px; bottom: calc(16px + var(--bar-h) + 8px); /* above the bar (aboveBar in src/hudLayout.ts) */
   display: grid; align-items: end; column-gap: 8px; row-gap: 0;
   grid-template-columns: minmax(260px, 420px) 1fr auto;
   grid-template-areas: "jamL . jamR" "chat centre br";
@@ -302,7 +303,6 @@ select {
 #statusPanel .head { font: 800 12px/1.4 var(--font); color: var(--muted); }
 #statusPanel .kinds { display: flex; flex-direction: column; gap: 4px; }
 #statusPanel .kinds button { display: flex; align-items: center; text-align: left; }
-#statusBtn .dot { margin-right: 6px; }
 #statusPanel .kinds.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 #statusPanel .kinds.grid button { flex-direction: column; justify-content: center; text-align: center; padding: 6px 2px; font-size: 12px; gap: 2px; }
 #statusPanel .kinds.grid button .dot { margin: 0; }
@@ -354,37 +354,6 @@ select {
 .person.near { color: var(--accent-soft); }
 .tag { font-size: 12px; color: var(--muted); margin: 0 4px; }
 
-/* The top bar: two separate pills at the top right (actions, then the 2D/3D switch), kept short so the area name in the middle stays visible. */
-#topright { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: var(--hud-bar-max-w, 100%); }
-/* The bar's second row is empty beside the 2D/3D switch: only the pills take clicks, so the call panel below stays reachable. */
-#topright { pointer-events: none; }
-#topright > * { pointer-events: auto; }
-/* #modes is not a box below 1150 px, so its two pills take the clicks themselves (pointer-events is inherited). */
-#modes > .pill { pointer-events: auto; }
-#modes { position: relative; }
-/* From 1150 px the bar is one actions pill: its two groups (mic and camera; Desk to Admin) are not boxes, their buttons sit in the pill. */
-#meGroup, #placesGroup { display: contents; }
-/* The Status button gives way first: a long status ends in an ellipsis (the whole text is in its tooltip, the Status panel and the people list). */
-#statusBtn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* ...but only where the bar is tight (STATUS_CAP_BELOW in src/hudLayout.ts): from 1440 px a long status shows whole. For "always": drop the media
-   wrapper and keep the rule (tests/unit/hud-layout.test.ts checks the number). */
-@media (max-width: 1439px) { #statusBtn { max-width: 120px; } }
-#statusBtn .dot { vertical-align: baseline; }
-/* Below 1150 px (BAR_SPLIT_BELOW in src/hudLayout.ts) the bar is two rows by meaning: Desk, Character, Status, Pets, Arena and Admin on top (the wide row
-   first, so it clears the centred call panel); mic, camera and the 2D/3D switch below, right-aligned. The same buttons, the groups only turn into pills; this changes display, order and flex, no offsets. */
-@media (max-width: 1149px) {
-  #topright { row-gap: 0; }
-  #modes { display: contents; }
-  #modes > .sep { display: none; }
-  #meGroup, #placesGroup { display: flex; }
-  /* Row order (the users confirm it): Desk ... Admin on top, mic and camera and the 2D/3D switch below. The other choice puts #meGroup and
-     #viewToggle on top: give them orders 1 and 2, #topright::after 3 and #placesGroup 4 (and change the pinned numbers in tests/unit/hud-css.test.ts). */
-  #placesGroup { order: 1; }
-  /* A zero-height line break between the rows (the gap below comes from the margin, so it is one gap, not two). */
-  #topright::after { content: ''; order: 2; flex: 0 0 100%; height: 0; }
-  #meGroup { order: 3; margin-top: 8px; }
-  #viewToggle { order: 4; margin-top: 8px; }
-}
 .pill {
   display: flex;
   align-items: center;
@@ -402,29 +371,55 @@ select {
 #viewToggle button:hover { background: var(--raise2); }
 #viewToggle button.on { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
 
-/* Mic and camera as icon buttons: filled when on, muted red with a slash when off. */
-button.icon { display: grid; place-items: center; padding: 6px 9px; text-decoration: none; }
-button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-button.icon .slash { display: none; }
-button.icon.off .slash { display: block; }
-button.icon:not(.off) { background: var(--raise); color: var(--green); }
-button.icon.off { background: var(--raise); color: var(--red); }
-button.icon:disabled { opacity: 0.45; cursor: not-allowed; }
-
-/* Build mode is a floating button of its own, away from the bar. */
-#buildBtn.float {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow);
+/* ---- The bar (src/hudLayout.ts BAR_H, BAR_BUTTON_W, BAR_PAD, BAR_GAP, BAR_GROUP_SEP say the same numbers: tests/unit/hud-bar.test.ts). One row of
+   44 px picture buttons, bottom centre, in both views. The bar is a child of its zone (a flex row that centres it), never given an offset of its own.
+   The frame is a shadow ring, not a border, so the box is exactly BAR_H high. A group is a run of buttons; a thin line sits between two groups that both show. */
+[data-hud-zone="bar"] { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; justify-content: center; }
+#bar {
+  position: relative; z-index: var(--z-centre);
+  display: flex; align-items: center;
+  height: var(--bar-h); padding: 6px;
+  background: var(--panel); border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow);
 }
-#buildBtn.float:hover { background: var(--raise2); }
-#buildBtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#bar .grp { display: flex; align-items: center; gap: 6px; }
+#bar .grp[hidden] { display: none; }
+#bar .grp:not([hidden]) ~ .grp:not([hidden]) { position: relative; margin-left: 13px; }
+#bar .grp:not([hidden]) ~ .grp:not([hidden])::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
+#bar button {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 11px;
+  background: var(--raise); color: var(--text);
+}
+#bar button:hover { background: var(--raise2); }
+#bar button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#bar button .slash { display: none; }
+#bar button.off .slash { display: block; }
+/* Mic and camera: green while on, red with a slash while off (the state is also in aria-pressed). */
+#bar button.icon:not(.off) { color: var(--green); }
+#bar button.icon.off { color: var(--red); }
+/* A button that is on (a panel open, sharing): the soft accent mark and ring; never the plain accent against the bar (contrast.test.ts). */
+#bar button.on { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
+#bar button:disabled, #bar button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+#bar button:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+/* Leave match: a filled red button with a white label. */
+#bar button#leaveMatchBtn { background: var(--red-fill); color: #fff; }
 body.building #buildBtn { display: none; }
+/* The name, and the key where the button has one, as a tip over the button: one rule for hover and keyboard focus, read from the button itself. */
+#bar button::after {
+  content: attr(aria-label);
+  position: absolute; bottom: calc(100% + 14px); left: 50%; transform: translateX(-50%);
+  z-index: var(--z-tip); max-width: 240px; padding: 5px 10px;
+  background: var(--ink); color: var(--text); border-radius: 8px; box-shadow: 0 0 0 1px var(--line), var(--shadow);
+  font: 500 12.5px/1.4 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; pointer-events: none; transition: opacity 0.12s;
+}
+#bar button[aria-keyshortcuts]::after { content: attr(aria-label) '  ·  ' attr(aria-keyshortcuts); }
+#bar button:hover::after, #bar button:focus-visible::after { opacity: 1; }
+/* At the bar's two ends the tip lines up with the button's own edge, so it stays inside the window. */
+#bar .grp:first-child > button:first-child::after { left: 0; transform: none; }
+#bar .grp:last-child > button:last-child::after { left: auto; right: 0; transform: none; }
+@media (prefers-reduced-motion: reduce) { #bar button::after { transition: none; } }
 
 #chat {
   grid-area: chat;
@@ -438,13 +433,14 @@ body.building #buildBtn { display: none; }
 #chatInput { flex: 1; min-width: 0; font-size: 15px; }
 .chatRow { display: flex; gap: 6px; }
 
-#help {
+/* The keys card (bottom right, above the bar): the keys for the view you are in. */
+#keysCard {
   font-size: 13px;
   line-height: 1.5;
   color: var(--muted);
   max-width: 360px;
 }
-#help b { color: var(--text); font-weight: 800; }
+#keysCard b { color: var(--text); font-weight: 800; }
 
 /* Placed by --hud-hint-top in both forms (src/hudLayout.ts computes it; src/hudZones.ts writes it; the node never moves), so it never
    takes the dialog zone's "over the call" top. Centred form: two lines (the text, then the checkbox) in the free middle under the call,
@@ -614,7 +610,7 @@ button.off { color: var(--muted); text-decoration: line-through; }
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-body.building #help, body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
+body.building #keysCard, body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
 #builderPanel .bhead { display: flex; align-items: center; gap: 6px; }
 #builderPanel .bhead b { flex: 1; font-weight: 800; }
 #builderPanel .bnote { color: var(--muted); font-size: 13px; }
@@ -668,10 +664,9 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #builderPanel .bfoot { display: flex; justify-content: space-between; gap: 6px; }
 #builderPanel button.primary { margin: 0; padding: 7px 14px; font-size: 14px; border-radius: var(--radius-sm); }
 #builderPanel button:disabled { opacity: 0.45; cursor: not-allowed; }
-#buildBtn.float.on { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
 
 @media (max-width: 700px) {
-  #help { display: none; }
+  #keysCard { display: none; }
 }
 #builderPanel .items { display: flex; flex-direction: column; gap: 8px; }
 #builderPanel .groups { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -772,7 +767,6 @@ body.building #help, body.building #deskCard, body.building #deskHint, body.buil
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
 /* With the stage open the panel can outgrow a short window: it scrolls inside the room the call zone leaves (above the bottom band). */
 #callPanel { max-height: var(--hud-call-max-h, calc(100vh - 80px)); overflow-y: auto; }
-#topright { z-index: var(--z-overlay); }
 
 /* ---------------------------------------------------------------- Office Arena */
 #arenaPanel { width: 260px; display: flex; flex-direction: column; gap: 8px; z-index: var(--z-side); }

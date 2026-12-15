@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HUD_FOCUS_KINDS, keyTarget, viewSwitchKey, type HudFocus, type KeyContext } from '../../src/hudKeys';
 
@@ -135,5 +137,33 @@ describe('keyTarget: every combination answers with one of the three', () => {
         n++;
       }
     expect(n).toBe(keys.length * 6 * 2 * 2 * 2 * 2 * 2);
+  });
+});
+
+// The wiring (source-level: src/main.ts needs a page): the game's key handler asks keyTarget before it jumps, opens the chat or walks.
+describe('src/main.ts asks keyTarget first', () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
+  const handler = main.slice(main.indexOf("window.addEventListener('keydown', (e) => {\n  if (studio.isOpen)"));
+  const early = handler.slice(0, handler.indexOf("if (e.code === 'KeyX'"));
+
+  it('calls keyTarget with the focus kind, how focus arrived, the lock, typing, build mode and whether something is open', () => {
+    expect(early).toMatch(/keyTarget\(\{[^}]*key: e\.code[^}]*focus: hudFocusKind\(\)[^}]*focusFromKeyboard[^}]*pointerLocked[^}]*typing[^}]*builderActive: builder\.active[^}]*overlayOpen/);
+  });
+  it('leaves a key to the control, and takes the focus off it for an Esc with nothing open', () => {
+    expect(early).toMatch(/=== 'control'\) return;/);
+    expect(early).toMatch(/=== 'blur'/);
+  });
+  it('asks before the jump, the chat and the walk handling', () => {
+    const at = (needle: string) => handler.indexOf(needle);
+    expect(at('keyTarget(')).toBeGreaterThan(-1);
+    for (const later of ["e.code === 'Space'", "e.key === 'Enter'", 'keys.add(e.code)']) expect(at('keyTarget('), later).toBeLessThan(at(later));
+  });
+  it('swallows Tab while the mouse is locked, and no longer switches the view with it (only V does)', () => {
+    expect(early).toMatch(/pointerLocked && e\.code === 'Tab'[\s\S]{0,60}preventDefault/);
+    expect(handler).toMatch(/viewSwitchKey\(e\.code\)/);
+    expect(handler).not.toMatch(/e\.code === 'Tab' \|\| e\.code === 'KeyV'/);
+  });
+  it('drops the focus of an overlay control when the mouse gets locked', () => {
+    expect(main).toMatch(/pointerlockchange[\s\S]{0,200}dropHudFocus/);
   });
 });
