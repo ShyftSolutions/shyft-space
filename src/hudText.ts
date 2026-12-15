@@ -16,6 +16,8 @@ export interface PlaceChipInput {
   others: number;
   /** The people in your conversation, you included; under 2 means you are not in one. */
   talking: number;
+  /** For a private room: how many are in it now, when the office snapshot says (today's "<name> · <n> here"). Left out when unknown. */
+  occupants?: number;
 }
 export interface PlaceChipText {
   /** The place's name (an ellipsis cuts a long one in the style sheet; the whole name is in `label`). */
@@ -24,6 +26,8 @@ export interface PlaceChipText {
   count: string;
   /** "Private" next to a lock icon, or "" for a room that is not private. */
   privateMark: string;
+  /** "3 here" for a private room whose head count is known (kept from the old private-room label), else "". */
+  here: string;
   /** The chip button's name for screen readers: place, "Private" when it is, and the count. */
   label: string;
 }
@@ -36,7 +40,8 @@ export function placeChipText(i: PlaceChipInput): PlaceChipText {
   const others = whole(i.others), talking = whole(i.talking);
   const count = talking >= 2 ? `${talking} talking` : others === 0 ? 'Just you' : `${others + 1} in the office`;
   const privateMark = i.isPrivate ? 'Private' : '';
-  return { name, count, privateMark, label: [name, privateMark, count].filter(Boolean).join(', ') };
+  const here = i.isPrivate && i.occupants !== undefined && Number.isFinite(i.occupants) ? `${whole(i.occupants)} here` : '';
+  return { name, count, privateMark, here, label: [name, privateMark, here, count].filter(Boolean).join(', ') };
 }
 
 /** What kind of chat line arrived: someone else's, your own, or the app's own (welcome, "X joined/left", the blocked-camera help). */

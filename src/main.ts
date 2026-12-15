@@ -15,7 +15,7 @@ import { MeshTransport, shareScreen } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
 } from './office-ui';
 import { Net } from './net';
@@ -675,7 +675,7 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
 
 // The place chip's pictures (its text is written by src/office-ui.ts setPlaceChip).
 $('placeChip').querySelector('.chipIcon')!.innerHTML = icon('place');
-$('placeChip').querySelector('.chipLock')!.innerHTML = `${icon('lock')}<span>Private</span>`;
+$('placeChip').querySelector('.chipLock')!.innerHTML = `${icon('lock')}<span class="chipLockText">Private</span>`;
 // The pictures of the bar's buttons (the Status button gets your own picture from src/status.ts).
 const BAR_ICONS: Record<string, IconName> = {
   micBtn: 'mic', camBtn: 'cam', shareBtn: 'screen', chatBtn: 'chat', leaveMatchBtn: 'leave', deskBtn: 'desk', characterBtn: 'face',
@@ -1439,9 +1439,10 @@ function renderZone() {
   const priv = z?.private ? z : null;
   // The place chip (top left) names where you are in both views, with a lock and "Private" for a private room. A private room also shows its
   // occupancy label on the map in top-down.
-  chipPlace = `${z?.name ?? ''}|${priv ? 'p' : ''}`;
+  const here = priv ? areaOccupants(priv) : undefined;
+  chipPlace = `${z?.name ?? ''}|${priv ? 'p' : ''}|${here ?? ''}`; // the chip's width follows the count too
   setPlaceChip(
-    { place: z?.name, isPrivate: !!priv, others: others.size, talking: conversation?.members.length ?? 0 },
+    { place: z?.name, isPrivate: !!priv, others: others.size, talking: conversation?.members.length ?? 0, occupants: here },
     [...others.values()].slice(0, 3).map((p) => p.avatar.frames.down[0]),
   );
   renderer2d.areaLabel = priv ? areaLabel(priv) : null;

@@ -7,7 +7,7 @@ describe('placeChipText', () => {
   const at = (over: Partial<Parameters<typeof placeChipText>[0]> = {}) => placeChipText({ place: 'Meeting Room B', isPrivate: false, others: 3, talking: 0, ...over });
 
   it('names the room and counts the office: "4 in the office" is you and three others', () => {
-    expect(at()).toEqual({ name: 'Meeting Room B', count: '4 in the office', privateMark: '', label: 'Meeting Room B, 4 in the office' });
+    expect(at()).toEqual({ name: 'Meeting Room B', count: '4 in the office', privateMark: '', here: '', label: 'Meeting Room B, 4 in the office' });
   });
   it('says "Just you" when nobody else is here', () => {
     expect(at({ others: 0 }).count).toBe('Just you');
@@ -26,6 +26,15 @@ describe('placeChipText', () => {
     expect(r.privateMark).toBe('Private');
     expect(r.label).toBe('Meeting Room B, Private, 2 talking');
     expect(at({ isPrivate: false }).privateMark).toBe('');
+  });
+  it('a private room also says how many are in it ("<n> here", as the old banner did), in the text and the label', () => {
+    const r = at({ isPrivate: true, occupants: 3, talking: 0 });
+    expect(r.here).toBe('3 here');
+    expect(r.label).toBe('Meeting Room B, Private, 3 here, 4 in the office');
+    expect(at({ isPrivate: true, occupants: 0 }).here).toBe('0 here');
+    expect(at({ isPrivate: true }).here).toBe('');
+    expect(at({ isPrivate: false, occupants: 3 }).here).toBe('');
+    expect(at({ isPrivate: false, occupants: 3 }).label).toBe('Meeting Room B, 4 in the office');
   });
   it('on the open floor it names the open office', () => {
     expect(at({ place: null }).name).toBe(OPEN_FLOOR_NAME);
@@ -78,6 +87,8 @@ describe('the place chip markup', () => {
     const chip = html.slice(html.indexOf('id="placeChip"'), html.indexOf('</button>', html.indexOf('id="placeChip"')));
     for (const part of ['chipIcon', 'chipName', 'chipLock', 'chipFaces', 'chipCount']) expect(chip, part).toContain(`class="${part}"`);
     expect(chip).toMatch(/class="chipLock"[^>]*hidden/);
+    expect(main).toMatch(/chipLockText/); // the lock's words are one span the code fills with "Private · <n> here"
+    expect(read('src/office-ui.ts')).toMatch(/chipLockText[\s\S]{0,80}t\.here/);
   });
 
   it('announces a change of place politely, and the old area pills are gone', () => {

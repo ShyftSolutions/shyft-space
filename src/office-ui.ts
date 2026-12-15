@@ -107,6 +107,7 @@ export function setPlaceChip(input: PlaceChipInput, faces: HTMLCanvasElement[] =
     chip.setAttribute('aria-label', t.label);
     chip.querySelector('.chipName')!.textContent = t.name;
     chip.querySelector<HTMLElement>('.chipLock')!.hidden = !t.privateMark;
+    chip.querySelector('.chipLockText')!.textContent = [t.privateMark, t.here].filter(Boolean).join(' · ');
     chip.querySelector('.chipCount')!.textContent = t.count;
     const said = [t.name, t.privateMark].filter(Boolean).join(', ');
     if (said !== chipSaid) {
@@ -164,6 +165,11 @@ export function setBuilding(enabled: boolean) {
 
 function occupants(areaId: string): number | undefined {
   return office?.areas.find((a) => a.id === areaId)?.occupants;
+}
+
+/** How many are in a private area now, when the office snapshot says. */
+export function areaOccupants(area: Area): number | undefined {
+  return occupants(area.id);
 }
 
 /** "<name> · <n> here", the label shown for the private area you are in. */
