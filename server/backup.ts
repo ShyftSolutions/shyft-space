@@ -310,7 +310,8 @@ export function plainLine(args: unknown[], throwaway: string): string {
 
 /**
  * Proves a copy can be started from. The office runs on a throwaway copy in the system's temp folder, on a free port,
- * and is always stopped and the throwaway copy removed, also when a step fails.
+ * and is always stopped and the throwaway copy removed, also when a step fails or the command is stopped by a signal
+ * (it then ends 1). Without a writable temp folder it fails with one line.
  */
 export async function checkCopy(dir: string, opts: CheckOptions): Promise<CheckResult> {
   const { log } = opts;
@@ -320,22 +321,54 @@ export async function checkCopy(dir: string, opts: CheckOptions): Promise<CheckR
     log(`FAIL ${step}: ${why}`);
   };
 
+  // Ctrl+C or a stop signal (a `docker exec` timeout) still removes the throwaway copy, and the command ends 1. Listened
+  // for from the start, so a signal at any moment is handled, never the default kill.
+  let throwaway: string | undefined;
+  const onSignal = () => {
+    if (throwaway) fs.rmSync(throwaway, { recursive: true, force: true });
+    process.exit(1);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    await runCheck(dir, log, fail, opts, (t) => (throwaway = t));
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+  return { ok: failures.length === 0, failures };
+}
+
+async function runCheck(
+  dir: string,
+  log: (line: string) => void,
+  fail: (step: string, why: string) => void,
+  opts: CheckOptions,
+  made: (throwaway: string) => void,
+): Promise<void> {
   const copy = path.resolve(dir);
   let verified: Verified;
   try {
     verified = verifyCopy(copy);
   } catch (err) {
     fail('files', (err as Error).message);
-    return { ok: false, failures };
+    return;
   }
   if (!verified.ok) {
     for (const p of verified.problems) fail('files', p);
     log('SKIP start: the files do not match the manifest');
-    return { ok: false, failures };
+    return;
   }
   log(`PASS files: ${verified.files} files match ${MANIFEST}`);
 
-  const throwaway = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-check-'));
+  let throwaway: string;
+  try {
+    throwaway = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-check-'));
+  } catch {
+    fail('start', 'no writable temp folder (set TMPDIR)');
+    return;
+  }
+  made(throwaway);
   const data = path.join(throwaway, 'data');
   const heard: unknown[][] = [];
   const { warn, error } = console;
@@ -352,17 +385,24 @@ export async function checkCopy(dir: string, opts: CheckOptions): Promise<CheckR
       console.error = error;
     }
     log(`PASS start: the office started from a throwaway copy on port ${server.port}`);
-
-    const res = await fetch(`http://127.0.0.1:${server.port}/health`);
-    const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
-    if (res.status === 200 && body?.ok === true) log('PASS health: /health answered ok');
-    else fail('health', `/health answered ${res.status}`);
-
-    const asides = heard.map((args) => plainLine(args, data)).filter((line) => SET_ASIDE_RE.test(line));
-    if (asides.length === 0) log('PASS start-up log: no file was unreadable or set aside');
-    else for (const line of asides) fail('start-up log', line);
   } catch (err) {
     fail('start', plainLine([(err as Error).message], data));
+  }
+  try {
+    if (server) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${server.port}/health`);
+        const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
+        if (res.status === 200 && body?.ok === true) log('PASS health: /health answered ok');
+        else fail('health', `/health answered ${res.status}`);
+      } catch (err) {
+        fail('health', plainLine([(err as Error).message], data));
+      }
+
+      const asides = heard.map((args) => plainLine(args, data)).filter((line) => SET_ASIDE_RE.test(line));
+      if (asides.length === 0) log('PASS start-up log: no file was unreadable or set aside');
+      else for (const line of asides) fail('start-up log', line);
+    }
   } finally {
     console.warn = warn;
     console.error = error;
@@ -373,7 +413,6 @@ export async function checkCopy(dir: string, opts: CheckOptions): Promise<CheckR
     }
     fs.rmSync(throwaway, { recursive: true, force: true });
   }
-  return { ok: failures.length === 0, failures };
 }
 
 /** The repository (or image) folder: package.json is here. */
