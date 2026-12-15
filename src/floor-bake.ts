@@ -1,9 +1,11 @@
-// Shading baked into the first-person floor: soft contact shadows under chairs, sofas, tables and desks. Pure (no
-// canvas): it works on copies of the floor cells, never on the cells the top-down view shares, and leaves a tile with
-// nothing to shade as the very same Texture. One `FloorBaker` per Raycaster bakes lazily, only when its world changed.
-import { MAP_W } from '../shared/map';
+// Shading baked into the first-person floor and ceiling: room light, the dark line along walls, and soft contact shadows
+// under chairs, sofas, tables and desks. Pure (no canvas): it works on copies of the cells, never on the ones the
+// top-down view shares, and leaves a tile with nothing to shade as the very same Texture. One `FloorBaker` per Raycaster
+// bakes lazily, only when its world changed.
+import { MAP_W, isWall } from '../shared/map';
 import type { World } from '../shared/world';
 import { TEX, type Texture } from './art';
+import { bakeLight, wallShadeTexels, type LightMap } from './light-bake';
 import { itemFaces } from './mesh3d';
 
 /** Catalog groups whose pieces cast a contact shadow (Q2). Plants, decoration and custom objects get none. */
@@ -38,11 +40,46 @@ function groundRects(world: World): [number, number, number, number][] {
 }
 
 /**
- * Floor cells with contact shadows multiplied in last (over the floor art, so a chair on a rug darkens the rug). Returns a
- * new array; a tile with no shadow keeps its own Texture object, a shaded one gets a fresh copy. `cells` is never mutated.
+ * A copy of `src` with every texel multiplied by the light there (mixed between the tile's four corners), the wall shade
+ * and one minus the contact shadow, each channel stopping at 255; `src` itself when there is nothing to do.
  */
-export function shadeFloorCells(world: World, cells: readonly Texture[], mapW = MAP_W): Texture[] {
-  const out = cells.slice();
+function shadeCell(src: Texture, light: LightMap | undefined, tx: number, ty: number, ao: Float32Array | null, dark?: Float32Array): Texture {
+  let nw = 1, ne = 1, sw = 1, se = 1;
+  if (light) {
+    const i = ty * (light.w + 1) + tx, j = i + light.w + 1;
+    [nw, ne, sw, se] = [light.corners[i], light.corners[i + 1], light.corners[j], light.corners[j + 1]];
+  }
+  if (!ao && !dark && nw === 1 && ne === 1 && sw === 1 && se === 1) return src;
+  const data = new Uint32Array(src.data);
+  for (let v = 0, i = 0; v < TEX; v++) {
+    const t = (v + 0.5) / TEX;
+    const west = nw + (sw - nw) * t, across = (ne + (se - ne) * t - west) / TEX;
+    for (let u = 0; u < TEX; u++, i++) {
+      let f = west + across * (u + 0.5);
+      if (ao) f *= ao[i];
+      if (dark) f *= 1 - dark[i];
+      const c = data[i];
+      const r = Math.min(255, ((c & 255) * f + 0.5) | 0);
+      const g = Math.min(255, (((c >>> 8) & 255) * f + 0.5) | 0);
+      const b = Math.min(255, (((c >>> 16) & 255) * f + 0.5) | 0);
+      data[i] = (c & 0xff000000) | (b << 16) | (g << 8) | r;
+    }
+  }
+  return { w: src.w, h: src.h, data };
+}
+
+const onWall = (world: World, idx: number, mapW: number) => isWall(world.grid[Math.floor(idx / mapW)][idx % mapW]);
+
+/** Ceiling cells with the room light multiplied in: new Textures over the open floor, the same ones over walls. */
+export const lightCeilCells = (world: World, cells: readonly Texture[], light: LightMap, mapW = MAP_W): Texture[] =>
+  cells.map((c, idx) => (onWall(world, idx, mapW) ? c : shadeCell(c, light, idx % mapW, Math.floor(idx / mapW), null)));
+
+/**
+ * Floor cells with contact shadows and, given a light map, room light and wall shade multiplied in last (over the floor
+ * art, so a chair on a rug darkens the rug). Returns a new array; a tile with nothing to shade keeps its own Texture
+ * object, a shaded one gets a fresh copy. `cells` is never mutated.
+ */
+export function shadeFloorCells(world: World, cells: readonly Texture[], mapW = MAP_W, light?: LightMap): Texture[] {
   const shadeByTile = new Map<number, Float32Array>(); // per tile: darkness per texel (the largest wins)
   const pad = EDGE_TEXELS / TEX;
   for (const [rx0, ry0, rx1, ry1] of groundRects(world)) {
@@ -70,27 +107,21 @@ export function shadeFloorCells(world: World, cells: readonly Texture[], mapW = 
       }
     }
   }
-  for (const [idx, dark] of shadeByTile) {
-    const src = cells[idx];
-    const data = new Uint32Array(src.data);
-    for (let i = 0; i < TEX * TEX && i < data.length; i++) {
-      if (!dark[i]) continue;
-      const f = 1 - dark[i];
-      const c = data[i];
-      const r = Math.min(255, Math.round((c & 255) * f));
-      const g = Math.min(255, Math.round(((c >>> 8) & 255) * f));
-      const b = Math.min(255, Math.round(((c >>> 16) & 255) * f));
-      data[i] = ((c & 0xff000000) | (b << 16) | (g << 8) | r) >>> 0;
-    }
-    out[idx] = { w: src.w, h: src.h, data };
-  }
-  return out;
+  return cells.map((src, idx) => {
+    const dark = shadeByTile.get(idx);
+    const lit = light && !onWall(world, idx, mapW);
+    if (!dark && !lit) return src;
+    const tx = idx % mapW, ty = Math.floor(idx / mapW);
+    return shadeCell(src, lit ? light : undefined, tx, ty, lit ? wallShadeTexels(world, tx, ty) : null, dark);
+  });
 }
 
 /** What the first-person floor and ceiling pass draws from. */
 export interface BakedCells {
   floor: Texture[];
   ceil: Texture[];
+  /** The room light they were baked with, for walls, furniture and people; none when baking is off. */
+  light?: LightMap;
 }
 
 /**
@@ -120,7 +151,9 @@ export class FloorBaker {
     if (!this.enabled || !this.world) return this.input;
     if (!this.baked) {
       performance.mark('fp-bake-start');
-      this.baked = { floor: shadeFloorCells(this.world, this.input.floor), ceil: this.input.ceil };
+      const light = bakeLight(this.world);
+      const w = this.world.w;
+      this.baked = { floor: shadeFloorCells(this.world, this.input.floor, w, light), ceil: lightCeilCells(this.world, this.input.ceil, light, w), light };
       performance.measure('fp-bake', 'fp-bake-start');
       this.count++;
     }

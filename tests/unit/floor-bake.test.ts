@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
 import { compileWorld, type World } from '../../shared/world';
 import { TEX, type Texture } from '../../src/art';
-import { CONTACT_DARK, FloorBaker, shadeFloorCells } from '../../src/floor-bake';
+import { CONTACT_DARK, FloorBaker, lightCeilCells, shadeFloorCells } from '../../src/floor-bake';
+import { roomLightAt, type LightMap } from '../../src/light-bake';
 import { emptyLayout, withObject } from './fixtures/layouts';
 
 const GREY = 0xff808080, RUG = 0xff3050c0;
@@ -55,6 +56,54 @@ describe('shadeFloorCells', () => {
   });
 });
 
+describe('room light in the cells', () => {
+  const flat = (w: World, v: number): LightMap => ({ w: w.w, h: w.h, corners: new Float32Array((w.w + 1) * (w.h + 1)).fill(v) });
+  const mid = 16 * TEX + 16;
+
+  it('light 1 away from walls gives the same pixels as no light at all', () => {
+    const w = worldWith({ kind: 'chair', x: 5, y: 5 });
+    const cells = cellsFor(w);
+    const before = shadeFloorCells(w, cells, w.w), after = shadeFloorCells(w, cells, w.w, flat(w, 1));
+    expect(after[5 * w.w + 5].data).toEqual(before[5 * w.w + 5].data);
+    expect(after[5 * w.w + 9]).toBe(cells[5 * w.w + 9]);
+  });
+
+  it('stops at white under a lamp, on the floor and the ceiling', () => {
+    const w = worldWith();
+    const cells = cellsFor(w, 0xffffffff), light = flat(w, 1.08);
+    for (const t of [shadeFloorCells(w, cells, w.w, light)[5 * w.w + 5], lightCeilCells(w, cells, light, w.w)[5 * w.w + 5]]) {
+      expect(t).not.toBe(cells[5 * w.w + 5]);
+      expect(Array.from(t.data).every((c) => c === 0xffffffff)).toBe(true);
+    }
+  });
+
+  it('mixes the light between tile corners, so two tiles meet without a step', () => {
+    const w = worldWith();
+    const light = flat(w, 1);
+    for (let y = 0; y <= w.h; y++) for (let x = 0; x <= w.w; x++) light.corners[y * (w.w + 1) + x] = x < 6 ? 0.8 : 1;
+    const out = shadeFloorCells(w, cellsFor(w), w.w, light);
+    const row = [...out[5 * w.w + 5].data.slice(0, TEX), ...out[5 * w.w + 6].data.slice(0, TEX)].map(red);
+    expect(row[0]).toBeLessThan(row[TEX - 1]);
+    for (let i = 1; i < row.length; i++) expect(Math.abs(row[i] - row[i - 1])).toBeLessThanOrEqual(1);
+  });
+
+  it('a chair on a rug under a lamp: rug colour times light times shadow', () => {
+    const w = worldWith({ kind: 'chair', x: 5, y: 5 });
+    const cells = cellsFor(w, RUG);
+    const t = shadeFloorCells(w, cells, w.w, flat(w, 1.05))[5 * w.w + 5];
+    expect(Array.from(t.data, red)).toContain(Math.round(0xc0 * 1.05 * (1 - CONTACT_DARK)));
+    expect(Array.from(t.data, red)).toContain(Math.round(0xc0 * 1.05));
+    expect(cells[5 * w.w + 5].data[mid]).toBe(RUG);
+  });
+
+  it('darkens the floor along a wall but not the ceiling', () => {
+    const w = worldWith();
+    const cells = cellsFor(w), light = flat(w, 1);
+    expect(red(shadeFloorCells(w, cells, w.w, light)[1 * w.w + 5].data[5])).toBe(Math.round(0x80 * 0.72));
+    expect(lightCeilCells(w, cells, light, w.w)[1 * w.w + 5]).toBe(cells[1 * w.w + 5]);
+  });
+});
+
 describe('FloorBaker', () => {
   it('bakes once per invalidate, lazily', () => {
     const w = worldWith({ kind: 'chair', x: 5, y: 5 });
@@ -77,8 +126,10 @@ describe('FloorBaker', () => {
     b.invalidate(w, fresh, cellsFor(w));
     const got = b.get();
     expect(b.count).toBe(2);
-    expect(got.floor[1 * w.w + 1]).toBe(fresh[1 * w.w + 1]);
-    expect(Array.from(got.floor[5 * w.w + 5].data)).toContain(RUG);
+    // A tile away from walls and furniture: the new picture's colour times the light there, nothing of the old one.
+    const t = got.floor[6 * w.w + 9], f = roomLightAt(got.light!, 9 + 16.5 / TEX, 6 + 16.5 / TEX);
+    expect(red(t.data[16 * TEX + 16])).toBe(Math.min(255, Math.round(0xc0 * f)));
+    expect(fresh[6 * w.w + 9].data[0]).toBe(RUG);
   });
 
   it('when disabled, never bakes and hands back the input cells', () => {
