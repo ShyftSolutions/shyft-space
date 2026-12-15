@@ -370,7 +370,7 @@ export const WHERES = [
   { id: 'fp-office', label: 'first person, open office', quick: true, opens: COMMON, async enter(g) { await reset(g); const t = g.openFloor(); await g.parkB(t); await g.goA(t.x, t.y); await g.setMode('3d'); } },
   { id: 'fp-private', label: 'first person, in a private room', opens: COMMON, async enter(g) { await reset(g); await inRoom('meet-a')(g, '3d'); } },
   {
-    id: 'build', label: 'build mode', opens: ['notice', 'chat', 'people', 'keys', ...SIDE_PANELS], refuses: SIDE_PANELS,
+    id: 'build', label: 'build mode', opens: ['notice', 'chat', 'people', 'keys', ...SIDE_PANELS], refuses: [...SIDE_PANELS, 'keys'],
     async enter(g) {
       await reset(g);
       await g.parkB();
@@ -441,6 +441,12 @@ export const INTENDED = [
   ['#arenaHud>#ahCross', '#lockHint', 'until the mouse is captured the hint replaces aiming'],
   ['#arenaHud>#ahCross', '#arenaBoard', 'the scoreboard is held open with K on purpose; aiming waits while it is held'],
   ['notice#*', '#jamCard', 'with too little room above the music card, notices draw over it, as before the HUD zones, so a notice is never cut off'],
+  // The Pointing board fills the page and covers the chat, the people list and the room label on purpose; notices stay above it
+  // (specs/015-pointing-room/research.md R11, contracts/ui-behavior.md "Opening and closing").
+  ['#pointingBoard', '#people', 'the board covers the people list, which is inert while the board is open'],
+  ['#pointingBoard', '#chat', 'the board covers the chat, which is inert while the board is open'],
+  ['#pointingBoard', 'mapLabel', 'the board covers the top-down room label drawn on the canvas'],
+  ['#pointingBoard', 'notice#*', 'notices stay on top of the board so they are never hidden'],
   ['#deskCard', '#callPanel', 'a desk card opened while a large share leaves less than 300 px under the call panel sits over it on purpose; short-lived, closes with Esc', { when: 'body[data-centre-over]' }],
 ];
 

@@ -48,6 +48,17 @@ describe('the UI sweep state table', () => {
     expect(pairs).toContain('#jamCard|notice#*');
   });
 
+  it('records the Pointing board over the people list, the chat and the map label, and notices over the board', () => {
+    for (const under of ['#people', '#chat', 'mapLabel']) {
+      expect(isIntended(INTENDED, '#pointingBoard', under), under).toBe(true);
+      expect(isIntended(INTENDED, under, '#pointingBoard'), under).toBe(true);
+    }
+    expect(isIntended(INTENDED, 'notice#3', '#pointingBoard')).toBe(true);
+    expect(isIntended(INTENDED, '#pointingBoard', 'notice#12')).toBe(true);
+    expect(isIntended(INTENDED, '#pointingBoard', '#callPanel')).toBe(false);
+    expect(isIntended(INTENDED, '#pointingBoard', '#keysCard')).toBe(false);
+  });
+
   it('accepts a desk card over the call panel only while the page flags it', () => {
     const e = INTENDED.find(([a, b]) => [a, b].sort().join('|') === '#callPanel|#deskCard');
     expect(e).toBeDefined();
@@ -159,6 +170,13 @@ describe('the UI sweep and panels that cannot open together', () => {
     expect(refusedOpens(build, ['notice', 'status', 'admin', 'arena', 'pets', 'chat'])).toEqual(['status', 'admin', 'arena', 'pets']);
     expect(refusedOpens(WHERES.find((w) => w.id === 'office')!, ['status', 'pets'])).toEqual([]);
     for (const id of SIDE_PANELS) expect(build.opens).toContain(id);
+  });
+
+  it('build mode refuses the Keys button too, like the side panels', () => {
+    const build = WHERES.find((w) => w.id === 'build')!;
+    expect(build.opens).toContain('keys');
+    expect(refusedOpens(build, ['keys', 'notice', 'people'])).toEqual(['keys']);
+    expect(refusedOpens(WHERES.find((w) => w.id === 'office')!, ['keys'])).toEqual([]);
   });
 
   it('does not walk the pair of two refused opens, but keeps each alone and each with something else', () => {
