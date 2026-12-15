@@ -49,7 +49,7 @@ import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMe
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
 import {
-  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstTime, keysCardRows, type ChatLineKind,
+  KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, type ChatLineKind,
 } from './hudText';
 import { JamClient } from './jam/client';
 import { Ducker, Mixer } from './jam/mixer';
@@ -386,7 +386,7 @@ function dropHudFocus() {
 }
 /** A panel, card, list or large view is open, so Esc closes that first (the game's own Esc order). */
 function hudOverlayOpen(): boolean {
-  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || !keysCard.hidden || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
+  return hudPanels.sideOwner() !== null || hudPanels.anyCentre() || deskCardOpen() || isPeopleOpen() || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
 }
 
 /** Closes the Admin or Status panel when one is open (their own buttons toggle them; the first click on a hover-opened Status panel only pins it). */
@@ -500,7 +500,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === '?' && !e.repeat) {
     e.preventDefault();
-    setKeysCard(keysCard.hidden);
+    hudPanels.toggle('keys');
     return;
   }
   if ((e.code === 'KeyM' || e.code === 'KeyC') && !e.repeat) {
@@ -539,13 +539,7 @@ window.addEventListener('keydown', (e) => {
     $('placeChip').focus({ preventScroll: true });
     return;
   }
-  // The keys card closes with Esc, and the focus goes back to the Keys button.
-  if (e.key === 'Escape' && !keysCard.hidden) {
-    setKeysCard(false);
-    keysBtn.focus({ preventScroll: true });
-    return;
-  }
-  // Then the open panel at the top right (never build mode or Customize desk); focus goes back to its button.
+  // The open panel at the top right, the Keys card too (never build mode or Customize desk); focus goes back to its button.
   if (e.key === 'Escape' && hudPanels.escape()) return;
   // An open chat closes with Esc (with the focus in its input the branch at the top of this handler does it).
   if (e.key === 'Escape' && chatOpen) {
@@ -826,11 +820,18 @@ camBtn.onclick = (e) => {
 // The Keys button (or ?) opens the keys card above the bar: the keys for the view you are in, shown by itself once per browser.
 const keysBtn = $<HTMLButtonElement>('keysBtn');
 const keysCard = $('keysCard');
+// It is a side panel (src/hudSlots.ts `keys`): one at a time under the view switch, scrolling inside the slot; build mode refuses it with the usual note.
+hudPanels.registerSide('keys', {
+  open: () => {
+    keysCard.hidden = false;
+  },
+  close: () => {
+    keysCard.hidden = true;
+  },
+});
 function setKeysCard(open: boolean) {
-  keysCard.hidden = !open;
-  keysBtn.setAttribute('aria-expanded', String(open));
-  keysBtn.classList.toggle('on', open);
-  scheduleHudLayout(); // the bottom-right column's height is the notices' floor
+  if (open) hudPanels.open('keys');
+  else hudPanels.close('keys');
 }
 // Leave match: the slim bar's one filled button, a picture and its words; it takes the same path as Leave in the Arena panel.
 $('leaveMatchBtn').append(Object.assign(document.createElement('span'), { className: 'lbl', textContent: 'Leave match' }));
@@ -839,7 +840,7 @@ $('leaveMatchBtn').onclick = (e) => {
   blurAfterMouse(e);
 };
 keysBtn.onclick = (e) => {
-  setKeysCard(keysCard.hidden);
+  hudPanels.toggle('keys');
   blurAfterMouse(e);
 };
 $('keysClose').onclick = () => {
@@ -851,7 +852,8 @@ let keysAutoShown = false;
 function showKeysCardFirstTime() {
   if (keysAutoShown) return;
   keysAutoShown = true;
-  if (!keysCardFirstTime(readLocal(KEYS_SEEN_KEY))) return;
+  // In build mode (which holds the side slot) it is skipped without a note and without the flag: it shows on the next load outside build mode.
+  if (keysCardFirstShow(readLocal(KEYS_SEEN_KEY), builder.active) !== 'show') return;
   setKeysCard(true);
   writeLocal(KEYS_SEEN_KEY, KEYS_SEEN_VALUE); // storage blocked: nothing is kept, so it shows on each load until closed
 }

@@ -156,17 +156,18 @@ describe('the overlay markup (index.html)', () => {
     expect(at('id="notices"')).toBeGreaterThan(hudEnd);
   });
 
-  it('the six side panels sit in the side slot, in the top-right zone', () => {
+  it('the seven side panels (the Keys card too) sit in the side slot, in the top-right zone', () => {
     const slot = html.slice(at('data-hud-zone="side"'), at('data-hud-zone="pills"'));
-    for (const id of ['statusPanel', 'adminPanel', 'arenaPanel', 'petsPanel', 'deskLookPanel', 'builderPanel']) expect(slot, id).toContain(`id="${id}"`);
+    for (const id of ['statusPanel', 'adminPanel', 'arenaPanel', 'petsPanel', 'keysCard', 'deskLookPanel', 'builderPanel']) expect(slot, id).toContain(`id="${id}"`);
   });
 
-  it('the music card, chat and the two small columns are in the bottom grid; the music card is a direct child of it', () => {
+  it('the music card, chat and the hint column are in the bottom grid (no bottom-right column any more); the music card is a direct child of it', () => {
     const grid = html.slice(at('data-hud-zone="bottom"'), at('data-hud-zone="centre"'));
-    for (const id of ['jamCard', 'chat', 'hintLine', 'deskHint', 'deskCue', 'lockHint', 'keysCard']) expect(grid, id).toContain(`id="${id}"`);
+    for (const id of ['jamCard', 'chat', 'hintLine', 'deskHint', 'deskCue', 'lockHint']) expect(grid, id).toContain(`id="${id}"`);
     expect(grid).toMatch(/data-hud-zone="bottom-centre"[\s\S]*id="hintLine"/);
     expect(grid).toMatch(/id="hintLine"[\s\S]*id="deskHint"[\s\S]*id="deskCue"[\s\S]*id="lockHint"[\s\S]*id="invertLook"/);
-    expect(grid).toMatch(/data-hud-zone="bottom-right"[\s\S]*id="keysCard"/);
+    expect(grid).not.toContain('keysCard');
+    expect(html).not.toContain('data-hud-zone="bottom-right"');
   });
 
   it('the bar is its own zone after the centre zone (its tips stand over the dialogs); the view switch heads the top-right zone, above the side slot', () => {

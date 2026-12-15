@@ -126,7 +126,7 @@ html, body {
   position: absolute; left: 16px; right: 16px; bottom: calc(16px + var(--bar-h) + 8px); /* above the bar (aboveBar in src/hudLayout.ts) */
   display: grid; align-items: end; column-gap: 8px; row-gap: 0;
   grid-template-columns: minmax(260px, 420px) 1fr auto;
-  grid-template-areas: "jamL . jamR" "chat centre br";
+  grid-template-areas: "jamL . jamR" "chat centre .";
 }
 /* The area pills: one line (the area name, the room banner or the arena score), then the arena banner, each on one line.
    Centred on the page when that is free, else as near the middle as the gap between the people list and the right column allows. */
@@ -158,7 +158,6 @@ html, body {
    from the centred-in-the-zone place (--hud-dx on the dialog itself). Moving a dialog this way never changes its size. */
 [data-hud-zone="centre"] > .panel { position: relative; left: var(--hud-dx, 0px); }
 [data-hud-zone="bottom-centre"] { position: static; grid-area: centre; justify-self: center; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-[data-hud-zone="bottom-right"] { position: static; grid-area: br; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 
 button {
   font: inherit;
@@ -471,7 +470,7 @@ body.building #buildBtn { display: none; }
 }
 #chatBtn .badge[hidden] { display: none; }
 
-/* The keys card (bottom right, above the bar): the keys for the view you are in. */
+/* The keys card (a side panel under the view switch; it scrolls inside the slot like the others): the keys for the view you are in. */
 #keysCard {
   font-size: 13px;
   line-height: 1.5;
@@ -636,7 +635,7 @@ button.off { color: var(--muted); text-decoration: line-through; }
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-body.building #keysCard, body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
+body.building #deskCard, body.building #deskHint, body.building #deskCue { display: none; }
 #builderPanel .bhead { display: flex; align-items: center; gap: 6px; }
 #builderPanel .bhead b { flex: 1; font-weight: 800; }
 #builderPanel .bnote { color: var(--muted); font-size: 13px; }

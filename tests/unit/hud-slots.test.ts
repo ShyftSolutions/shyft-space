@@ -21,7 +21,7 @@ import {
   type SlotState,
 } from '../../src/hudSlots';
 
-const PLAIN: SideId[] = ['status', 'admin', 'arena', 'pets'];
+const PLAIN: SideId[] = ['status', 'admin', 'arena', 'pets', 'keys'];
 const NO_CTX: EscContext = { typing: false, penDown: false, largeShare: false, petMenu: false };
 
 function withSide(side: SideId | null): SlotState {
@@ -40,7 +40,7 @@ describe('side slot', () => {
     expect(b.close).toEqual(['status']);
   });
 
-  it('any of the four plain panels replaces any other', () => {
+  it('any of the five plain panels (the Keys card too) replaces any other', () => {
     for (const from of PLAIN) {
       for (const to of PLAIN) {
         if (from === to) continue;
@@ -82,6 +82,17 @@ describe('side slot', () => {
       expect(r.state.side).toBe('builder');
       if (!r.ok) expect(r.reason).toBe('Leave build mode first (B)');
     }
+  });
+
+  it('build mode refuses Keys with the usual note, and Customize desk refuses it too', () => {
+    const b = openSide(withSide('builder'), 'keys');
+    expect(b.ok).toBe(false);
+    expect(b.state.side).toBe('builder');
+    expect(b.close).toEqual([]);
+    if (!b.ok) expect(b.reason).toBe('Leave build mode first (B)');
+    const d = openSide(withSide('deskLook'), 'keys');
+    expect(d.ok).toBe(false);
+    if (!d.ok) expect(d.reason).toBe('Close Customize desk first');
   });
 
   it('the hold policy is configurable: without holds the new panel replaces them', () => {
@@ -164,6 +175,10 @@ describe('escTarget', () => {
     expect(escTarget(withSide('deskLook'), NO_CTX)).toBeNull();
   });
 
+  it('Esc closes the Keys card like any other plain side panel', () => {
+    expect(escTarget(withSide('keys'), NO_CTX)).toEqual({ kind: 'side', id: 'keys' });
+  });
+
   it('skips the held scoreboard and closes the shop under it', () => {
     expect(escTarget({ side: null, centre: ['shop', 'board'] }, NO_CTX)).toEqual({ kind: 'centre', id: 'shop' });
     expect(escTarget({ side: 'pets', centre: ['board'] }, NO_CTX)).toEqual({ kind: 'side', id: 'pets' });
@@ -176,6 +191,7 @@ describe('focusTarget', () => {
     expect(focusTarget('admin')).toBe('adminBtn');
     expect(focusTarget('arena')).toBe('arenaBtn');
     expect(focusTarget('pets')).toBe('petsBtn');
+    expect(focusTarget('keys')).toBe('keysBtn');
     expect(focusTarget('builder')).toBe('buildBtn');
     expect(focusTarget('deskLook')).toBeNull();
   });

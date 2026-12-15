@@ -1,4 +1,4 @@
-// Applies the rules of src/hudSlots.ts to the page: one side panel at a time (Status, Admin, Arena, Pets, Customize desk,
+// Applies the rules of src/hudSlots.ts to the page: one side panel at a time (Status, Admin, Arena, Pets, Keys, Customize desk,
 // build mode) and one centre dialog showing (desk card, arena shop, scoreboard). Each module opens and closes its panel
 // through here; the manager owns the open flag, lights the opener button and hides the older centre dialog.
 import {
@@ -33,9 +33,9 @@ interface CentreEntry {
 }
 
 /** Opener buttons that light up while their panel owns the spot. */
-const LIT: SideId[] = ['status', 'admin', 'arena', 'pets'];
+const LIT: SideId[] = ['status', 'admin', 'arena', 'pets', 'keys'];
 /** Every side panel with an opener button (focusTarget): the button says whether its panel is open (aria-expanded). Customize desk has none. */
-const OPENERS: SideId[] = ['status', 'admin', 'arena', 'pets', 'builder'];
+const OPENERS: SideId[] = ['status', 'admin', 'arena', 'pets', 'keys', 'builder'];
 
 export class HudPanels {
   state: SlotState = EMPTY_SLOTS;

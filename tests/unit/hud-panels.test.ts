@@ -27,7 +27,7 @@ function setup() {
   const body = { dataset: {} as Record<string, string | undefined> };
   const p = new HudPanels(byId, body);
   const log: string[] = [];
-  for (const id of ['status', 'arena', 'pets', 'admin', 'deskLook', 'builder'] as const) {
+  for (const id of ['status', 'arena', 'pets', 'admin', 'keys', 'deskLook', 'builder'] as const) {
     p.registerSide(id, { open: () => log.push(`open ${id}`), close: () => log.push(`close ${id}`) });
   }
   const notes: string[] = [];
@@ -46,6 +46,38 @@ describe('the panel manager on the page', () => {
     expect(btn('arenaBtn').attrs['aria-pressed']).toBe('true');
     expect(btn('statusBtn').classes.has('on')).toBe(false);
     expect(btn('statusBtn').attrs['aria-pressed']).toBe('false');
+  });
+
+  it('opening Keys closes Status, Pets, Arena and Admin, and each of them closes Keys back', () => {
+    for (const other of ['status', 'pets', 'arena', 'admin'] as const) {
+      const { p, log, byId } = setup();
+      p.open(other);
+      p.open('keys');
+      expect(log, other).toEqual([`open ${other}`, `close ${other}`, 'open keys']);
+      expect(p.sideOwner()).toBe('keys');
+      const keysBtn = byId('keysBtn') as unknown as FakeEl;
+      expect(keysBtn.classes.has('on')).toBe(true);
+      expect(keysBtn.attrs['aria-expanded']).toBe('true');
+      p.open(other);
+      expect(log.slice(-2), other).toEqual(['close keys', `open ${other}`]);
+      expect(keysBtn.classes.has('on')).toBe(false);
+      expect(keysBtn.attrs['aria-expanded']).toBe('false');
+    }
+  });
+
+  it('Keys in build mode (or with Customize desk open) is refused with the note; the toggle opens and closes it, and Esc closes it with focus on the Keys button', () => {
+    const { p, log, notes, byId } = setup();
+    p.open('builder');
+    p.toggle('keys');
+    expect(p.sideOwner()).toBe('builder');
+    expect(notes).toEqual(['Leave build mode first (B)']);
+    p.close('builder');
+    p.toggle('keys');
+    expect(p.isOpen('keys')).toBe(true);
+    expect(p.escape()).toBe(true);
+    expect(p.isOpen('keys')).toBe(false);
+    expect((byId('keysBtn') as unknown as FakeEl).focused).toBe(true);
+    expect(log).toEqual(['open builder', 'close builder', 'open keys', 'close keys']);
   });
 
   it('a held Customize desk refuses another panel and a match, with a note', () => {

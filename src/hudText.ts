@@ -102,6 +102,16 @@ export function keysCardFirstTime(stored: string | null): boolean {
   return stored !== KEYS_SEEN_VALUE;
 }
 
+/**
+ * What the automatic first show does. The card is a side panel now, so showing it goes through the panel manager: in build mode
+ * (which holds the side slot) it would pop a refusal note nobody asked for, so it is skipped and the flag is not written: it shows
+ * on the next load outside build mode.
+ */
+export function keysCardFirstShow(stored: string | null, building: boolean): 'show' | 'skip' | 'seen' {
+  if (!keysCardFirstTime(stored)) return 'seen';
+  return building ? 'skip' : 'show';
+}
+
 /** One line of the keys card: the key or keys, and what they do. */
 export interface KeyRow {
   keys: string[];

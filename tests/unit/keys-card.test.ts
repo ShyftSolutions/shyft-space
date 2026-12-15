@@ -78,7 +78,7 @@ describe('the keys card in the page and in src/main.ts', () => {
   const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
   const main = read('src/main.ts');
   it('opens by itself once per browser: the flag is read and written through src/storage.ts', () => {
-    expect(main).toMatch(/keysCardFirstTime\(readLocal\(KEYS_SEEN_KEY\)\)/);
+    expect(main).toMatch(/keysCardFirstShow\(readLocal\(KEYS_SEEN_KEY\), builder\.active\)/);
     expect(main).toMatch(/writeLocal\(KEYS_SEEN_KEY, KEYS_SEEN_VALUE\)/);
   });
   it('shows it on the first welcome only (a reconnect does not open it again)', () => {
@@ -92,6 +92,7 @@ describe('the keys card in the page and in src/main.ts', () => {
   it('has a close button, opens with ? and closes with Esc', () => {
     expect(read('index.html')).toMatch(/id="keysClose"[^>]*aria-label="Close keys"/);
     expect(main).toMatch(/e\.key === '\?'/);
-    expect(main).toMatch(/e\.key === 'Escape' && !keysCard\.hidden/);
+    expect(main).toMatch(/hudPanels\.toggle\('keys'\)/);
+    expect(main).toMatch(/e\.key === 'Escape' && hudPanels\.escape\(\)/); // Esc closes it like any side panel and puts focus back on the Keys button
   });
 });

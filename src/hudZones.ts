@@ -17,7 +17,6 @@
 //   #chat            its height is the bottom-left reserve
 //   #jamCard         its height is a reserve; its class (the side) and `hidden` are watched as attributes
 //   bottom-centre    the health box sets the bottom reserve; the hint line under it is taken out again (the reserve always counts one line)
-//   bottom-right     the Build button and the help set the notices' floor
 //   #notices         its content height pushes the side panels up
 //   pills zone       its height (the pills are single-line, so it does not follow the width written to it) sets where row 2 starts;
 //                    what the pills say is watched by a mutation observer that only asks for a pass when their text or visibility changed
@@ -108,7 +107,7 @@ function pass() {
   const hintH = size(byId('hintLine')).height;
   const measured = {
     chatH: size(byId('chat')).height,
-    bottomRightH: size(zone('bottom-right')).height,
+    bottomRightH: 0, // the bottom-right column is gone (the Keys card is a side panel)
     // The cell without the hint line (the reserve counts that line itself, shown or not; its box is 0 high while no hint shows).
     bottomCentreH: Math.max(0, size(zone('bottom-centre')).height - (hintH > 0 ? hintH + HUD_GAP : 0)),
     noticesH: notices ? notices.scrollHeight : 0,
@@ -182,7 +181,7 @@ function pass() {
 export function initHudZones(d: HudZonesDeps) {
   deps = d;
   const ro = new ResizeObserver(() => scheduleHudLayout());
-  for (const e of [byId('placeChip'), byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), byId('pointingCue'), zone('bottom-centre'), zone('bottom-right'), byId('notices')]) {
+  for (const e of [byId('placeChip'), byId('people'), byId('viewToggle'), byId('chat'), byId('jamCard'), byId('pointingCue'), zone('bottom-centre'), byId('notices')]) {
     if (e) ro.observe(e);
   }
   for (const e of [zone('pills'), byId('callPanel')]) {

@@ -1,5 +1,5 @@
 // Who owns the page's shared spots (pure rules, no DOM; src/hudPanels.ts applies them).
-// Side slot: one panel at a time at the top right; opening one closes the other, like tabs.
+// Side slot: one panel at a time at the top right (Status, Admin, Arena, Pets, the Keys card, Customize desk, build mode); opening one closes the other, like tabs.
 // Customize desk and build mode hold the slot (unsaved edits), so other panels are refused
 // with a short note until they are closed. Centre slot: the newest dialog on top, the older
 // one hidden (not closed) until the newer one goes.
@@ -7,7 +7,7 @@
 /** The z-index scale in src/style.css (`--z-<name>`), lowest first. */
 export const Z_SCALE = ['world', 'overlay', 'side', 'centre', 'join', 'notice', 'full', 'tip'] as const;
 
-export type SideId = 'status' | 'admin' | 'arena' | 'pets' | 'deskLook' | 'builder';
+export type SideId = 'status' | 'admin' | 'arena' | 'pets' | 'keys' | 'deskLook' | 'builder';
 export type HeldId = 'deskLook' | 'builder';
 export type CentreId = 'deskCard' | 'shop' | 'board';
 
@@ -105,6 +105,7 @@ const OPENER: Record<SideId, string | null> = {
   admin: 'adminBtn',
   arena: 'arenaBtn',
   pets: 'petsBtn',
+  keys: 'keysBtn',
   builder: 'buildBtn',
   deskLook: null, // opened from the desk cue or the call panel, which may be gone by then
 };

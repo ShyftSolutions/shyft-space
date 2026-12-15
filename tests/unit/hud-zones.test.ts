@@ -112,7 +112,7 @@ describe('the hint line in src/main.ts and src/office-ui.ts', () => {
   });
   it('the three hints are one element each in #hintLine, in index.html', () => {
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-    const line = html.slice(html.indexOf('id="hintLine"'), html.indexOf('data-hud-zone="bottom-right"'));
+    const line = html.slice(html.indexOf('id="hintLine"'), html.indexOf('data-hud-zone="centre"'));
     for (const id of ['deskHint', 'deskCue', 'lockHint', 'invertLook']) expect(line, id).toContain(`id="${id}"`);
     expect(html.match(/id="lockHint"/g)).toHaveLength(1);
     expect(html.match(/id="deskCue"/g)).toHaveLength(1);

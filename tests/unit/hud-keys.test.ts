@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { keysCardFirstShow, KEYS_SEEN_VALUE } from '../../src/hudText';
 import { HUD_FOCUS_KINDS, keyTarget, viewSwitchKey, type HudFocus, type KeyContext } from '../../src/hudKeys';
 
 // The rule F1 (ui-redesign): who gets a key while a bar button, the place chip, the view switch, the small map or the people list has focus.
@@ -173,5 +174,43 @@ describe('src/main.ts asks keyTarget first', () => {
   });
   it('drops the focus of an overlay control when the mouse gets locked', () => {
     expect(main).toMatch(/pointerlockchange[\s\S]{0,200}dropHudFocus/);
+  });
+});
+
+// FC1.1: the Keys card is a side panel (src/hudSlots.ts `keys`), so its automatic first show goes through the panel manager (N1).
+describe('keysCardFirstShow: the automatic first show of the Keys card (Q9) in the side slot', () => {
+  it('shows it the first time in this browser (nothing stored, or storage blocked)', () => {
+    expect(keysCardFirstShow(null, false)).toBe('show');
+    expect(keysCardFirstShow('', false)).toBe('show');
+  });
+  it('never shows it again once it was seen', () => {
+    expect(keysCardFirstShow(KEYS_SEEN_VALUE, false)).toBe('seen');
+    expect(keysCardFirstShow(KEYS_SEEN_VALUE, true)).toBe('seen');
+  });
+  it('N1: in build mode it is skipped (no refusal note nobody asked for); the flag is not set, so it shows on the next load outside build', () => {
+    expect(keysCardFirstShow(null, true)).toBe('skip');
+  });
+});
+
+describe('src/main.ts and index.html: the Keys card in the side slot', () => {
+  const root = path.resolve(__dirname, '../..');
+  const main = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  it('#keysCard sits inside the side zone and the empty bottom-right zone is gone', () => {
+    const side = html.slice(html.indexOf('data-hud-zone="side"'));
+    const sideEnd = side.slice(0, side.indexOf('</div>\n      </div>'));
+    expect(sideEnd).toContain('id="keysCard"');
+    expect(html).not.toContain('data-hud-zone="bottom-right"');
+  });
+  it('setKeysCard goes through the panel manager, and the Keys panel is registered with it', () => {
+    expect(main).toMatch(/registerSide\('keys'/);
+    const fn = main.slice(main.indexOf('function setKeysCard'), main.indexOf('function setKeysCard') + 300);
+    expect(fn).toMatch(/hudPanels\.open\('keys'\)/);
+    expect(fn).toMatch(/hudPanels\.close\('keys'\)/);
+  });
+  it('the first show asks keysCardFirstShow with build mode, and writes the flag only when it showed (anything but show returns first)', () => {
+    const fn = main.slice(main.indexOf('function showKeysCardFirstTime'), main.indexOf('function showKeysCardFirstTime') + 700);
+    expect(fn).toMatch(/keysCardFirstShow\(readLocal\(KEYS_SEEN_KEY\), builder\.active\)/);
+    expect(fn).toMatch(/!== 'show'\) return;/);
   });
 });

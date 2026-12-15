@@ -34,6 +34,10 @@
           <div id="adminPanel" class="panel" hidden></div>
           <div id="arenaPanel" class="panel" hidden></div>
           <div id="petsPanel" class="panel" hidden></div>
+          <div id="keysCard" class="panel" role="region" aria-label="Keys" hidden>
+            <div class="kcHead"><b>Keys</b><button id="keysClose" type="button" aria-label="Close keys">&times;</button></div>
+            <dl id="keysRows"></dl>
+          </div>
           <div id="deskLookPanel" class="panel" hidden></div>
           <div id="builderPanel" class="panel" hidden></div>
         </div>
@@ -69,12 +73,6 @@
               <div title="Click to look around with the mouse">Click to look around with the mouse</div>
               <label id="invertLookLabel" class="invertLook"><input type="checkbox" id="invertLook" /> Invert mouse up/down</label>
             </div>
-          </div>
-        </div>
-        <div data-hud-zone="bottom-right">
-          <div id="keysCard" class="panel" role="region" aria-label="Keys" hidden>
-            <div class="kcHead"><b>Keys</b><button id="keysClose" type="button" aria-label="Close keys">&times;</button></div>
-            <dl id="keysRows"></dl>
           </div>
         </div>
       </div>
