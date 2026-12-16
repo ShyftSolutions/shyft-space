@@ -231,6 +231,55 @@ describe('files on start', () => {
   });
 });
 
+describe('damaged files on start', () => {
+  it('starts with a damaged file of every kind beside a real session: those are moved aside, the real one is back', async () => {
+    const [A] = await session([newMemberId()]);
+    const G = await join('Gus', null);
+    await enterRoom(G, ROOM2);
+    await advance(b, TIMINGS.JOIN_DWELL_MS);
+    await until(() => board(G)?.me === 'p2', 'Gus listed');
+    op(A, { op: 'samples' });
+    op(A, { op: 'newTag', name: 'Mine', color: 'pink' });
+    op(A, { op: 'start' });
+    await until(() => view(A)?.head.startedAt !== undefined, 'started');
+    op(A, { op: 'comment', task: queueOf(view(A))[0].id, text: 'kept' });
+    await until(() => A.all('pointingComment').length === 1, 'the comment');
+    clients.forEach((c) => c.close());
+    clients = [];
+    await b.server.close();
+
+    const id = fs.readdirSync(path.join(b.dataDir, 'pointing')).find((f) => f.endsWith('.json'))!.slice(0, -'.json'.length);
+    const real = JSON.parse(fs.readFileSync(fileOf(id), 'utf8'));
+    const lists = ['participants', 'tasks', 'comments', 'columns', 'tags'];
+    for (const list of lists) expect(real[list].length, list).toBeGreaterThan(0);
+    const damaged = lists.map((list, i) => {
+      const badId = `00000000-0000-4000-8000-00000000000${i}`;
+      // Newer than the real one, which would lose its room to them if they were loaded.
+      fs.writeFileSync(fileOf(badId), JSON.stringify({ ...real, id: badId, createdAt: real.createdAt + 1 + i, [list]: [...real[list], null] }));
+      return badId;
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    b = await bootPointing({ dataDir: b.dataDir, pointingClock: b.clock });
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+
+    const names = fs.readdirSync(path.join(b.dataDir, 'pointing'));
+    for (const badId of damaged) {
+      expect(fs.existsSync(fileOf(badId))).toBe(false);
+      expect(names).toContain(`${badId}.unreadable-${b.clock.now}.json`);
+      expect(lines.some((l) => l.includes(`Ignoring unreadable pointing session ${badId}.json`))).toBe(true);
+    }
+    const C = await join('Cy');
+    await enterRoom(C);
+    const back = view(C)!;
+    expect(back.head.id).toBe(id);
+    expect(back.tasks).toHaveLength(real.tasks.length);
+    expect(back.columns).toHaveLength(real.columns.length);
+    expect(back.tags.map((t) => t.name)).toContain('Mine');
+    expect(back.participants.map((p) => p.name)).toEqual(expect.arrayContaining(['Ana', 'Gus']));
+  });
+});
+
 describe('an empty room', () => {
   it('ends a started session after 15 min empty with its report kept, and drops a never-started one', async () => {
     const ids = [newMemberId()];

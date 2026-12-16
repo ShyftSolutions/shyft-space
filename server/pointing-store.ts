@@ -16,7 +16,13 @@ export interface PointingStoreOptions {
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** Enough of a session's shape to run it: anything else is moved aside rather than crash the engine later. */
+const isObjList = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isObj);
+
+/**
+ * Enough of a session's shape to run it: anything else is moved aside rather than crash the engine later. Of what is in
+ * the lists only what the rules cannot do without is asked for (a person's name, a task's id), so a session saved by an
+ * earlier version, with fields missing that came later, is never turned away.
+ */
 function looksLikeSession(v: Record<string, unknown>, fileId: string): v is Record<string, unknown> & PointingSession {
   return (
     v.v === 1 &&
@@ -30,7 +36,9 @@ function looksLikeSession(v: Record<string, unknown>, fileId: string): v is Reco
     isNum(v.next) &&
     (v.startedAt === undefined || isNum(v.startedAt)) &&
     (v.endedAt === undefined || isNum(v.endedAt)) &&
-    ['participants', 'tasks', 'columns', 'tags', 'comments'].every((k) => Array.isArray(v[k]))
+    ['participants', 'tasks', 'columns', 'tags', 'comments'].every((k) => isObjList(v[k])) &&
+    (v.participants as Record<string, unknown>[]).every((p) => typeof p.name === 'string') &&
+    (v.tasks as Record<string, unknown>[]).every((t) => typeof t.id === 'string')
   );
 }
 

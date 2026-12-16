@@ -55,7 +55,10 @@ export class CompanionBook {
     online: () => ReadonlySet<string>;
     onChange: () => void;
   }) {
-    for (const [id, r] of Object.entries(o.records ?? {})) this.records.set(id, r);
+    // A saved 0 is someone who was online at the last save. Nobody is online yet, so they count as last seen now: care from
+    // here on is kept for them, and their record can be dropped one day if they never come back.
+    const now = o.now();
+    for (const [id, r] of Object.entries(o.records ?? {})) this.records.set(id, r.lastSeen === 0 ? { ...r, lastSeen: now } : r);
   }
 
   persist(): Record<string, CompanionRecord> | undefined {
