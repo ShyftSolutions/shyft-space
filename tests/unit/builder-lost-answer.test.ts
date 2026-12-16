@@ -191,7 +191,7 @@ describe('Builder when a request gets no answer', () => {
     expect(f.said.at(-1)).toBe('Couldn’t remove that.');
   });
 
-  it('discard: the draft is kept and the person is told, because the server may still have it', async () => {
+  it('discard: with no answer the draft is kept and the person is told it may still be there', async () => {
     const f = make({ saveTimer: 7, dirty: true });
     fetchBy({ 'DELETE /api/draft': down });
     await run(f, 'discard');
@@ -200,6 +200,21 @@ describe('Builder when a request gets no answer', () => {
     fetchBy({ 'DELETE /api/draft': answers(204) });
     await run(f, 'discard');
     expect(f.calls).toContain('exit');
+  });
+
+  it.each([401, 409, 500, 503])('discard: an answer %i does not start over, and the unsaved edits are kept', async (status) => {
+    const f = make({ saveTimer: 7, dirty: true });
+    fetchBy({ 'DELETE /api/draft': answers(status, { error: 'no-session' }) });
+    await run(f, 'discard');
+    expect(f.said).toEqual(['No answer came back, so your draft may still be there. Try again in a moment.']);
+    expect(f.calls).toEqual(['scheduleSave']);
+  });
+
+  it('discard: 403 is the same as everywhere else: building is off', async () => {
+    const f: Fake = make({ buildingOff() { (f.calls as string[]).push('buildingOff'); } });
+    fetchBy({ 'DELETE /api/draft': answers(403, { error: 'building-off' }) });
+    await run(f, 'discard');
+    expect(f.calls).toEqual(['buildingOff']);
   });
 
   describe('a publish that got no answer is remembered until a publish settles it', () => {

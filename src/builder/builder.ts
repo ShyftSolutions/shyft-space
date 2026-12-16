@@ -433,8 +433,9 @@ export class Builder {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     const gone = await api('/api/draft', 'DELETE');
-    if (gone.status === 0) {
-      // No answer: the draft may or may not be gone, so nothing is started over; the edits that were waiting to be saved still are.
+    if (gone.status === 403) return this.buildingOff();
+    if (gone.status !== 204) {
+      // The server answers 204 for a discarded draft. No answer, or a refusal after a restart (401), says the draft may still be there: nothing is started over, and the edits that were waiting to be saved still are.
       if (this.dirty && !this.saveTimer) this.scheduleSave();
       return this.tell('No answer came back, so your draft may still be there. Try again in a moment.');
     }
