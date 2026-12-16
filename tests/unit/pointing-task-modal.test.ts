@@ -149,6 +149,16 @@ describe('the ticket details: how they look', () => {
     expect(close).toMatch(/border-radius:\s*50%/);
   });
 
+  it('the head shows the key in its own span and the title without it', () => {
+    expect(modal).toMatch(/setText\(this\.key, task\.key\)/);
+    expect(modal).toMatch(/setText\(this\.heading, task\.title\)/);
+    expect(modal).toMatch(/headText\.append\(this\.key, this\.heading\)/);
+  });
+
+  it('"Add tag" is a button with its class pbTagAdd', () => {
+    expect(readFileSync('src/pointing/tags.ts', 'utf8')).toMatch(/el\('button', 'pbTagAdd', 'Add tag'\)/);
+  });
+
   it('the sections are about 16 px apart, and the tag row and the New tag row are apart too', () => {
     expect(cssRule('#pointingBoard .pbModalBody')).toMatch(/gap:\s*16px/);
     expect(cssRule('#pointingBoard .pbTags')).toMatch(/flex-direction:\s*column/);

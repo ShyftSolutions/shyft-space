@@ -1048,6 +1048,7 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbInfo { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
 #pointingBoard .pbInfo svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #pointingBoard .pbInfo:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+#pointingBoard .pbCard.dimmed .pbInfo { color: var(--text); } /* the card is drawn at half opacity: the full text colour keeps the icon above 3:1 */
 #pointingBoard .pbCard.top .pbInfo { color: #fff; }
 #pointingBoard .pbCard.top .pbInfo:hover { background: rgba(255, 255, 255, 0.22); }
 #pointingBoard .pbCard.top:focus-visible, #pointingBoard .pbCard.top .pbInfo:focus-visible { outline-color: #fff; }

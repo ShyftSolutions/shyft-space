@@ -106,6 +106,19 @@ describe('the info button of a ticket (a quiet icon, not an italic letter in a d
     expect(info).toMatch(/background:\s*transparent/);
   });
 
+  it('on a dimmed queue card the i takes the full text colour: at the card\'s 0.5 opacity it is still at least 3:1', () => {
+    const dimmed = cssRule('#pointingBoard .pbCard.dimmed .pbInfo');
+    expect(dimmed).toMatch(/color:\s*var\(--text\)/);
+    expect(cssRule('#pointingBoard .pbCard.dimmed')).toMatch(/opacity:\s*0\.5/);
+    const hex = (c: number[]) => '#' + c.map((x) => Math.round(x).toString(16).padStart(2, '0')).join('');
+    const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const mix = (top: string, under: number[], a: number) => rgb(top).map((v, i) => v * a + under[i] * (1 - a));
+    const queue = mix('#ffffff', rgb(vars['--panel']), 0.04); // the queue box: 4% white over the board's --panel
+    const icon = hex(mix(vars['--text'], queue, 0.5));
+    const card = hex(mix(vars['--raise2'], queue, 0.5));
+    expect(contrast(icon, card)).toBeGreaterThanOrEqual(3);
+  });
+
   it('gets a soft round background on hover and a visible focus ring, on the blue top card too', () => {
     expect(cssRule('#pointingBoard .pbInfo:hover')).toMatch(/background:/);
     expect(onTop).toMatch(/color:/);

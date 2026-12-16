@@ -40,3 +40,20 @@ describe('the chat over the board (src/style.css)', () => {
     expect(css).not.toMatch(/#chat\[data-open="false"\][^{]*\{[^}]*z-index/);
   });
 });
+
+describe('src/main.ts wires the chat over the board', () => {
+  const main = readFileSync('src/main.ts', 'utf8');
+
+  it('the board\'s raised list names the chat box', () => {
+    expect(main).toMatch(/raised:\s*\(\)\s*=>\s*\(chatOpen \? \[chatBox\] : \[\]\)/);
+  });
+
+  it('setChatOpen tells the board the cover changed', () => {
+    const body = /function setChatOpen\([\s\S]*?\n\}\n/.exec(main)?.[0] ?? '';
+    expect(body).toMatch(/pointingBoard\.coverChanged\(\)/);
+  });
+
+  it('Esc with the chat open closes the chat first', () => {
+    expect(main).toMatch(/if \(step === 'chat'\) closeChat\(\)/);
+  });
+});
