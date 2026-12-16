@@ -27,9 +27,54 @@ export interface Problem {
   tiles: [number, number][];
 }
 
+/** The tiles of one room or pod, laid out once so it can be compared with others without going through its rectangles again. */
+interface Cover {
+  /** Per tile of the office: the first rectangle that covers it, or -1. */
+  first: Int32Array;
+  /** The covered tiles (y * w + x), by that rectangle and then row by row. */
+  order: number[];
+}
+
+function coverOf(rects: Rect[], w: number, h: number): Cover {
+  const first = new Int32Array(w * h).fill(-1);
+  const order: number[] = [];
+  // skip[k]: where to look for the next tile from k on that is not covered yet, so covered ones are not visited again.
+  const skip = Int32Array.from({ length: w * h + 1 }, (_, k) => k);
+  const free = (k: number) => {
+    while (skip[k] !== k) k = skip[k] = skip[skip[k]];
+    return k;
+  };
+  for (let i = 0; i < rects.length && order.length < w * h; i++) {
+    const [x0, y0, x1, y1] = rects[i];
+    for (let y = y0; y <= y1; y++) {
+      for (let k = free(y * w + x0); k <= y * w + x1; k = free(k)) {
+        first[k] = i;
+        order.push(k);
+        skip[k] = k + 1;
+      }
+    }
+  }
+  return { first, order };
+}
+
+/** The tiles both cover, in the order their rectangles meet: the first one's rectangles in turn, each against the second's. */
+function sharedTiles(a: Cover, b: Cover, tile: (k: number) => [number, number]): [number, number][] {
+  const both: number[] = [];
+  let sorted = true;
+  for (const k of a.order) {
+    if (b.first[k] < 0) continue;
+    const last = both.at(-1);
+    if (last !== undefined && a.first[last] === a.first[k] && b.first[last] > b.first[k]) sorted = false;
+    both.push(k);
+  }
+  if (!sorted) both.sort((j, k) => a.first[j] - a.first[k] || b.first[j] - b.first[k] || j - k);
+  return both.map(tile);
+}
+
 const overlap = (a: Rect, b: Rect) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
-function overlapTiles(a: Rect[], b: Rect[]): [number, number][] {
+/** The same answer for rectangles that may reach outside the office (only in a layout that was never parsed). */
+function sharedTilesAnywhere(a: Rect[], b: Rect[]): [number, number][] {
   const out = new Map<string, [number, number]>();
   for (const p of a) {
     for (const q of b) {
@@ -42,10 +87,36 @@ function overlapTiles(a: Rect[], b: Rect[]): [number, number][] {
   return [...out.values()];
 }
 
+/** Finds the tiles two rooms or pods of one layout share; each one's tiles are worked out once, however often it is asked about. */
+function overlapFinder(w: number, h: number): (a: Rect[], b: Rect[]) => [number, number][] {
+  const covers = new Map<Rect[], Cover | null>();
+  // One [x, y] per tile for all the answers: many big rooms on top of each other name the same tiles over and over.
+  const tiles: [number, number][] = [];
+  const tile = (k: number) => (tiles[k] ??= [k % w, Math.floor(k / w)]);
+  const within = (n: number, size: number) => Number.isInteger(n) && n >= 0 && n < size;
+  const cover = (rects: Rect[]): Cover | null => {
+    let c = covers.get(rects);
+    if (c === undefined) {
+      const fits = rects.every((r) => within(r[0], w) && within(r[1], h) && within(r[2], w) && within(r[3], h));
+      covers.set(rects, (c = fits ? coverOf(rects, w, h) : null));
+    }
+    return c;
+  };
+  return (a, b) => {
+    const ca = cover(a), cb = cover(b);
+    return ca && cb ? sharedTiles(ca, cb, tile) : sharedTilesAnywhere(a, b);
+  };
+}
+
 function rectTiles(rects: Rect[], limit = 400): [number, number][] {
   const out: [number, number][] = [];
   for (const [x0, y0, x1, y1] of rects) {
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (out.length < limit) out.push([x, y]);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (out.length >= limit) return out;
+        out.push([x, y]);
+      }
+    }
   }
   return out;
 }
@@ -95,6 +166,7 @@ export function checkLayout(layout: Layout, catalog: Catalog = currentCatalog(),
   }
 
   // Rooms and pods.
+  const overlapTiles = overlapFinder(w, h);
   for (let i = 0; i < layout.rooms.length; i++) {
     const a = layout.rooms[i];
     if (!a.name.trim()) problems.push({ code: 'bad-name', message: 'A room needs a name.', tiles: rectTiles(a.rects, 1) });
