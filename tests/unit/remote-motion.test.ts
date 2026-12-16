@@ -3,6 +3,8 @@ import { RUN_MULT, WALK_SPEED } from '../../shared/movement';
 import {
   DELAY_MS,
   HOLD_SPEED_MS,
+  MAX_AHEAD_MS,
+  MAX_SPEED,
   MOVING_SPEED,
   RING_SIZE,
   createMotion,
@@ -246,29 +248,66 @@ describe('remote-motion: starting after standing', () => {
 });
 
 describe('remote-motion: odd input', () => {
-  it('two samples with the same receive time: no NaN, the newer wins', () => {
+  it('two samples with the same receive time and the same place: no NaN, the newer wins', () => {
     const m = createMotion();
     pushSample(m, 500, 1, 1, 0, true);
-    pushSample(m, 500, 1.3, 1, 0, true);
+    pushSample(m, 500, 1, 1, 1, false);
+    expect(m.count).toBe(1);
     const o = out();
     for (const t of [0, 499, 500, 501, 1000]) {
       expect(sampleAt(m, t, o)).toBe(true);
       expect(Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.a) && Number.isFinite(o.speed)).toBe(true);
-      expect(o.x).toBeCloseTo(1.3);
+      expect(o.a).toBeCloseTo(1);
     }
-    pushSample(m, 600, 1.5, 1, 0, true);
-    pushSample(m, 600, 1.6, 1, 0, true);
-    sampleAt(m, 600, o);
-    expect(o.x).toBeCloseTo(1.6);
+    pushSample(m, 600, 1.3, 1, 0, true);
+    pushSample(m, 600, 1.3, 1, 0.5, true);
+    expect(m.count).toBe(2);
+    sampleAt(m, 700, o);
+    expect(o.x).toBeCloseTo(1.3);
+    expect(o.a).toBeCloseTo(0.5);
     expect(Number.isFinite(o.speed)).toBe(true);
   });
 
-  it('a burst of many samples at one receive time keeps the newest and stays finite', () => {
+  it('two samples with the same receive time and another place: both are walked through, ending at the newest', () => {
+    const m = createMotion();
+    pushSample(m, 500, 1, 1, 0, true);
+    pushSample(m, 500, 1.3, 1, 0, true);
+    expect(m.count).toBe(2);
+    const o = out();
+    let last = 0;
+    for (let t = 400; t <= 1000; t += 10) {
+      expect(sampleAt(m, t, o)).toBe(true);
+      expect(Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.a) && Number.isFinite(o.speed)).toBe(true);
+      expect(o.x).toBeGreaterThanOrEqual(last - 1e-9);
+      last = o.x;
+    }
+    expect(o.x).toBeCloseTo(1.3);
+    sampleAt(m, 516, o); // on the way from the first place to the second, not already at it
+    expect(o.x).toBeGreaterThan(1);
+    expect(o.x).toBeLessThan(1.3);
+  });
+
+  it('a burst of many samples at one receive time, each in another place, is walked through, finite, to the newest', () => {
     const m = createMotion();
     for (let i = 0; i < 20; i++) pushSample(m, 700, 1 + i * 0.1, 1, 0, true);
     const o = out();
-    sampleAt(m, 800, o);
+    let last = 0;
+    for (let t = 600; t <= 1500; t += 7) {
+      sampleAt(m, t, o);
+      expect(Number.isFinite(o.x) && Number.isFinite(o.speed)).toBe(true);
+      expect(o.x).toBeGreaterThanOrEqual(last - 1e-9);
+      last = o.x;
+    }
     expect(o.x).toBeCloseTo(2.9);
+  });
+
+  it('a burst of many samples at one receive time, all in one place, keeps the newest', () => {
+    const m = createMotion();
+    for (let i = 0; i < 20; i++) pushSample(m, 700, 2, 1, i * 0.1, true);
+    expect(m.count).toBe(1);
+    const o = out();
+    sampleAt(m, 800, o);
+    expect(o.a).toBeCloseTo(1.9);
     expect(Number.isFinite(o.speed)).toBe(true);
   });
 
@@ -310,15 +349,117 @@ describe('remote-motion: odd input', () => {
 });
 
 describe('remote-motion: the ring', () => {
-  it('holds 8 samples and drops the oldest', () => {
+  it('holds 16 samples and drops the oldest', () => {
     const m = createMotion();
-    expect(RING_SIZE).toBe(8);
-    for (let i = 0; i < 20; i++) pushSample(m, i * 66, 1 + i * 0.1, 1, 0, true);
+    expect(RING_SIZE).toBe(16);
+    for (let i = 0; i < 30; i++) pushSample(m, i * 66, 1 + i * 0.1, 1, 0, true);
     const o = out();
-    sampleAt(m, (20 - 8) * 66 - 500, o); // before the oldest kept sample: held at it
-    expect(o.x).toBeCloseTo(1 + 12 * 0.1);
-    sampleAt(m, 19 * 66, o);
-    expect(o.x).toBeCloseTo(2.9);
+    sampleAt(m, (30 - 16) * 66 - 500, o); // before the oldest kept sample: held at it
+    expect(o.x).toBeCloseTo(1 + 14 * 0.1);
+    sampleAt(m, 29 * 66, o);
+    expect(o.x).toBeCloseTo(3.9);
+  });
+
+  it('a bunch of places that arrive together is timed within MAX_AHEAD_MS, evenly, strictly increasing, each from the one before', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 12; i++) pushSample(m, 3000 + i * 0.1, 5 + i * 0.2, 5, 0, true);
+    const newest = (m.head + m.count - 1) % RING_SIZE;
+    expect(m.t[newest]).toBeLessThanOrEqual(3001.2 + MAX_AHEAD_MS + 1e-9);
+    for (let i = 1; i < m.count; i++) {
+      const a = (m.head + i - 1) % RING_SIZE, b = (m.head + i) % RING_SIZE;
+      expect(m.t[b]).toBeGreaterThan(m.t[a]);
+      expect(Number.isFinite(m.t[b])).toBe(true);
+      if (i > 2) expect(m.from[b]).toBe(m.t[a]); // the first one still ahead waits where it was until the bunch arrived
+    }
+    const o = out();
+    sampleAt(m, 3000, o);
+    expect(o.x).toBeLessThanOrEqual(5.2 + 1e-9); // no further than the first place of the bunch when it arrived
+    let last = o.x, fastest = 0;
+    for (let at = 3005; at <= 3300; at += 5) {
+      sampleAt(m, at, o);
+      fastest = Math.max(fastest, (o.x - last) / 5);
+      last = o.x;
+    }
+    expect(o.x).toBeCloseTo(7.4);
+    expect(fastest * 1000).toBeLessThan(2.4 / 0.25 * 1.2); // 2.4 tiles in 250 ms, one even speed
+  });
+
+  it('a bunch that holds a jump of more than 3 tiles: the place after the jump is timed at once and the person walks on', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 8; i++) pushSample(m, 3000, 5 + i * 0.2, 5, 0, true);
+    pushSample(m, 3000, 6.6 + 4, 5, 0, true); // a teleport
+    for (let i = 1; i <= 6; i++) pushSample(m, 3000, 10.6 + i * 0.2, 5, 0, true);
+    const newest = (m.head + m.count - 1) % RING_SIZE;
+    expect(m.t[newest]).toBeLessThanOrEqual(3000 + MAX_AHEAD_MS + 1e-9);
+    const o = out();
+    sampleAt(m, 3000, o);
+    const landed = o.x;
+    expect(landed).toBeCloseTo(10.6);
+    sampleAt(m, 3150, o);
+    expect(o.x).toBeGreaterThan(landed + 0.2); // not standing at the new place
+    sampleAt(m, 3000 + MAX_AHEAD_MS + 1, o);
+    expect(o.x).toBeCloseTo(11.8);
+  });
+
+  it('a bunch of uneven steps (running, then walking) is walked through at one even speed', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    let x = 5;
+    for (let i = 1; i <= 12; i++) {
+      x += i <= 6 ? 0.8 : 0.2;
+      pushSample(m, 3000 + i * 0.1, x, 5, 0, true);
+    }
+    const speeds: number[] = [];
+    for (let i = 2; i < m.count; i++) { // the places still ahead of the arrival of the last one
+      const s = (m.head + i) % RING_SIZE, p = (m.head + i - 1) % RING_SIZE;
+      expect(m.t[s]).toBeGreaterThan(3001.2);
+      speeds.push(Math.hypot(m.x[s] - m.x[p], m.y[s] - m.y[p]) / (m.t[s] - m.from[s]));
+    }
+    expect(speeds.length).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...speeds) / Math.min(...speeds)).toBeLessThan(1.25);
+  });
+
+  it('a place repeated a moment later inside a bunch that is re-timed keeps the times strictly increasing', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 8; i++) {
+      pushSample(m, 3000 + i * 0.4, 5 + i * 0.2, 5, 0, true);
+      if (i === 4) pushSample(m, 3000 + i * 0.4 + 0.2, 5 + i * 0.2, 5, 0, true); // the same place again 0.2 ms later
+    }
+    expect(m.count).toBe(10);
+    for (let i = 1; i < m.count; i++) {
+      const a = (m.head + i - 1) % RING_SIZE, b = (m.head + i) % RING_SIZE;
+      expect(m.t[b]).toBeGreaterThan(m.t[a]);
+    }
+    const newest = (m.head + m.count - 1) % RING_SIZE;
+    expect(m.t[newest]).toBeLessThanOrEqual(3004 + MAX_AHEAD_MS + 1e-9);
+  });
+
+  it('lastSpeed is the speed over the newest segment as it is timed after a bunch was re-timed', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 12; i++) pushSample(m, 3000 + i * 0.1, 5 + i * 0.2, 5, 0, true);
+    const newest = (m.head + m.count - 1) % RING_SIZE, before = (m.head + m.count - 2) % RING_SIZE;
+    const expected = Math.min(MAX_SPEED, (0.2 / (m.t[newest] - m.from[newest])) * 1000);
+    expect(m.from[newest]).toBe(m.t[before]);
+    expect(m.lastSpeed).toBeCloseTo(expected);
+    expect(m.lastSpeed).toBeGreaterThan(0);
+  });
+
+  it('a bunch too large for the ring to replay is forgotten: the newest place is shown at once', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= RING_SIZE + 1; i++) pushSample(m, 3000, 5 + i * 0.05, 5, 0, true);
+    const o = out();
+    sampleAt(m, 3000, o);
+    expect(o.x).toBeCloseTo(5 + (RING_SIZE + 1) * 0.05);
+    for (let t = 3000; t <= 3300; t += 10) {
+      sampleAt(m, t, o);
+      expect(Number.isFinite(o.x)).toBe(true);
+      expect(o.x).toBeCloseTo(5 + (RING_SIZE + 1) * 0.05);
+    }
   });
 
   it('reuses its storage: no new arrays or objects per sample', () => {
