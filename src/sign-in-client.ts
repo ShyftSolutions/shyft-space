@@ -198,7 +198,8 @@ export class SignInSession<C> {
 
   /**
    * Signs out of the office. On success (the server answered with a redirect): the session is over, the socket is stopped for good,
-   * the signed-out card is shown (devices off first), then the socket is dropped. On failure a notice says so and nothing else changes.
+   * the socket is dropped, then the signed-out card is shown (devices off first): the drop tells the page the connection is lost, and
+   * the card must come after that so nothing of it is left behind the card. On failure a notice says so and nothing else changes.
    * A second call while one runs gets the same promise.
    */
   signOut(): Promise<boolean> {
@@ -210,8 +211,8 @@ export class SignInSession<C> {
         this.over = true;
         clearInterval(this.timer);
         this.net?.stop();
-        this.deps.card(this.way.endCard('signed-out'), this.beforeCard);
         this.net?.drop();
+        this.deps.card(this.way.endCard('signed-out'), this.beforeCard);
       } else {
         this.deps.notice("Couldn't sign out. Check your connection and try again.", { key: 'sign-out-failed', ttlMs: 8_000 });
       }

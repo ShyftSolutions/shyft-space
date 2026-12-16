@@ -98,11 +98,14 @@ function build(answers: Probe[], other?: () => void) {
   const notices: { text: string; key: string }[] = [];
   const lines: (string | null)[] = [];
   const hooks: { onCard?: () => void } = {};
+  /** What the page was told, in order: the connection going and coming, and the card. */
+  const told: string[] = [];
   let i = 0;
   const deps: SignInDeps<Card> = {
     notice: (text, o) => void notices.push({ text, key: o.key }),
     card: (card, before) => {
       hooks.onCard?.();
+      told.push(`card ${card}`);
       cards.push({ card, before });
     },
     ask: async () => {
@@ -113,9 +116,9 @@ function build(answers: Probe[], other?: () => void) {
   const s = new SignInSession(deps, makeWay(other, lines));
   const before = vi.fn();
   const net = new Net({ random: () => 1 });
-  net.onStatus = () => {};
+  net.onStatus = (online) => void told.push(online ? 'online' : 'offline');
   s.attach(net, before);
-  return { s, net, asked, cards, notices, lines, before, hooks };
+  return { s, net, asked, cards, notices, lines, before, hooks, told };
 }
 
 /** Connected and open, as in a visit. */
@@ -297,16 +300,18 @@ describe('sign out (row 6)', () => {
     await expect(a).resolves.toBe(true);
   });
 
-  it('on success: session over, net stopped, the card with beforeCard, then the socket dropped, in that order', async () => {
+  it('on success: session over, net stopped, the socket dropped, then the card with beforeCard, in that order', async () => {
     const { s, net, cards, before, hooks } = await visit([IN()]);
     const stop = vi.spyOn(net, 'stop');
     const drop = vi.spyOn(net, 'drop');
     let verdictInCard: unknown;
     let stoppedInCard = false;
-    // the card is shown with the session already over (the close hook says stop) and the net already stopped
+    let droppedBeforeCard = -1;
+    // the card is shown with the session already over (the close hook says stop), the net already stopped and the socket already dropped
     hooks.onCard = () => {
       verdictInCard = net.onClose!({ code: 4401, opened: true });
       stoppedInCard = net.stopped;
+      droppedBeforeCard = drop.mock.calls.length;
     };
     const req = signOutRequest();
     const p = s.signOut();
@@ -315,9 +320,40 @@ describe('sign out (row 6)', () => {
     expect(cards).toEqual([{ card: 'signed-out', before }]);
     expect(verdictInCard).toBe('stop');
     expect(stoppedInCard).toBe(true);
+    expect(droppedBeforeCard).toBe(1);
     expect(stop).toHaveBeenCalledOnce();
     expect(drop).toHaveBeenCalledOnce();
     expect(stop.mock.invocationCallOrder[0]!).toBeLessThan(drop.mock.invocationCallOrder[0]!);
+  });
+
+  it('the server answers before the socket closes: the last thing the page was told is the card, not "offline", and the card shows once', async () => {
+    const { s, net, cards, told } = await visit([IN()]);
+    const req = signOutRequest();
+    const p = s.signOut();
+    req.settle('ok');
+    await expect(p).resolves.toBe(true);
+    last().closeWith(4401); // the browser's close event, one round trip after the answer
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    net.checkNow();
+    expect(told.at(-1)).toBe('card signed-out');
+    expect(told.filter((t) => t.startsWith('card'))).toHaveLength(1);
+    expect(cards.map((c) => c.card)).toEqual(['signed-out']);
+    expect(count()).toBe(1);
+  });
+
+  it('the socket closes (4401) before the server answers: the card is still the last thing the page was told, and shows once', async () => {
+    const { s, net, cards, told } = await visit([IN()]);
+    const req = signOutRequest();
+    const p = s.signOut();
+    last().closeWith(4401);
+    req.settle('ok');
+    await expect(p).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    net.checkNow();
+    expect(told.at(-1)).toBe('card signed-out');
+    expect(told.filter((t) => t.startsWith('card'))).toHaveLength(1);
+    expect(cards.map((c) => c.card)).toEqual(['signed-out']);
+    expect(count()).toBe(1);
   });
 
   it('the server closes with 4401 BEFORE it answers: the hook waits and does not ask /api/me; one card', async () => {
