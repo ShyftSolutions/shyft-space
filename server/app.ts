@@ -37,6 +37,7 @@ import { moveAllowed, type Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
 import { ShareRegistry } from './shares';
 import { OfficeState } from './office';
+import { loadQuake, quakeRoute } from './quake';
 import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
 import { StateStore, loadState, refuseNewerState } from './store';
 import { loadCharacter } from './characters';
@@ -55,6 +56,8 @@ export interface ServerOptions {
   /** Persistent state (desk claims etc). */
   dataDir?: string;
   spritesDir?: string;
+  /** The folder `npm run quake:setup` filled. Unset, missing or empty: the game is not installed. */
+  quakeDir?: string;
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
@@ -325,6 +328,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const iceList = () => (opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice);
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
+  const serveQuake = quakeRoute(opts.quakeDir ? loadQuake(opts.quakeDir) : null, opts.frameAncestors ?? []);
   const startedAt = Date.now();
   const logNames = opts.logNames ?? true;
   /** Set as the first step of close(): the office is stopping and takes no new work. */
@@ -405,6 +409,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
+    if (urlPath === '/quake' || urlPath.startsWith('/quake/')) return serveQuake(urlPath, req, res);
     if (urlPath.startsWith('/api/')) {
       // While stopping, reads still answer; a change would come after the last save and be lost.
       if (draining && req.method !== 'GET' && req.method !== 'HEAD') {

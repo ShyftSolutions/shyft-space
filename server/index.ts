@@ -50,6 +50,7 @@ try {
     distDir: path.join(root, 'dist'),
     dataDir: config.dataDir,
     spritesDir: config.spritesDir,
+    quakeDir: config.quakeDir,
     adminToken: config.adminToken,
     allowedOrigins: config.allowedOrigins,
     ice: config.ice,

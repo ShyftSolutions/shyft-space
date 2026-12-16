@@ -92,6 +92,7 @@ other than localhost the browser will not allow the camera, though chat and walk
   character, and their voice is separate from the rest of the office. Everyone else keeps working, and is never hit or
   told anything private; they see team rings, tracers and a banner. Admins can switch the Arena off in the Admin panel;
   while it's off, Start match and Join are gone for everyone and the Arena panel says so.
+- **Quake.** When an admin has set it up, the Arena panel has a **Play alone** button for the classic shooter, on your own: see [Quake](#quake).
 - **Jam rooms.** Walk into a Jam Room (the Kitchen is one) and music starts for everyone inside, in step with each other:
   an original generated "Office Lofi" station plays by default, with no audio files, and works offline. A **Now playing**
   card shows who is listening. To queue a song, **paste a link** into the card and press Enter: YouTube links work
@@ -141,6 +142,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Close the open panel | Esc (one at a time: Status, Pets, Arena or Admin, the Keys card, the people list or chat; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
 | Arena (in a match) | overview only: no moving or firing | click fires · B shop · hold K scoreboard |
+| Quake (played alone) | the game's own keys and mouse; Esc frees the mouse; Ctrl+Backspace goes back to the office (Ctrl+Delete on a Mac, the same key) | the same |
 
 With a bar button focused by Tab, Space and Enter press that button (they do not jump or open chat); walking, **M**, **C**, **G**, **V**
 and the other letter keys still work, and Esc puts the focus back in the game. Click a button with the mouse and the keys are the
@@ -148,6 +150,40 @@ game's again at once.
 
 Looking up and down is mouse only. "Invert mouse up/down" is in the "Click to look around" hint. The interface font (Inter) is
 bundled with the app, so the page asks no outside font service for anything.
+
+### Quake
+
+The Arena panel can also offer **Quake**: the classic shooter, played alone, with free levels from LibreQuake. Press **Play alone**
+and the game fills the window. Your call goes on while you play: people still hear you and you still hear them, and the strip
+along the top has your microphone and camera buttons. Nothing about playing is sent to the server or shown to anyone else. The
+button is there only when an admin of the server has set the game up, also while the Arena is switched off, and not while you are in
+a match (landing in one closes the game).
+
+- **Set it up** (whoever runs the server): `npm run quake:setup`. It downloads about 55 MB, checks every file against a
+  checksum, and puts them in `quake/` in the repository (git ignores it; `QUAKE_DIR` picks another folder). Run it again and it
+  says it is already set up and downloads nothing. The server reads the folder when it starts, so restart it afterwards; to
+  take the game away, remove the folder and restart. A browser downloads the files the first time someone plays and keeps them in its cache storage (a plain `http://` address has none, so there they are fetched each time).
+- **Nothing of the game is in this repository**, and none of it is id Software's data: the levels, models and sounds are
+  LibreQuake's, made from scratch. Quake is a trademark of id Software.
+- **Saves** (saved games and the game's settings) stay in the browser that made them. **Download saves** puts them in one file,
+  **Load saves** reads such a file back (all of it or none, after asking once) and starts the game again; use them to move
+  saves to another browser. The game's settings are kept when a level starts, a
+  save is loaded or you quit in the game's menu; a change made just before **Back to office** may be lost. If the browser keeps no database for the page, the game still plays and the saves last until you
+  close it.
+- **Going back:** the **Back to office** button, Ctrl+Backspace (Ctrl+Delete on a Mac, the same key), or quitting in the game.
+  The game is then removed, so its sound and processor use end. Esc frees the mouse and does nothing else to the office.
+- **Safety.** The game runs in a sandboxed frame with an origin of its own. It cannot read the office's storage or use the camera
+  and microphone. The frame's page rules stop it fetching anything, and the engine is started without WebRTC (the one thing those
+  rules do not cover). The frame could still try to go to another page (the engine has a command for it); the office then closes
+  the game, and what the game's page sends goes over a private line it is given with the start, which a page it is sent to does not
+  have, so nothing such a page says is kept. Only saved games (`fte/*.sav`) and the one settings file (`id1/fte.cfg`) are ever kept, never another command file. The page
+  carries its own script and the office hands it the engine, the files and the saves in one message, so it asks for nothing
+  after the page, and the office is told about each new save. The office page's own headers are unchanged; everything under
+  `/quake/` except `index.json` carries stricter ones.
+- **Credits and licences.** The engine is [FTEQW](https://github.com/fte-team/fteqw/tree/c781d13255ce72fcd24e47567244f970e1ba7c50) (GPL-2.0) and the game
+  data is [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/tree/v0.09-beta) (BSD-3-Clause; its game logic GPL-2.0). Both
+  are fetched by the setup and are not part of this repository. The **Credits** button in the game's strip shows them with
+  links to the exact source and the licence texts the server ships.
 
 ## Making your own characters
 
@@ -330,6 +366,7 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 | `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
 | `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
 | `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address |
+| `QUAKE_DIR` | The folder `npm run quake:setup` fills (default `quake/` in the repository; a relative value resolves against the folder the server is started from). Missing or empty = the game is not offered. Read when the server starts |
 | `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
@@ -356,6 +393,7 @@ docker run -d --name office -e DATA_DIR=/data -v office-data:/data -p 127.0.0.1:
 Then open `http://localhost:3390`. For a server of another architecture, build with `--platform linux/amd64`
 (the Dockerfile picks nothing itself, so a build uses the architecture of the machine it runs on).
 
+- **Quake in the image.** `--build-arg WITH_QUAKE=1` runs `npm run quake:setup` while building and puts the files in `/quake` (the image sets `QUAKE_DIR=/quake`). The default is `0`: the image downloads nothing and the game is not offered.
 - **Check it.** `npm run docker:smoke` builds the image, starts it, connects two players, claims a desk, stops and starts the
   container and checks the desk is still claimed, then removes everything it made. It publishes nothing but
   `127.0.0.1:3390` (`SMOKE_PORT` changes the port), or, with `SMOKE_NET=<a docker network>`, joins that network and publishes no

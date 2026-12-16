@@ -51,6 +51,9 @@ import { ArenaBoard } from './arena/board';
 import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
+import { QuakeAvailability } from './quake/files';
+import { officeKeysQuiet } from './quake/keys';
+import { QuakeView } from './quake/view';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
 import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
@@ -269,6 +272,7 @@ const arena = new ArenaClient({
   // A match is played in first person; this waits for the server to list us as a player, so a refused click changes nothing.
   // Our own screen share ends through the server's shareState (reason 'arena'), which is handled where shares are.
   onJoined: () => {
+    quakeView.close(); // a match takes the window
     if (mode !== '3d') setMode('3d');
   },
 });
@@ -286,6 +290,25 @@ const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
   },
   nameOf: nameOfPlayer,
   confirm: (text) => window.confirm(text),
+  quake: { installed: () => quakeAvail.installed, ask: () => void quakeAvail.ask(), play: () => quakeView.open() },
+});
+// Quake, played alone (src/quake): the Arena panel asks whether it is set up; opening it takes the window and the keys, and the office carries on underneath.
+const quakeAvail = new QuakeAvailability(() => arenaPanel.update());
+const quakeView = new QuakeView({
+  host: $('quake'),
+  availability: quakeAvail,
+  mic: micBtn,
+  cam: camBtn,
+  toggleDevice: (which) => toggleDevice(which),
+  confirm: (text) => window.confirm(text),
+  prepare: () => {
+    keys.clear();
+    arenaBoard.setHeld(false);
+    stopWalk('stop');
+    document.exitPointerLock();
+    arenaPanel.close();
+  },
+  afterClose: () => $('arenaBtn').focus(),
 });
 const BAR_BUTTON_IDS: readonly BarButtonId[] = [
   'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'buildBtn', 'adminBtn', 'keysBtn',
@@ -431,7 +454,7 @@ function closeTopRightPanel(): boolean {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (studio.isOpen) return; // the studio handles its own keys
+  if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return; // the studio and the Quake layer handle their own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
     if (e.key === 'Escape') closeChat();
@@ -2387,7 +2410,7 @@ async function start() {
   };
   initStatus({
     send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
-    name: () => me.name, avatar: () => me.avatar.frames.down[0],
+    name: () => me.name, avatar: () => me.avatar.frames.down[0], keysQuiet: () => quakeView.isOpen,
   });
   initOfficeUi({
     send: (m) => net.send(m),
@@ -2413,7 +2436,7 @@ async function start() {
     last = now;
     const t0 = perf ? performance.now() : 0;
     update(dt);
-    render(now);
+    if (!quakeView.isOpen) render(now); // under the Quake layer nothing shows; update() goes on, so the call, hearing and people do too
     if (perf && sinceLast < 1000) perf.frame(sinceLast, performance.now() - t0, links.length > 0, now);
     if ((hudTimer += dt) > 0.25) {
       hudTimer = 0;

@@ -12,12 +12,19 @@ export class ArenaPanel {
     private panel: HTMLElement,
     private banner: HTMLElement,
     private arena: ArenaClient,
-    private deps: { send: (m: ClientMsg) => void; nameOf: (id: string) => string; confirm: (text: string) => boolean },
+    private deps: {
+      send: (m: ClientMsg) => void;
+      nameOf: (id: string) => string;
+      confirm: (text: string) => boolean;
+      /** Quake, played alone: whether it is set up here, asking again, and starting it. */
+      quake: { installed: () => boolean; ask: () => void; play: () => void };
+    },
   ) {
     // The panel shares the top-right spot (src/hudPanels.ts), which owns whether it is open: update() never re-shows it on its own.
     hudPanels.registerSide('arena', {
       open: () => {
         this.key = '';
+        this.deps.quake.ask(); // answered a moment later: update() then shows the Quake part
         this.update();
       },
       close: () => {
@@ -62,6 +69,7 @@ export class ArenaPanel {
       playerCount: a.playerCount,
       maxPlayers: MAX_PLAYERS,
       minPlayers: MIN_PLAYERS,
+      quakeInstalled: this.deps.quake.installed(),
     });
 
     // Everyone not in the match sees a banner while one runs.
@@ -87,7 +95,7 @@ export class ArenaPanel {
 
     this.panel.hidden = !this.open;
     if (!this.open) return;
-    const key = JSON.stringify([m && [m.phase, m.host, m.teams, m.wins, m.round], a.inMatch(), a.enabled]);
+    const key = JSON.stringify([m && [m.phase, m.host, m.teams, m.wins, m.round], a.inMatch(), a.enabled, plan.quake !== null]); // the Quake part comes and goes without the match changing
     if (key === this.key) return;
     this.key = key;
     this.panel.replaceChildren();
@@ -115,6 +123,17 @@ export class ArenaPanel {
         line.textContent = `${TEAM_NAME[team]}: ${ids.map((id) => this.deps.nameOf(id) + (id === m.host ? ' (host)' : '')).join(', ') || 'no one yet'}`;
         this.panel.append(line);
       }
+    }
+    if (plan.quake) {
+      const section = Object.assign(document.createElement('div'), { className: 'arenaQuake' });
+      const b = Object.assign(document.createElement('button'), { textContent: plan.quake.button, type: 'button' });
+      b.onclick = () => this.deps.quake.play();
+      section.append(
+        Object.assign(document.createElement('div'), { className: 'head', textContent: plan.quake.head }),
+        Object.assign(document.createElement('div'), { className: 'sys', textContent: plan.quake.note }),
+        b,
+      );
+      this.panel.append(section);
     }
   }
 }

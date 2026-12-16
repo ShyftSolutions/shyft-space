@@ -320,6 +320,11 @@ async function run() {
     return have.join(' ');
   });
 
+  await step('the page that runs Quake is in the image (its files only with WITH_QUAKE=1)', async () => {
+    const r = await docker(['exec', a, 'sh', '-c', 'test -f /app/server/quake-frame/play.html && test -f /app/server/quake-frame/play.js']);
+    must(r.code === 0, 'server/quake-frame/play.html or play.js is missing');
+  });
+
   const idA = crypto.randomUUID();
   const idB = crypto.randomUUID();
   let ca: Client | undefined;

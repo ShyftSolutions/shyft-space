@@ -19,6 +19,8 @@ export interface Config {
   dataDir: string;
   /** SPRITES_DIR: the sprite folder (`<root>/sprites` by default). */
   spritesDir: string;
+  /** QUAKE_DIR: the folder `npm run quake:setup` fills (`<root>/quake` by default); missing or empty = not installed. */
+  quakeDir: string;
   /** PUBLIC_URL, normalised: the address people open the office at. */
   publicUrl?: string;
   /** The origin of PUBLIC_URL; also in `allowedOrigins`. */
@@ -85,6 +87,10 @@ export function readConfig(env: Record<string, string | undefined>, root: string
     }
     if (!isDir) errors.push(`SPRITES_DIR must be an existing folder, not ${JSON.stringify(spritesText)}`);
   }
+
+  // Not checked here: the game is optional, so a missing folder is never a reason not to start.
+  const quakeText = set('QUAKE_DIR');
+  const quakeDir = quakeText === undefined ? path.join(root, 'quake') : path.resolve(quakeText);
 
   let publicUrl: string | undefined;
   let publicOrigin: string | undefined;
@@ -205,6 +211,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       port,
       dataDir,
       spritesDir,
+      quakeDir,
       publicUrl,
       publicOrigin,
       trustProxy: trust.ok ? trust.trust : null,

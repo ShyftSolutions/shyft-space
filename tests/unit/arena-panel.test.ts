@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_PLAYERS, MIN_PLAYERS } from '../../shared/arena';
-import { ARENA_OFF_TEXT, arenaPanelPlan, nextEnabled, type ArenaPanelInput } from '../../src/arena/panel-plan';
+import { ARENA_OFF_TEXT, QUAKE_BUTTON, QUAKE_NOTE, arenaPanelPlan, nextEnabled, type ArenaPanelInput } from '../../src/arena/panel-plan';
 
 const SCORE = 'Blue 1 – 0 Orange';
 const lobby = { phase: 'lobby' as const, host: 'me', round: 0, score: SCORE };
@@ -104,5 +104,37 @@ describe('nextEnabled', () => {
   it('takes the value when the message carries one', () => {
     expect(nextEnabled(false, { enabled: true })).toBe(true);
     expect(nextEnabled(true, { enabled: false })).toBe(false);
+  });
+});
+
+describe('the Quake part of the panel', () => {
+  const quake = { head: 'Quake', note: QUAKE_NOTE, button: QUAKE_BUTTON };
+
+  it('has the words it should', () => {
+    expect(QUAKE_NOTE).toBe('The classic shooter, on your own. Free levels from LibreQuake. Your call goes on while you play.');
+    expect(QUAKE_BUTTON).toBe('Play alone');
+  });
+
+  it('is not there unless Quake is set up', () => {
+    expect(arenaPanelPlan(base()).quake).toBeNull();
+    expect(arenaPanelPlan(base({ quakeInstalled: false })).quake).toBeNull();
+  });
+
+  it('is there when set up: with no match, with one running, and with the Arena switched off', () => {
+    expect(arenaPanelPlan(base({ quakeInstalled: true })).quake).toEqual(quake);
+    expect(arenaPanelPlan(base({ quakeInstalled: true, match: { ...lobby, host: 'x' }, playerCount: 3 })).quake).toEqual(quake);
+    const off = arenaPanelPlan(base({ quakeInstalled: true, enabled: false }));
+    expect(off.quake).toEqual(quake);
+    expect(off.notes).toEqual([ARENA_OFF_TEXT]);
+  });
+
+  it('is not there while you are in a match', () => {
+    expect(arenaPanelPlan(base({ quakeInstalled: true, match: lobby, inMatch: true, isHost: true, playerCount: 4 })).quake).toBeNull();
+  });
+
+  it('leaves the match part as it was', () => {
+    const { quake: _q, ...withQuake } = arenaPanelPlan(base({ quakeInstalled: true }));
+    const { quake: _n, ...without } = arenaPanelPlan(base());
+    expect(withQuake).toEqual(without);
   });
 });

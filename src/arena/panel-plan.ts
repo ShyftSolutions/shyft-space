@@ -4,6 +4,10 @@ import type { ClientMsg, Phase } from '../../shared/protocol';
 export const ARENA_OFF_TEXT = 'An admin has switched the Arena off.';
 export const ARENA_INTRO_TEXT = 'Two teams, rounds, a shop between them. Everyone else in the office is left alone.';
 
+export const QUAKE_HEAD = 'Quake';
+export const QUAKE_NOTE = 'The classic shooter, on your own. Free levels from LibreQuake. Your call goes on while you play.';
+export const QUAKE_BUTTON = 'Play alone';
+
 type Op = Extract<ClientMsg, { t: 'arena' }>['op'];
 
 export interface ArenaPanelInput {
@@ -16,6 +20,8 @@ export interface ArenaPanelInput {
   playerCount: number;
   maxPlayers: number;
   minPlayers: number;
+  /** Quake is set up on this server (/quake/index.json said so). Left out = not. */
+  quakeInstalled?: boolean;
 }
 
 export interface ArenaPanelButton {
@@ -35,9 +41,17 @@ export interface ArenaPanelPlan {
   showTeams: boolean;
   /** The banner's Join button for people watching a match. */
   bannerJoin: boolean;
+  /** The Quake part under the match part, or null when it is not shown. */
+  quake: { head: string; note: string; button: string } | null;
 }
 
+/** The Arena panel's lines and buttons. The Quake part is separate from the Arena switch and the match: it shows when installed and you are not in a match. */
 export function arenaPanelPlan(i: ArenaPanelInput): ArenaPanelPlan {
+  const plan = matchPlan(i);
+  return { ...plan, quake: i.quakeInstalled && !i.inMatch ? { head: QUAKE_HEAD, note: QUAKE_NOTE, button: QUAKE_BUTTON } : null };
+}
+
+function matchPlan(i: ArenaPanelInput): Omit<ArenaPanelPlan, 'quake'> {
   const full = i.playerCount >= i.maxPlayers;
   const m = i.match;
   const bannerJoin = !!m && !i.inMatch && i.enabled && !full;
