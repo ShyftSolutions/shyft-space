@@ -201,17 +201,21 @@ export interface ShareUnavailableInput {
   shares: number;
   /** You are playing in an arena match. */
   inMatch: boolean;
+  /** Your status keeps devices off: Do Not Disturb, or one of the away ones. Null when it does not. */
+  statusOff: 'dnd' | 'away' | null;
 }
 
 /**
  * Why the Share screen button is greyed (its tip), or null when it can start a share. Alone on the open floor there is nothing to share
  * with; alone at your desk or in a meeting room the call panel shows, the server accepts the share and the others see it when they arrive.
- * A match wins over every other reason.
+ * A match wins over every other reason; then https, the browser, and a status that keeps devices off.
  */
 export function shareUnavailable(i: ShareUnavailableInput): string | null {
   if (i.inMatch) return 'Not during a match';
   if (!i.secure) return 'Screen sharing needs a secure (https) address';
   if (!i.canCapture) return "Your browser can't share screens";
+  if (i.statusOff === 'dnd') return 'Screen sharing is off in Do Not Disturb';
+  if (i.statusOff === 'away') return "Screen sharing is off while you're away";
   if (!i.inConversation && !i.atDeskOrRoom) return 'Walk up to someone to share';
   if (i.shares >= 3) return MAX_SHARES_NOTE;
   return null;

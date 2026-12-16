@@ -1023,6 +1023,7 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   refreshStatusUi();
   lastPeopleKey = ''; // redraw the list with the new dot
   renderPeople();
+  refreshShare(); // the Share screen button greys (or comes back) with the status
 }
 
 let speakingSent = false;
@@ -1274,6 +1275,7 @@ const SHARE_ENDED: Record<string, string> = {
   dnd: 'Screen sharing stopped: Do Not Disturb is on.',
   full: '3 people are already sharing here.',
   arena: 'Screen sharing is closed during a match.',
+  status: "Screen sharing stopped because you're away.",
 };
 
 /** The Share screen button, the banner and the viewers' stage, as of now. */
@@ -1288,6 +1290,7 @@ function refreshShare() {
       atDeskOrRoom: !!deskView || !!roomView,
       shares: shares.length,
       inMatch: arena.inMatch(),
+      statusOff: devicesOff(me.status) ? (me.status.kind === 'dnd' ? 'dnd' : 'away') : null,
     });
     if (why) control = { unavailable: why };
   }
