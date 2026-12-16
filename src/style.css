@@ -1035,15 +1035,19 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbCard.dimmed { opacity: 0.5; }
 #pointingBoard .pbCard.last { outline: 2px dashed var(--muted); outline-offset: 0; }
 #pointingBoard .pbCard:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
-#pointingBoard .pbCard.top:focus-visible { outline-color: var(--text); }
 #pointingBoard .pbCard.pending { opacity: 0.75; }
 #pointingBoard .pbCard.dragging { opacity: 0.35; }
 #pointingBoard .pbGhost { position: fixed; z-index: var(--z-centre); margin: 0; pointer-events: none; opacity: 0.92; box-shadow: var(--shadow); }
-#pointingBoard .pbCardHead { display: flex; align-items: center; gap: 6px; }
+#pointingBoard .pbCardHead { display: flex; align-items: center; gap: 6px; min-height: 24px; }
 #pointingBoard .pbKey { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#pointingBoard .pbTop { font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: var(--radius-pill); background: var(--ink); color: var(--accent-soft); }
-#pointingBoard .pbInfo { flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 12px; font-style: italic; line-height: 1; }
-#pointingBoard .pbCard.top .pbInfo { background: rgba(0, 0, 0, 0.25); color: #fff; }
+#pointingBoard .pbTop { display: inline-flex; align-items: center; height: 20px; font-size: 11px; font-weight: 800; padding: 0 8px; border-radius: var(--radius-pill); background: var(--ink); color: var(--accent-soft); }
+/* The details button: the bar's stroke icon in a 24 px round target, quiet at rest, a soft round background on hover. */
+#pointingBoard .pbInfo { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+#pointingBoard .pbInfo svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#pointingBoard .pbInfo:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+#pointingBoard .pbCard.top .pbInfo { color: #fff; }
+#pointingBoard .pbCard.top .pbInfo:hover { background: rgba(255, 255, 255, 0.22); }
+#pointingBoard .pbCard.top:focus-visible, #pointingBoard .pbCard.top .pbInfo:focus-visible { outline-color: #fff; }
 #pointingBoard .pbCardTitle { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #pointingBoard .pbCardFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11px; }
 #pointingBoard .pbCardFoot:empty { display: none; }

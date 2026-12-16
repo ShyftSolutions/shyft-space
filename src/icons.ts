@@ -26,6 +26,7 @@ const ICONS = {
   people: `<svg ${ATTRS}><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6"/></svg>`,
   admin: `<svg ${ATTRS}><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>`,
   leave: `<svg ${ATTRS}><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>`,
+  info: `<svg ${ATTRS}><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>`,
   lock: `<svg ${ATTRS}><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`,
 } as const;
 
