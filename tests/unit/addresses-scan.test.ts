@@ -81,9 +81,18 @@ describe('every address goes through at()', () => {
 });
 
 describe('the sign-in question', () => {
-  it('is asked only from portal-client.ts, which runs only behind a portal', () => {
+  it('is asked only from sign-in-client.ts', () => {
     const where = all.filter((f) => f.lines.some((l) => l.includes('/api/me'))).map((f) => f.name);
-    expect(where).toEqual(['portal-client.ts']);
+    expect(where).toEqual(['sign-in-client.ts']);
+  });
+
+  it('is used only by the two ways to sign in, and each opens a session only when the page says so', () => {
+    const users = all.filter((f) => f.lines.some((l) => /from '\.{1,2}\/(?:.*\/)?sign-in-client'/.test(l))).map((f) => f.name);
+    expect(users.sort()).toEqual(['oidc-client.ts', 'portal-client.ts']);
+    const text = (name: string) => all.find((f) => f.name === name)!.lines.join('\n');
+    expect(text('portal-client.ts')).toMatch(/behindPortal: boolean = portal\)[^{]*\{\s*return behindPortal \? new PortalSession\(deps\) : null;/);
+    expect(text('oidc-client.ts')).toMatch(/atProvider: boolean = oidc\)[^{]*\{\s*return atProvider \? new OidcSession\(deps\) : null;/);
+    for (const f of all) for (const l of f.lines) expect(/new (?:Portal|Oidc|SignIn)Session\b/.test(l) && !/\? new \w+\(deps\) : null;/.test(l), `${f.name}: ${l.trim()}`).toBe(false);
   });
 });
 

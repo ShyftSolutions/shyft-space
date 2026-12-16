@@ -7,8 +7,6 @@ import { readLocal, writeLocal } from './storage';
 
 /** A picture that failed asks the office at most this often. */
 const ASK_EVERY_MS = 60_000;
-/** The page asks about a file that is behind the sign-in: `/api/me` says 401 from 12 hours on, while pictures still load. */
-const QUESTION = '/sprites/index.json';
 
 /** What the page does when the sign-in has run out, and when it is back. */
 export interface Watch {
@@ -29,9 +27,10 @@ let asking = false;
 /** The running question was asked because the tab was shown: its "signed out" brings the notice back, though one is already up. */
 let again = false;
 
+/** Asks for a file that is behind the sign-in: `/api/me` says 401 from 12 hours on, while pictures still load. */
 async function askOffice(): Promise<{ status: number; body: unknown } | null> {
   try {
-    const res = await fetch(at(QUESTION), { cache: 'no-store', redirect: 'manual' });
+    const res = await fetch(at('/sprites/index.json'), { cache: 'no-store', redirect: 'manual' });
     let body: unknown;
     if (res.status === 401) {
       try {
