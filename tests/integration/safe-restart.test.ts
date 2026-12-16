@@ -41,6 +41,7 @@ const publish = (c: TestClient, baseRev: number, layout: Layout) => api(server!.
 const saveDraft = (c: TestClient, baseRev: number, layout: Layout) => api(server!.port, c, 'PUT', '/api/draft', { baseRev, layout });
 const saveItem = (c: TestClient, def: ItemDefinition, id?: string) => api(server!.port, c, 'POST', '/api/items', { ...(id ? { id } : {}), def });
 const setAside = () => fs.readdirSync(dataDir).filter((n) => n.startsWith('layout.json.broken-'));
+const keptVersions = () => fs.readdirSync(path.join(dataDir, 'items')).filter((n) => n.includes('@'));
 const renamed = (l: Layout, id: string, name: string): Layout => {
   const c = cloneLayout(l);
   c.rooms.find((r) => r.id === id)!.name = name;
@@ -135,5 +136,45 @@ describe('a copy at the edge, pinned to the smaller version of its item', () => 
     const now = (await current(b)).layout;
     expect(now.rooms.filter((r) => ['kitchen', 'library'].includes(r.id)).map((r) => r.name).sort()).toEqual(['Books', 'Cafe']);
     expect(copyIn(now)).toMatchObject({ v: 1 });
+  });
+});
+
+describe('an office nobody could edit is not published', () => {
+  it.each(['floor', 'floorart'] as const)('refuses an older version holding a copy whose item version is gone (%s)', async (kind) => {
+    const a = await join('Ana');
+    await placeThenEnlarge(a, {}, kind);
+    const withCopy = await current(a);
+    expect(keptVersions()).toHaveLength(1);
+    const without = cloneLayout(withCopy.layout);
+    without.objects = without.objects.filter((o) => o.id !== 's1');
+    expect((await publish(a, withCopy.rev, without)).status).toBe(200);
+    expect(keptVersions()).toEqual([]); // nothing in the office is pinned to it any more
+
+    const older = (await api(server!.port, a, 'GET', `/api/layout?rev=${withCopy.rev}`)).body.layout as Layout;
+    expect(copyIn(older)).toMatchObject({ v: 1 });
+    expect(await publish(a, withCopy.rev + 1, older)).toMatchObject({ status: 400, body: { error: 'bad-layout', details: ['object-outside: s1'] } });
+
+    await restart();
+    const b = await join('Ben');
+    const now = await current(b);
+    expect(now.rev).toBe(withCopy.rev + 1);
+    expect((await publish(b, now.rev, renamed(now.layout, 'kitchen', 'Cafe'))).status).toBe(200);
+  });
+
+  it('keeps the size of a copy that was sent with the version its item had at the time', async () => {
+    const a = await join('Ana');
+    await placeThenEnlarge(a, { v: 1 }); // expects the copy to be pinned when the item grows
+    expect(keptVersions()).toHaveLength(1);
+    const now = await current(a);
+    expect(copyIn(now.layout)).toMatchObject({ x: 38, y: 10, v: 1 });
+    expect((await publish(a, now.rev, renamed(now.layout, 'kitchen', 'Cafe'))).status).toBe(200);
+
+    await restart();
+    const b = await join('Ben');
+    const after = await current(b);
+    expect(after.rev).toBe(now.rev + 1);
+    expect(copyIn(after.layout)).toMatchObject({ x: 38, y: 10, v: 1 });
+    expect((await publish(b, after.rev, renamed(after.layout, 'library', 'Books'))).status).toBe(200);
+    expect(setAside()).toEqual([]);
   });
 });

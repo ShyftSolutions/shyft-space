@@ -955,6 +955,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   function applyPublish(layout: import('../shared/layout').Layout, by: import('./layout-store').Publisher) {
     const rev = layouts.publish(layout, by);
     items.prune(pinnedVersions(rev.layout)); // an older version nobody is pinned to any more is not kept
+    setStudioItems(items.records(), items.olderRecords()); // and no longer known: a layout pinned to it would not fit after a restart
     setWorld(compileWorld(rev.layout, currentCatalog()));
     // Desks that are gone lose their claim; each holder hears about it, now if online, otherwise on their next join.
     for (const { memberId, deskId } of office.reconcile().released) {
