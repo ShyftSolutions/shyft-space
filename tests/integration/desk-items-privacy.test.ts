@@ -1,9 +1,13 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunningServer } from '../../server/app';
+import { setStudioItems } from '../../shared/catalog';
 import { defaultLayout } from '../../shared/default-layout';
 import { cloneLayout, type Layout } from '../../shared/layout';
 import { compileDefault, setWorld } from '../../shared/map';
-import { itemDef, withItems } from '../unit/fixtures/items';
+import { itemDef } from '../unit/fixtures/items';
 import { api, connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
 
 // Constitution III: things on a desk change nothing about who owns it, who may enter it, or who can hear it.
@@ -17,7 +21,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const CHAT_PACE_MS = 210;
 
 let server: RunningServer;
-let restore: () => void;
+let dataDir: string;
 let clients: TestClient[] = [];
 const join = async (name: string, at: { x: number; y: number }, memberId = newMemberId()) => {
   const c = await connectClient(server.port, name, { memberId });
@@ -34,20 +38,25 @@ function furnished(): Layout {
   return l;
 }
 
+/** Puts an item in the office's data folder, as the studio saves it. */
+const storeItem = (id: string, def: ReturnType<typeof itemDef>) => {
+  fs.mkdirSync(path.join(dataDir, 'items'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'items', `${id}.json`), JSON.stringify({ id, def, by: { name: 'Tester' }, version: 1, at: 1, owner: newMemberId() }));
+};
+
 beforeEach(async () => {
-  server = await startTestServer({ publishCooldownMs: 0, draftCooldownMs: 0 });
-  // The server resets the catalog to what it has stored (nothing); these test items live only in this process.
-  restore = withItems([
-    { id: 'lamp', def: itemDef('deskitem', { name: 'Lamp' }) },
-    { id: 'poster', def: itemDef('wall', { name: 'Poster' }) },
-  ]);
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-desk-items-'));
+  storeItem('lamp', itemDef('deskitem', { name: 'Lamp' }));
+  storeItem('poster', itemDef('wall', { name: 'Poster' }));
+  server = await startTestServer({ dataDir, publishCooldownMs: 0, draftCooldownMs: 0 });
 });
 afterEach(async () => {
   clients.forEach((c) => c.close());
   clients = [];
   await server.close();
-  restore();
+  setStudioItems([]);
   setWorld(compileDefault());
+  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 describe('a desk with things on it', () => {
