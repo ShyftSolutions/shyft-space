@@ -32,7 +32,6 @@ const box = new FakeEl();
 let ui: typeof import('../../src/office-ui');
 
 const keys = () => box.children.map((c) => c.dataset.key);
-const texts = () => box.children.map((c) => c.children[0]?.textContent);
 
 beforeAll(async () => {
   vi.stubGlobal('document', {
