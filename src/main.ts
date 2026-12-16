@@ -26,6 +26,7 @@ import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } fr
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
 import { RejoinQuiet } from './rejoin';
+import { ConnectionNews } from './connection-news';
 import { session } from './session';
 import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
@@ -356,11 +357,8 @@ let dpr = window.devicePixelRatio || 1;
 /** Device pixels per art pixel: always a whole number (see scale.ts). */
 let zoom = defaultZoom(dpr);
 let online = false;
-/** Set once the first connection opens, so a first visit shows no connection notice. */
-let hadBeenOnline = false;
-/** True from the loss until the connection is back (failed retries report the loss again). */
-let connectionLost = false;
 const rejoinQuiet = new RejoinQuiet();
+const connectionNews = new ConnectionNews({ notice, dropNotice, line: systemLine });
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
@@ -1068,7 +1066,7 @@ function switchEverythingOff() {
   if (wantMic) toggleDevice('mic');
   if (wantCam) toggleDevice('cam');
   if (shareStatus === 'sharing') toggleShare();
-  dropNotice('conn'); // it says "Reconnecting…", and the page no longer does
+  connectionNews.signInEnded(); // "Reconnecting…" and "Connection lost" are not true any more: the page no longer reconnects
 }
 
 /** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
@@ -1716,8 +1714,10 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
   appendLine(line, id === me.id ? 'own' : 'person');
 }
 
-function systemLine(text: string) {
-  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
+function systemLine(text: string): HTMLElement {
+  const el = Object.assign(document.createElement('div'), { className: 'sys', textContent: text });
+  appendLine(el, 'system');
+  return el;
 }
 
 function appendLine(el: HTMLElement, kind: ChatLineKind) {
@@ -2378,20 +2378,9 @@ async function start() {
   net.onStatus = (isOnline) => {
     online = isOnline;
     if (isOnline) {
-      if (connectionLost) {
-        connectionLost = false;
-        rejoinQuiet.back(Date.now());
-        dropNotice('conn');
-        notice('Back online', { key: 'conn', ttlMs: 3000 });
-        systemLine('Back online');
-      }
-      hadBeenOnline = true;
+      if (connectionNews.up()) rejoinQuiet.back(Date.now());
     } else {
-      if (hadBeenOnline && !connectionLost && !net.stopped) { // stopped: the page let go itself (signed out), nothing was lost
-        connectionLost = true;
-        notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
-        systemLine('Connection lost');
-      }
+      connectionNews.down();
       rejoinQuiet.lost([...others.values()].map((p) => p.memberId), Date.now()); // ids change per connection; member ids do not
       others.clear();
       arena.onArena({ t: 'arena', match: null });
