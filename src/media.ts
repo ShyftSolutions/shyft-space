@@ -763,6 +763,8 @@ export class MeshTransport implements MediaTransport {
     this.drop(id); // forgets the kind, which decides what camera and screen this person gets
     if (kind) this.kinds.set(id, kind);
     const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
+    // The same linked person, so the same volume: a running call must not go silent until the next frame.
+    fresh.gainTarget = old.gainTarget;
     this.timings.rebuilt(id, performance.now());
     this.onChange(); // the panel and the share stage pick up the new streams
     return fresh;
@@ -996,7 +998,9 @@ export class MeshTransport implements MediaTransport {
     const ctx = this.audioContext();
     peer.source = ctx.createMediaStreamSource(peer.stream);
     peer.gain = ctx.createGain();
-    peer.gain.gain.value = 0; // silent until the first distance update
+    // The volume last asked for, so a connection that comes up while no frame runs (hidden tab, build mode) is heard.
+    // 0 is for a connection nobody asked a volume for.
+    peer.gain.gain.value = peer.gainTarget;
     // This analyser sits after the volume: it measures what you hear, and jam ducking reads it.
     peer.analyser = ctx.createAnalyser();
     peer.analyser.fftSize = 512;
