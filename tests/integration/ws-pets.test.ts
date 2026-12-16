@@ -271,4 +271,36 @@ describe('saving', () => {
       await second.close();
     }
   });
+
+  it.each(['was online when the server restarted', 'had left before the restart'])('tells an owner who %s who looked after things until they came back', async (how) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-pets-'));
+    const first = await startTestServer({ dataDir });
+    const memberA = newMemberId();
+    const a = await join('Ana', { member: memberA, on: first });
+    a.send({ t: 'pet', op: 'adopt', kind: 'cat', color: 0, name: 'Tom' });
+    await a.next('petUpsert');
+    if (how.startsWith('had left')) {
+      a.close();
+      await sleep(100);
+    }
+    await first.close();
+
+    const second = await startTestServer({ dataDir });
+    try {
+      const b = await join('Ben', { on: second });
+      const { rest } = b.all('welcome')[0].companions!.pets.find((p) => p.owner === memberA)!;
+      b.at(rest.x, rest.y);
+      await sleep(80);
+      b.send({ t: 'care', target: { pet: memberA }, action: 'pet' });
+      await b.next('care');
+      const back = await join('Ana', { member: memberA, on: second });
+      const summary = await back.next('careSummary');
+      expect(summary.entries).toEqual([expect.objectContaining({ by: 'Ben', action: 'pet', name: 'Tom' })]);
+      expect(JSON.stringify(b.log())).not.toContain('lastSeen'); // when someone was last here is not told to others
+    } finally {
+      clients.forEach((c) => c.close());
+      clients = [];
+      await second.close();
+    }
+  });
 });

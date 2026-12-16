@@ -32,6 +32,28 @@ describe('companion records', () => {
     expect(kept).not.toContain(uuid(2)); // the offline member seen longest ago
   });
 
+  it('counts someone who was online at the last save as last seen at the start, so one who never comes back can be dropped', () => {
+    let now = 5_000;
+    const start = (records: Record<string, CompanionRecord>) => new CompanionBook({
+      records, now: () => now, tzOffsetMin: () => 0, deskOf: () => undefined, follower: () => undefined, online: () => new Set<string>(), onChange: () => {},
+    });
+    const saved: Record<string, CompanionRecord> = { [uuid(1)]: { ...offlinePet(1), lastSeen: 0 }, [uuid(2)]: offlinePet(2) };
+    const b = start(saved);
+    expect(b.persist()![uuid(1)].lastSeen).toBe(5_000);
+    expect(b.persist()![uuid(2)].lastSeen).toBe(1002); // someone who had left keeps their own time
+
+    // Everyone else was seen later: the one who never came back goes first.
+    const records = { ...b.persist()! };
+    for (let i = 2; i <= MAX_COMPANION_RECORDS; i++) records[uuid(i)] = { ...offlinePet(i), lastSeen: 6_000 + i };
+    records[uuid(1)] = { ...offlinePet(1), lastSeen: 0 };
+    const full = start(records);
+    now = 9_000;
+    expect(full.adopt({ memberId: uuid(5000), name: 'New' }, 'dog', 1, 'Rex')).toBeNull();
+    const kept = Object.keys(full.persist()!);
+    expect(kept).toHaveLength(MAX_COMPANION_RECORDS);
+    expect(kept).not.toContain(uuid(1));
+  });
+
   it('works out every pet with 2000 offline pets and no desks within the tick budget', () => {
     const records: Record<string, CompanionRecord> = {};
     for (let i = 1; i <= MAX_COMPANION_RECORDS; i++) records[uuid(i)] = offlinePet(i);
