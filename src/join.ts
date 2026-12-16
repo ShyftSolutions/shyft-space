@@ -5,7 +5,7 @@ import {
 } from '../shared/wardrobe';
 import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
-import { at, portal } from './base';
+import { at, oidc, portal } from './base';
 import { session } from './session';
 import { readLocal, writeLocal } from './storage';
 
@@ -39,27 +39,57 @@ export function newMemberUuid(): string {
  */
 export function getMemberId(): string {
   if (memberId) return memberId;
-  if (portal) return (memberId = newMemberUuid()); // behind a portal the id comes from the account (useMemberId); nothing is stored
+  // Behind a portal, or where people sign in at a provider, the id comes from the account (useMemberId); nothing is stored.
+  if (portal || oidc) return (memberId = newMemberUuid());
   memberId = readLocal(MEMBER_KEY) || newMemberUuid();
   writeLocal(MEMBER_KEY, memberId);
   return memberId;
 }
 
-/** Behind a portal: the id the account gave, used for this visit only and not stored. */
+/** Behind a portal or a provider: the id the account gave, used for this visit only and not stored. */
 export function useMemberId(id: string): void {
   memberId = id;
 }
 
-function loadProfile(): Partial<Profile> | null {
+/**
+ * The profile saved on this device. Where people sign in at a provider it belongs to the account that saved it (`account`, kept
+ * beside it and never handed on): another account's is ignored whole, name and look; one saved before sign-in came has none and
+ * counts for whoever comes first. Everywhere else it is read as it always was.
+ */
+export function loadProfile(): Partial<Profile> | null {
+  let raw: (Partial<Profile> & { account?: unknown }) | null;
   try {
-    return JSON.parse(readLocal(STORAGE_KEY) ?? 'null');
+    raw = JSON.parse(readLocal(STORAGE_KEY) ?? 'null');
   } catch {
     return null; // a damaged entry: start fresh
   }
+  if (!oidc || raw === null || typeof raw !== 'object') return raw;
+  const { account, ...rest } = raw;
+  return account === undefined || account === getMemberId() ? rest : null;
 }
 
-/** In a private window the profile just isn't remembered. */
-const saveProfile = (p: Profile) => writeLocal(STORAGE_KEY, JSON.stringify(p));
+/** In a private window the profile just isn't remembered. Where people sign in at a provider, the account is kept beside it. */
+export const saveProfile = (p: Profile) => writeLocal(STORAGE_KEY, JSON.stringify(oidc ? { ...p, account: getMemberId() } : p));
+
+/** A name of at most 24 UTF-16 units, cut only between whole characters (as the server's `cleanName` does). */
+function cut24(name: string): string {
+  let out = '';
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)) {
+    if (out.length + segment.length > 24) break;
+    out += segment;
+  }
+  return out;
+}
+
+/** The name the character card starts with: this device's saved name, else the account's (where there is one), else empty. */
+export function firstName(saved: string | undefined, account: string | undefined): string {
+  return saved || (account ? cut24(account) : '') || '';
+}
+
+/** The name that is entered: what was typed, else the account's, else Guest. */
+export function enteredName(typed: string, account: string | undefined): string {
+  return typed.trim().slice(0, 24) || (account ? cut24(account) : '') || 'Guest';
+}
 
 async function fetchSprites(): Promise<SpriteIndex> {
   try {
@@ -73,8 +103,8 @@ async function fetchSprites(): Promise<SpriteIndex> {
 /** The character the server saved for this member, so it follows them to any device (none for a new member or offline). */
 async function fetchSavedCharacter(): Promise<AvatarChoice | null> {
   try {
-    // Behind a portal the server knows who is asking and ignores this header, so it is not sent.
-    const res = await fetch(at('/api/character'), portal ? undefined : { headers: { 'X-Shyft-Member': getMemberId() } });
+    // With a sign-in the server knows who is asking and ignores this header, so it is not sent.
+    const res = await fetch(at('/api/character'), portal || oidc ? undefined : { headers: { 'X-Shyft-Member': getMemberId() } });
     return res.ok ? ((await res.json()) as { avatar?: AvatarChoice }).avatar ?? null : null;
   } catch {
     return null;
@@ -93,8 +123,8 @@ function stillValid(choice: AvatarChoice | undefined, sprites: SpriteIndex): cho
 }
 
 /** Shows the character creator and resolves once the user enters the office. */
-export async function showJoinScreen(opts: { fixedName?: string } = {}): Promise<Profile> {
-  const profile = await runPicker({ initial: loadProfile(), joining: true, fixedName: opts.fixedName });
+export async function showJoinScreen(opts: { fixedName?: string; accountName?: string } = {}): Promise<Profile> {
+  const profile = await runPicker({ initial: loadProfile(), joining: true, fixedName: opts.fixedName, accountName: opts.accountName });
   return profile!; // joining cannot be cancelled
 }
 
@@ -103,7 +133,7 @@ export function changeCharacter(current: Profile): Promise<Profile | null> {
   return runPicker({ initial: current, joining: false });
 }
 
-async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean; fixedName?: string }): Promise<Profile | null> {
+async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean; fixedName?: string; accountName?: string }): Promise<Profile | null> {
   const sprites = await fetchSprites();
   session.sprites = sprites;
 
@@ -135,7 +165,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   for (const id of ['cats', 'options', 'colors', 'sheets', 'layers']) document.getElementById(id)!.replaceChildren();
   const preview = document.getElementById('preview') as HTMLCanvasElement;
   const pctx = preview.getContext('2d')!;
-  nameInput.value = saved?.name ?? '';
+  nameInput.value = opts.joining ? firstName(saved?.name, opts.accountName) : saved?.name ?? '';
 
   // ---- the avatar being previewed
   let custom: Avatar | null = null;
@@ -416,7 +446,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     };
     (document.getElementById('joinForm') as HTMLFormElement).onsubmit = (e) => {
       e.preventDefault();
-      const name = opts.joining ? fixed ?? (nameInput.value.trim().slice(0, 24) || 'Guest') : saved?.name ?? 'Guest';
+      const name = opts.joining ? fixed ?? enteredName(nameInput.value, opts.accountName) : saved?.name ?? 'Guest';
       const profile: Profile = {
         name,
         look: { ...look },

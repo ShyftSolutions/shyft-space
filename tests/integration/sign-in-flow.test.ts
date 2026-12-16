@@ -1,6 +1,6 @@
 // Signing in with the pretend provider: /auth/start, /auth/callback and /auth/sign-out, and every way they refuse.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALEX, meOf, SAM, setCookies, signInAs, startSignedInOffice, walkSignIn, type SignedInOffice } from './sign-in-helpers';
+import { ALEX, connectSignedIn, meOf, SAM, setCookies, signInAs, startSignedInOffice, walkSignIn, type SignedInOffice } from './sign-in-helpers';
 
 let office: SignedInOffice | undefined;
 afterEach(async () => {
@@ -222,5 +222,29 @@ describe('signing out', () => {
     });
     const start = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual', headers: { cookie: 'shyft-office-note=signed-out' } });
     expect(setCookies(start).get('shyft-office-note')!.header).toContain('Max-Age=0');
+  });
+});
+
+describe('a page left open by someone else', () => {
+  it('does not save its look as the signed-in account\'s character', async () => {
+    office = await startSignedInOffice();
+    const alexLook = { shirt: '#112233', hair: '#111111', skin: '#8d5524' };
+    const samLook = { shirt: '#445566', hair: '#222222', skin: '#f1c27d' };
+    const samCookie = await signInAs(office.port, 'sam');
+    const savedAs = async () => {
+      const res = await fetch(`http://localhost:${office!.port}/api/character`, { headers: { cookie: samCookie } });
+      return ((await res.json()) as { avatar: unknown }).avatar;
+    };
+    // Alex's page, reconnecting after Sam signed in on the same browser: Alex's id and look, Sam's cookie.
+    const stale = await connectSignedIn(office.port, samCookie, 'Alex', { memberId: ALEX, look: alexLook, avatar: { kind: 'built-in', look: alexLook } });
+    expect(await savedAs()).toBeNull();
+    stale.close();
+    // Sam's own page (his own id, or none) saves as before.
+    const own = await connectSignedIn(office.port, samCookie, 'Sam', { memberId: SAM, look: samLook, avatar: { kind: 'built-in', look: samLook } });
+    expect(await savedAs()).toEqual({ kind: 'built-in', look: samLook });
+    own.close();
+    const bare = await connectSignedIn(office.port, samCookie, 'Sam', { look: alexLook, avatar: { kind: 'built-in', look: alexLook } });
+    expect(await savedAs()).toEqual({ kind: 'built-in', look: alexLook });
+    bare.close();
   });
 });

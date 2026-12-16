@@ -2340,7 +2340,7 @@ async function start() {
   const who = portalSession ? await portalSession.start() : oidcSession ? await oidcSession.start() : undefined;
   if (who) useMemberId(who.memberId);
   if (oidcSession) document.documentElement.dataset.signedIn = ''; // the join card may show now (src/style.css)
-  const profile = await showJoinScreen({ fixedName: who?.name });
+  const profile = await showJoinScreen(oidcSession ? { accountName: who?.name } : { fixedName: who?.name });
   me = {
     id: 'local', memberId: getMemberId(), name: profile.name, look: profile.look, avatar: makeAvatar(profile.look),
     avatarChoice: profile.avatar,

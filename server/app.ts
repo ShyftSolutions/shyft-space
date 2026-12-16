@@ -1149,7 +1149,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         p.status = shownStatus(c.chosen, false, c.autoMeeting, Date.now());
       }
       conns.set(ws, c);
-      office.saveCharacter(p.memberId, p.avatar);
+      // With sign-in on, a page left open by someone else (their id in the message, this cookie) joins as the signed-in account but
+      // must not save that person's look as the account's character.
+      const leftOpenByOther = identity !== undefined && isUuid(msg.memberId) && msg.memberId.toLowerCase() !== p.memberId;
+      if (!leftOpenByOther) office.saveCharacter(p.memberId, p.avatar);
       byId.set(p.id, c);
       sessions.set(c.session, c);
       send(ws, {
