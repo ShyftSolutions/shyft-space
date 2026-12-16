@@ -2,7 +2,7 @@
 // the member's draft on the server, and saves it as an item. It draws nothing itself (see panel.ts).
 import { describeItemError, type ItemDefinition, type Kind, type Part } from '../../shared/items';
 import { isMine, madeBy, studioDefinitions } from '../items-client';
-import { api } from '../world-client';
+import { api, type ApiResult } from '../world-client';
 import * as m from './model';
 import { StudioPanel, type StudioState } from './panel';
 import { helperCooling, helperStatus, noteRead, requestDraft } from './helper-ui';
@@ -46,6 +46,8 @@ export class Studio {
   private opened = false;
   private helperAbort: AbortController | null = null;
   private helperMessage = '';
+  /** The saved draft could not be read (no answer came), so what is shown is a blank design: it is not saved over the draft until the member changes it. */
+  private draftUnread = false;
 
   constructor(private deps: StudioDeps) {
     this.root.id = 'studio';
@@ -68,6 +70,7 @@ export class Studio {
   /** Opens the studio on `seed`, or on the member's saved draft, or on a fresh design. */
   async open(seed?: Seed) {
     this.opened = true;
+    this.draftUnread = false;
     this.root.hidden = false;
     this.notes = [];
     this.undoStack = [];
@@ -76,7 +79,11 @@ export class Studio {
     else {
       const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean }>('/api/studio/draft');
       if (r.status === 200 && typeof r.body.design === 'object') this.load({ design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper });
-      else this.load({ design: m.newDesign('floor') });
+      else if (r.status === 0) {
+        this.draftUnread = true;
+        this.load({ design: m.newDesign('floor') }, false);
+        this.notes = ['Couldn’t reach the office, so your saved draft isn’t shown. Close the studio and open it again in a moment.'];
+      } else this.load({ design: m.newDesign('floor') });
     }
     this.saveText = seed ? '' : this.saveText;
     this.render();
@@ -90,12 +97,12 @@ export class Studio {
     void this.flushDraft();
   }
 
-  private load(seed: Seed) {
+  private load(seed: Seed, save = true) {
     this.design = structuredClone(seed.design);
     this.itemId = seed.itemId;
     this.fromHelper = !!seed.fromHelper;
     this.selected = this.design.parts.length ? 0 : null;
-    this.scheduleDraft();
+    if (save) this.scheduleDraft();
   }
 
   // ------------------------------------------------------------------ changing the design
@@ -219,12 +226,14 @@ export class Studio {
   // ------------------------------------------------------------------ the server
 
   private scheduleDraft() {
+    this.draftUnread = false; // a change the member made: this design is theirs to keep
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.flushDraft(), AUTOSAVE_MS);
   }
 
   private async flushDraft() {
     clearTimeout(this.timer);
+    if (this.draftUnread) return;
     const r = await api('/api/studio/draft', 'PUT', { design: this.design, ...(this.itemId ? { itemId: this.itemId } : {}), fromHelper: this.fromHelper });
     this.saveText = r.status === 200 ? 'Draft saved' : r.status === 429 ? '' : 'Draft not saved';
     if (this.opened) this.render();
@@ -241,10 +250,14 @@ export class Studio {
     // A copy is a new card in the catalog: it gets its own name, so there are never two of the same.
     const copy = asCopy && this.itemId !== undefined;
     const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name, this.takenNames())) : this.design;
-    const r = await api<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>('/api/items', 'POST', {
-      def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
-    });
-    this.busy = false;
+    let r: ApiResult<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>;
+    try {
+      r = await api('/api/items', 'POST', {
+        def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
+      });
+    } finally {
+      this.busy = false;
+    }
     if (r.status === 200 || r.status === 201) {
       this.itemId = r.body.item.id;
       this.savedHere.add(r.body.item.id);
@@ -255,6 +268,9 @@ export class Studio {
       this.notes = r.body.pinned ? [`${r.body.pinned} placed ${r.body.pinned === 1 ? 'copy was' : 'copies were'} kept at the old size because the new one doesn’t fit where ${r.body.pinned === 1 ? 'it stands' : 'they stand'}.`] : [];
       this.deps.notice(r.status === 201 ? 'Item saved' : 'Item changed');
       this.deps.onItemChanged(`item:${r.body.item.id}`);
+    } else if (r.status === 0) {
+      // The item may have been saved before the answer was lost; a second Save of a new design could make a double.
+      this.notes = ['No answer came back, so it may already be saved. Look for it in the list before saving again.'];
     } else if (r.body?.error === 'not-yours') {
       // Only the maker can change it: what is here becomes a new item of the member's own, named as a copy.
       this.itemId = undefined;
@@ -323,6 +339,10 @@ export class Studio {
       this.notes = ['Only the person who made an item, or an admin, can delete it.'];
       return this.render();
     }
+    if (first.status === 0) {
+      this.notes = ['Couldn’t reach the office, so that item was not deleted. Try again in a moment.'];
+      return this.render();
+    }
     if (first.status !== 200) return;
     const placed = first.body.placed ?? 0;
     if (!window.confirm(placed ? `${placed} ${placed === 1 ? 'copy is' : 'copies are'} placed in the office and will be removed. Delete this item?` : 'Delete this item?')) return;
@@ -332,7 +352,7 @@ export class Studio {
       this.itemId = undefined;
       this.deps.notice('Item deleted');
       this.deps.onItemChanged(null);
-    }
+    } else if (done.status === 0) this.notes = ['No answer came back, so it may already be deleted. Look in the list before trying again.'];
     this.render();
   }
 
