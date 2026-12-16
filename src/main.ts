@@ -1989,6 +1989,9 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
     case 'left':
       notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
       break;
+    case 'gone':
+      // The list was cleared by a lost connection: "Connection lost" already says it, and they did not leave.
+      break;
     case 'stuck':
       notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
       break;

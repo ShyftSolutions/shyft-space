@@ -197,11 +197,11 @@ describe('WalkTo: cancel, end reasons, timing', () => {
     expect(w.step({ me, target, now: 50 })).toBeNull();
   });
 
-  it('ends `left` when the target is gone', () => {
+  it('ends `gone` when the target is missing from the list (a lost connection, not a person leaving)', () => {
     load(emptyLayout(16, 12));
     const w = new WalkTo();
     w.start('ana', 0);
-    expect(w.step({ me: { x: 2.5, y: 5.5 }, target: undefined, now: 0 })).toEqual({ end: 'left', moved: false });
+    expect(w.step({ me: { x: 2.5, y: 5.5 }, target: undefined, now: 0 })).toEqual({ end: 'gone', moved: false });
     expect(w.active).toBe(false);
   });
 

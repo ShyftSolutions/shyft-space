@@ -14,7 +14,7 @@ import {
 } from '../shared/path';
 
 /** Why a walk ended by itself. `door` = the target is in a room or at a desk I may not enter yet (offer Go in). */
-export type WalkEndReason = 'arrived' | 'door' | 'noPath' | 'stuck' | 'left' | 'timeout';
+export type WalkEndReason = 'arrived' | 'door' | 'noPath' | 'stuck' | 'left' | 'gone' | 'timeout';
 /** Why the caller stopped a walk. */
 export type WalkCancel = 'key' | 'esc' | 'teleport' | 'correct' | 'build' | 'refused' | 'stop';
 
@@ -142,7 +142,9 @@ export class WalkTo {
     if (this.pendingEnd) return this.finish(this.pendingEnd);
     const { me, target, now } = f;
     if (now - this.startedAt >= WALK_TIMEOUT_MS) return this.finish('timeout');
-    if (!target) return this.finish('left');
+    // Missing here only means the people list was cleared (a lost connection); a person who really leaves is
+    // handled by the 'leave' message, which ends the walk with 'left'.
+    if (!target) return this.finish('gone');
     this.lastTarget = { x: target.x, y: target.y };
     const rules = this.rules(me, target, f.office);
     if (rules.isGoal(me.x, me.y)) return this.finish(rules.endReason);
