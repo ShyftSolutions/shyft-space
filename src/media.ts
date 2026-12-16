@@ -1,7 +1,7 @@
 import { deviceHelp } from './deviceHelp';
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
-import { CallTimings, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
+import { CallTimings, formatMicGrant, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
@@ -74,6 +74,8 @@ const LOST_AFTER_MS = 5000;
 const FIRST_OFFER_WAIT_MS = 1500;
 /** How often a connection that is up reads the voice receiver's bytes, while no voice has been heard on the link. */
 const VOICE_POLL_MS = 1000;
+/** Clean sound from the microphone. Plain wishes, never `exact`: a browser that lacks one still opens the microphone. */
+const MIC_WISHES: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 interface Peer {
   id: string;
@@ -370,14 +372,13 @@ export class MeshTransport implements MediaTransport {
     if (state.mic && !this.audioTrack) {
       const asked = performance.now();
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const s = await navigator.mediaDevices.getUserMedia({ audio: MIC_WISHES });
         const ready = performance.now();
         this.audioTrack = s.getAudioTracks()[0] ?? null;
         this.watch(this.audioTrack, 'mic');
         void this.audioContext().resume();
-        // After the device is kept: a failing debug render must not leave an opened microphone untracked.
         this.timings.mic(asked, ready);
-        this.timingsChanged(null);
+        this.showMic(this.audioTrack);
       } catch (err) {
         error = (err as Error).name || 'Error';
       }
@@ -521,6 +522,17 @@ export class MeshTransport implements MediaTransport {
   /** Tells `onTimings` about a record that is due, or (only with `debugTimings`) that some timing changed. */
   private timingsChanged(due: LinkTiming | null) {
     if (due || this.debugTimings) this.onTimings(due);
+  }
+
+  /** Only with `?calldebug`: redraws the readout and says what the browser granted. A failure here never reaches the microphone. */
+  private showMic(track: MediaStreamTrack | null) {
+    if (!this.debugTimings) return;
+    try {
+      if (typeof track?.getSettings === 'function') console.info('[calldebug] ' + formatMicGrant(track.getSettings()));
+      this.timingsChanged(null);
+    } catch (err) {
+      console.warn('microphone debug output failed', err);
+    }
   }
 
   /** Stamps one connect step, if this connection is still the person's current one. */
