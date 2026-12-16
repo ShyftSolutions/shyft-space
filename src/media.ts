@@ -5,7 +5,8 @@ import { CallTimings, formatMicGrant, routeKind, voiceBytes, type LinkTiming, ty
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type AcceptVerdict, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen, voiceTwice } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
-import { tuneVoice } from './voice-sdp';
+import { hasRed, tuneVoice } from './voice-sdp';
+import { VoiceSwitch } from './voice-switch';
 
 /**
  * Everything about live audio/video between linked people. The rest of the client only
@@ -261,6 +262,10 @@ export class MeshTransport implements MediaTransport {
   private drainTimer?: number;
   /** This browser refused a description with my voice settings in it but took the original: from then on none is changed. */
   private voiceTuningOff = false;
+  /** Since when each person's voice setting has differed from the rule, and who is due a normal offer to bring it up to date. */
+  private voiceSwitch = new VoiceSwitch();
+  /** The one timer for the whole page; set only while someone differs. */
+  private switchTimer?: number;
   /** Connect steps per linked person. Kept here, not on `Peer`, so a rebuilt connection does not lose them. */
   private timings = new CallTimings();
   /** The one timer that brings the "Connecting…" text up, and the time (on `performance.now()`) it is set for. */
@@ -300,6 +305,7 @@ export class MeshTransport implements MediaTransport {
     }
     this.applyTracks();
     this.tuneScreen();
+    this.watchVoice();
     this.onChange();
   }
 
@@ -429,16 +435,62 @@ export class MeshTransport implements MediaTransport {
         await pc.setRemoteDescription(description);
         // Only now is it known that the change was the problem: an ordinary failure fails the original too.
         this.voiceTuningOff = true;
+        this.watchVoice();
         return;
       }
     }
     peer.twice = twice;
+    this.watchVoice();
   }
 
   /** Whether the voice sent to this person should go twice: they are in my conversation, and it has at most 8 people with me. */
   private wantsTwice(peer: Peer): boolean {
     const people = 1 + [...this.kinds.values()].filter((k) => k === 'conversation').length;
     return voiceTwice(this.kinds.get(peer.id), people);
+  }
+
+  /**
+   * Whether this person's voice setting is out of date: it was asked for one way and the rule now says the other. No description
+   * is exchanged when a group grows past eight or a pod neighbour walks up, so nothing else would bring it up to date. Never
+   * when the browser refused the change, and never when the last description received for my voice slot has no red to switch.
+   */
+  private voiceDiffers(peer: Peer): boolean {
+    if (peer.twice === undefined || this.voiceTuningOff) return false;
+    if (!hasRed(peer.pc.remoteDescription?.sdp ?? '', peer.audioTx.mid)) return false;
+    return this.wantsTwice(peer) !== peer.twice;
+  }
+
+  /** A switch offer may go only on a call that is up and idle: connected, stable, nothing being made or applied or waiting. */
+  private readyToSwitch(peer: Peer | undefined): boolean {
+    if (!peer) return false;
+    const ice = peer.pc.iceConnectionState;
+    return (ice === 'connected' || ice === 'completed') && peer.pc.signalingState === 'stable' && !peer.makingOffer && !peer.stepping && peer.waiting.length === 0;
+  }
+
+  /** Looks at everyone again and sets the one timer for the next time somebody is due. Call it when a rule input or `twice` changed. */
+  private watchVoice() {
+    this.syncVoice();
+    this.armVoice();
+  }
+
+  private syncVoice() {
+    const now = Date.now();
+    for (const peer of this.peers.values()) this.voiceSwitch.set(peer.id, this.voiceDiffers(peer), peer.polite, now);
+  }
+
+  private armVoice() {
+    clearTimeout(this.switchTimer);
+    const wait = this.voiceSwitch.nextIn(Date.now());
+    this.switchTimer = wait === null ? undefined : window.setTimeout(() => this.voiceTick(), wait);
+  }
+
+  /** The timer fired: at most one person gets a normal offer, which switches both directions at once. */
+  private voiceTick() {
+    this.switchTimer = undefined;
+    this.syncVoice();
+    const id = this.voiceSwitch.release(Date.now(), (who) => this.readyToSwitch(this.peers.get(who)));
+    if (id !== null) void this.peers.get(id)?.offer();
+    this.armVoice();
   }
 
   async setLocal(state: { mic: boolean; cam: boolean }) {
@@ -572,6 +624,9 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(this.drainTimer);
     this.drainTimer = undefined;
     this.rebuilds.clear();
+    clearTimeout(this.switchTimer);
+    this.switchTimer = undefined;
+    this.voiceSwitch.clear();
     clearInterval(this.levelsTimer);
     this.levelsTimer = 0;
     this.stopMeter();
@@ -1177,6 +1232,11 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(peer.voiceTimer);
     peer.voiceTimer = undefined;
     this.rebuilds.remove(id);
+    this.voiceSwitch.forget(id);
+    if (this.voiceSwitch.size === 0) {
+      clearTimeout(this.switchTimer);
+      this.switchTimer = undefined;
+    }
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = peer.pc.onconnectionstatechange = null;
     peer.pc.close();
     peer.source?.disconnect();
