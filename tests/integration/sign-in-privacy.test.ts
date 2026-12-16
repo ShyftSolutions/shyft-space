@@ -119,6 +119,27 @@ describe('who you are comes from the cookie', () => {
     expect(seenBare.player.name).toBe('Alex Rivera');
   });
 
+  it('cleans a typed name like every other name, and takes the account name when nothing is left of it', async () => {
+    office = await startSignedInOffice();
+    const sam = await join(await signInAs(office.port, 'sam'), 'Sam');
+    const alexCookie = await signInAs(office.port, 'alex');
+    const emoji = '\u{1F600}'; // 2 UTF-16 units
+    const cases: [typed: string, shown: string][] = [
+      ['Lex‮nimda', 'Lexnimda'], // a direction character would turn round what follows the name
+      ['Le\nx\u0007', 'Lex'],
+      ['‮⁦\u0007\n', 'Alex Rivera'],
+      ['a'.repeat(23) + emoji, 'a'.repeat(23)], // never half an emoji
+      ['a'.repeat(22) + emoji, 'a'.repeat(22) + emoji],
+      ['Lex', 'Lex'],
+    ];
+    for (const [typed, shown] of cases) {
+      const alex = await join(alexCookie, typed);
+      const seen = await sam.next('join', (m) => m.player.id === alex.id);
+      expect(seen.player.name, JSON.stringify(typed)).toBe(shown);
+      alex.close();
+    }
+  });
+
   it('answers /api/character for the signed-in account only, whatever X-Shyft-Member says, and 401 without a cookie', async () => {
     office = await startSignedInOffice();
     const alexLook = { shirt: '#112233', hair: '#111111', skin: '#8d5524' };

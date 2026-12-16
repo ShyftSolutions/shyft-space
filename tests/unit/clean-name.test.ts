@@ -75,6 +75,12 @@ describe('cleanName', () => {
     expect(cleanName('')).toBe('Guest');
   });
 
+  it('falls back to another name when one is given, and only when nothing is left', () => {
+    expect(cleanName('‮\n', 'Alex Rivera')).toBe('Alex Rivera');
+    expect(cleanName(undefined, 'Alex Rivera')).toBe('Alex Rivera');
+    expect(cleanName(' Lex ', 'Alex Rivera')).toBe('Lex');
+  });
+
   it('handles non-string input', () => {
     expect(cleanName(undefined)).toBe('Guest');
     expect(cleanName(null)).toBe('Guest');

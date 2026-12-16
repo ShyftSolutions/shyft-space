@@ -273,15 +273,16 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 /**
  * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
  * paragraph separators, no direction characters (they can reverse the text after the name), at most 24 UTF-16 units, cut only between whole characters.
+ * `fallback` is the name when nothing is left.
  */
-export function cleanName(n: unknown): string {
+export function cleanName(n: unknown, fallback = 'Guest'): string {
   const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '').trim();
   let out = '';
   for (const { segment } of graphemes.segment(s)) {
     if (out.length + segment.length > NAME_MAX) break;
     out += segment;
   }
-  return out.trim() || 'Guest';
+  return out.trim() || fallback;
 }
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -1026,10 +1027,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const look = cleanLook(msg.look);
       // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's are ignored.
       const identity = socketIds.get(ws);
-      const typed = String(msg.name ?? '').trim().slice(0, 24);
       const p: PlayerState = {
         id: String(nextId++),
-        name: identity ? typed || cleanName(identity.name) : cleanName(msg.name),
+        name: cleanName(msg.name, identity && cleanName(identity.name)),
         look,
         // Members without a valid id are guests for this session and cannot claim desks.
         memberId: identity ? identity.memberId : isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
