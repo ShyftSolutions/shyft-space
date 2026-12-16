@@ -2,7 +2,7 @@ import { deviceHelp } from './deviceHelp';
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
 import { CallTimings, formatMicGrant, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
-import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
+import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type AcceptVerdict, type CallSignal, type IncomingSignal } from './call-retry';
 import { sendsCamera, sendsScreen } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
 
@@ -77,6 +77,12 @@ const VOICE_POLL_MS = 1000;
 /** Clean sound from the microphone. Plain wishes, never `exact`: a browser that lacks one still opens the microphone. */
 const MIC_WISHES: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
+/** One message from the other side, waiting for the ones before it; `done` settles its `onSignal` promise. */
+interface Waiting {
+  data: object;
+  done: () => void;
+}
+
 interface Peer {
   id: string;
   pc: RTCPeerConnection;
@@ -112,6 +118,13 @@ interface Peer {
   offerRepeats: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
+  /**
+   * Messages not looked at yet, oldest first. The list belongs to the connection, not the person: a call the browser never
+   * finishes on a closed connection must not hold up the next one.
+   */
+  waiting: Waiting[];
+  /** A message is being applied, so the next one waits. */
+  stepping: boolean;
   audioTx: RTCRtpTransceiver;
   videoTx: RTCRtpTransceiver;
   /** Screen slots, added after voice and camera on both sides. A share is a `replaceTrack` on them, never a renegotiation. */
@@ -283,9 +296,39 @@ export class MeshTransport implements MediaTransport {
     this.onChange();
   }
 
-  async onSignal(from: string, data: unknown) {
-    let peer = this.peers.get(from);
-    if (!peer || typeof data !== 'object' || !data) return;
+  onSignal(from: string, data: unknown): Promise<void> {
+    const peer = this.peers.get(from);
+    if (!peer || typeof data !== 'object' || !data) return Promise.resolve();
+    return new Promise((done) => {
+      peer.waiting.push({ data, done });
+      void this.takeWaiting(peer);
+    });
+  }
+
+  /**
+   * Takes a connection's messages one after the other, each judged when its turn comes; with nothing busy the first starts at
+   * once. Without this the browser runs an offer that is already queued before the second half of the step ahead of it.
+   */
+  private async takeWaiting(peer: Peer) {
+    if (peer.stepping) return;
+    peer.stepping = true;
+    // A connection that was dropped or replaced has an empty list, so its loop ends here by itself.
+    for (let next = peer.waiting.shift(); next; next = peer.waiting.shift()) {
+      const verdict = this.judge(peer, next.data);
+      if (verdict === 'follow') {
+        // The other side rebuilt. Build mine again to match and answer on the fresh one (never roll back: see `open`).
+        // This loop goes on there, with this offer first and then whatever waited behind it.
+        peer = this.rebuild(peer.id, { answering: true });
+        peer.stepping = true;
+      }
+      if (verdict !== 'drop' && verdict !== 'ignore') await this.applySignal(peer, verdict, next.data);
+      next.done();
+    }
+    peer.stepping = false;
+  }
+
+  /** What to do with a message, by the connection's state right now; also keeps what the message tells about the sender. */
+  private judge(peer: Peer, data: object): AcceptVerdict {
     // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
     const incoming = data as IncomingSignal;
     const verdict = acceptSignal({
@@ -304,18 +347,15 @@ export class MeshTransport implements MediaTransport {
     } else if (!peer.tagged) {
       peer.legacy = true;
     }
-    if (verdict === 'drop') return;
-    if (verdict === 'ignore') {
-      peer.ignoreOffer = true;
-      return;
-    }
-    if (verdict === 'follow') {
-      // The other side rebuilt. Build mine again to match and answer on the fresh one (never roll back: see `open`).
-      if (!this.follows.allow(from, Date.now())) return;
-      peer = this.rebuild(from, { answering: true });
-    }
-    // A tag was checked above, so it is a short string here; an untagged message has none.
-    const remoteGen = verdict === 'legacy' ? undefined : (incoming.gen as string);
+    if (verdict === 'ignore') peer.ignoreOffer = true;
+    if (verdict === 'follow' && !this.follows.allow(peer.id, Date.now())) return 'drop';
+    return verdict;
+  }
+
+  /** Applies one message that was taken; an offer's step includes our answer. Never throws. */
+  private async applySignal(peer: Peer, verdict: AcceptVerdict, data: object) {
+    // `acceptSignal` checked the tag, so it is a short string here; an untagged message has none.
+    const remoteGen = verdict === 'legacy' ? undefined : (data as CallSignal).gen;
     // `description` and `candidate` are only used as the browser's own init objects, which `setRemoteDescription` and
     // `addIceCandidate` validate themselves.
     const { description, candidate } = data as CallSignal;
@@ -343,9 +383,10 @@ export class MeshTransport implements MediaTransport {
         } finally {
           if (isAnswer) peer.answerPending = false;
         }
+        if (this.peers.get(peer.id) !== peer) return;
         if (description.type === 'offer') {
           await pc.setLocalDescription();
-          this.send(peer, { description: pc.localDescription });
+          this.send(peer, { description: pc.localDescription }); // only if this is still their connection
         }
       } else if (candidate) {
         try {
@@ -356,7 +397,7 @@ export class MeshTransport implements MediaTransport {
       }
     } catch (err) {
       // A connection that was replaced meanwhile fails its pending steps; that is not worth a warning.
-      if (this.peers.get(from) === peer) console.warn('call setup failed with', from, err);
+      if (this.peers.get(peer.id) === peer) console.warn('call setup failed with', peer.id, err);
     }
   }
 
@@ -767,16 +808,19 @@ export class MeshTransport implements MediaTransport {
   /**
    * Replaces a connection with a fresh one to the same person, same kind of link and same politeness. `answering` is for
    * following the other side's rebuild: the fresh connection waits for their offer like the polite side does.
+   * Messages that still waited move to the fresh connection; the caller takes them there (`takeWaiting`).
    */
   private rebuild(id: string, opts: { answering: boolean }): Peer {
     const old = this.peers.get(id);
     if (!old) throw new Error(`no connection to rebuild for ${id}`);
     const kind = this.kinds.get(id);
+    const waiting = old.waiting.splice(0);
     this.drop(id); // forgets the kind, which decides what camera and screen this person gets
     if (kind) this.kinds.set(id, kind);
     const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
     // The same linked person, so the same volume: a running call must not go silent until the next frame.
     fresh.gainTarget = old.gainTarget;
+    fresh.waiting = waiting;
     this.timings.rebuilt(id, performance.now());
     this.onChange(); // the panel and the share stage pick up the new streams
     return fresh;
@@ -799,6 +843,8 @@ export class MeshTransport implements MediaTransport {
       offerRepeats: 0,
       makingOffer: false,
       ignoreOffer: false,
+      waiting: [],
+      stepping: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
       audioTx: pc.addTransceiver('audio', { direction: 'sendrecv' }),
       videoTx: pc.addTransceiver('video', { direction: 'sendrecv' }),
@@ -992,7 +1038,7 @@ export class MeshTransport implements MediaTransport {
         const ice = peer.pc.iceConnectionState;
         if (ice === 'connected' || ice === 'completed') continue;
         peer.attempt++;
-        this.rebuild(id, { answering: false });
+        void this.takeWaiting(this.rebuild(id, { answering: false }));
       }
       if (this.rebuilds.size > 0) this.drainTimer = window.setTimeout(run, 250);
     };
@@ -1083,6 +1129,7 @@ export class MeshTransport implements MediaTransport {
     const peer = this.peers.get(id);
     if (!peer) return;
     this.peers.delete(id);
+    for (const w of peer.waiting.splice(0)) w.done(); // thrown away: they were for this link
     clearTimeout(peer.lostTimer);
     clearTimeout(peer.offerTimer);
     clearTimeout(peer.retryTimer);
