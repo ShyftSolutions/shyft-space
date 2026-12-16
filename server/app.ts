@@ -1019,8 +1019,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // push out the newer one.
       if (page && earlier.some((o) => o.page!.attempt >= page.attempt)) return ws.terminate();
       const old = earlier.at(-1);
-      // It goes on where the old connection stood, except from a match, which ends for that person.
-      const place = old && !arena.isPlayer(old.p.id) ? old.p : null;
+      // It goes on where the old connection stood, except from a match that has begun: that one ends for the person, and it
+      // had moved them away from where they were. In the lobby nobody has been moved yet, so they are still at their place.
+      const moved = old && arena.isPlayer(old.p.id) && arena.summary().match?.phase !== 'lobby';
+      const place = old && !moved ? old.p : null;
       const look = cleanLook(msg.look);
       const p: PlayerState = {
         id: String(nextId++),
@@ -1110,14 +1112,18 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
         syncPointing(c);
         console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
-        // After the new one has entered: the songs of a Jam Room go with its last listener, a Pointing Room's clock starts.
         for (const o of earlier) office.moveKnocks(o.p.id, p.id);
       } finally {
-        for (const o of earlier) retire(o);
-      }
-      if (earlier.length) {
-        broadcastOffice();
-        links.update();
+        try {
+          // After the new one has entered: the songs of a Jam Room go with its last listener, a Pointing Room's clock starts.
+          for (const o of earlier) retire(o);
+        } finally {
+          // Also when a step above failed: the others must not go on with the head counts and links of the old connection.
+          if (earlier.length) {
+            broadcastOffice();
+            links.update();
+          }
+        }
       }
       return;
     }

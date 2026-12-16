@@ -239,7 +239,8 @@ describe('a page that comes back while its old connection is still open', () => 
     expect(emptySince.filter((t) => t !== undefined)).toEqual([]);
   });
 
-  it('in a match: the match goes on without it, it starts at the spawn point, and a lock at the desk it left ends', async () => {
+  /** Ada at her locked desk and Bea, both in one match that waits in the lobby. */
+  async function lobbyAtLockedDesk() {
     await boot();
     const ada = pageOf(newMemberId());
     const bea = await join('Bea', LOBBY);
@@ -249,6 +250,63 @@ describe('a page that comes back while its old connection is still open', () => 
     await handled(bea);
     old.send({ t: 'arena', op: 'join' });
     await old.next('arena', (m) => !!m.match && old.id in m.match.teams);
+    return { ada, bea, old };
+  }
+
+  it('in the lobby of a match: it keeps its place, the lock and the invitations at its desk; the match goes on without it', async () => {
+    const { ada, bea, old } = await lobbyAtLockedDesk();
+    const cyId = newMemberId();
+    const cy = await join('Cy', FAR, { memberId: cyId });
+    old.send({ t: 'deskInvite', memberId: cyId });
+    await handled(old);
+
+    const back = await ada.open();
+    await old.closed;
+    await handled(bea);
+    await handled(back);
+    expect(bea.all('join').at(-1)!.player).toMatchObject({ id: back.id, ...SEAT });
+    back.at(SEAT.x, SEAT.y);
+    await handled(back);
+    await handled(bea);
+    for (const c of [bea, back]) {
+      expect(Object.keys(c.all('arena').at(-1)!.match!.teams)).toEqual([bea.id]);
+      expect(deskIn(c.all('office').at(-1)!)?.locked).toBe(true);
+    }
+    cy.at(BEHIND.x, BEHIND.y);
+    await handled(cy);
+    expect(cy.all('correct')).toEqual([]);
+  });
+
+  it('in the lobby of a match: it is still let in to the room it stands in', async () => {
+    await boot();
+    const olgaId = newMemberId();
+    Object.assign(areaById('meet-b')!, { restricted: true, allowed: [olgaId] });
+    const memberId = newMemberId();
+    const ada = pageOf(memberId);
+    const olga = await join('Olga', ROOM, { memberId: olgaId });
+    const old = await ada.open(LOBBY);
+    old.send({ t: 'knock', areaId: 'meet-b' });
+    await olga.next('notify', (m) => m.kind === 'knock');
+    olga.send({ t: 'admit', areaId: 'meet-b', memberId, allow: true });
+    await old.next('notify', (m) => m.kind === 'knockResult');
+    old.at(ROOM_SEAT.x, ROOM_SEAT.y);
+    old.send({ t: 'arena', op: 'start' });
+    await old.next('arena', (m) => m.match?.phase === 'lobby');
+
+    const back = await ada.open();
+    back.at(ROOM_SEAT.x, ROOM_SEAT.y);
+    await handled(back);
+    expect(back.all('correct')).toEqual([]);
+    await back.untilLinks((l) => l.some((x) => x.peer === olga.id));
+  });
+
+  it('in a match that has begun: the match goes on without it, it starts at the spawn point, and a lock at the desk it left ends', async () => {
+    const { ada, bea, old } = await lobbyAtLockedDesk();
+    const cy = await join('Cy', FAR);
+    cy.send({ t: 'arena', op: 'join' });
+    await cy.next('arena', (m) => !!m.match && cy.id in m.match.teams);
+    bea.send({ t: 'arena', op: 'begin' });
+    await old.next('arena', (m) => !!m.match && m.match.phase !== 'lobby');
 
     const back = await ada.open();
     await old.closed;
@@ -256,7 +314,7 @@ describe('a page that comes back while its old connection is still open', () => 
     await handled(back);
     expect(bea.all('join').at(-1)!.player).toMatchObject({ id: back.id, ...SPAWN });
     for (const c of [bea, back]) {
-      expect(Object.keys(c.all('arena').at(-1)!.match!.teams)).toEqual([bea.id]);
+      expect(Object.keys(c.all('arena').at(-1)!.match!.teams).sort()).toEqual([bea.id, cy.id].sort());
       expect(deskIn(c.all('office').at(-1)!)?.locked).toBe(false);
     }
   });
@@ -276,6 +334,9 @@ describe('a page that comes back while its old connection is still open', () => 
     await handled(bea);
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(['message join failed:']);
     expect(comings(bea, from)).toEqual([{ join: back.id }, { leave: old.id }]);
+    const after = bea.log().slice(from);
+    const gone = after.findIndex((m) => m.t === 'leave');
+    expect(after.slice(gone).map((m) => m.t), 'the others get the office once the old connection is gone').toContain('office');
   });
 });
 
