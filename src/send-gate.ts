@@ -90,7 +90,10 @@ export function welcomeFlow(gate: SendGate, steps: WelcomeSteps): void {
     steps.rest();
   } finally {
     const token = gate.welcome();
-    steps.sendPlace();
-    steps.load(token);
+    try {
+      steps.sendPlace();
+    } finally {
+      steps.load(token);
+    }
   }
 }

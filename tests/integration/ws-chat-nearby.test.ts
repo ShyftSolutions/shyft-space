@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { positionContext } from '../../shared/proximity';
+import { NEARBY_REFUSED } from '../../src/chat-target';
 import type { RunningServer } from '../../server/app';
 import { connectClient, errorsOf, handled, startTestServer, type TestClient } from './helpers';
 
@@ -40,7 +41,7 @@ describe('a line to the people nearby', () => {
     await handled(far);
     expect(heard(far)).toEqual([]);
     expect(heard(ada)).toEqual([]);
-    expect(errorsOf(ada)).toEqual(['No one is nearby to hear that.']);
+    expect(errorsOf(ada)).toEqual([NEARBY_REFUSED]); // the page knows the refusal by these words and puts the line back
   });
 });
 

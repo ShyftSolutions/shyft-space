@@ -137,7 +137,7 @@ describe('SendGate', () => {
 
 describe('welcomeFlow (handling a welcome always ends with the gate open)', () => {
   /** Runs a welcome and notes what happens in which order; a place is noted only when the gate lets it out. */
-  function run(opts: { first?: () => void; rest?: () => void; knownOffice?: boolean } = {}) {
+  function run(opts: { first?: () => void; rest?: () => void; place?: () => void; knownOffice?: boolean } = {}) {
     const gate = new SendGate();
     if (opts.knownOffice) gate.officeLoaded();
     const log: string[] = [];
@@ -145,7 +145,7 @@ describe('welcomeFlow (handling a welcome always ends with the gate open)', () =
       welcomeFlow(gate, {
         first: () => { log.push('first'); opts.first?.(); },
         rest: () => { log.push('rest'); opts.rest?.(); },
-        sendPlace: () => { if (gate.open) log.push('place'); },
+        sendPlace: () => { if (gate.open) log.push('place'); opts.place?.(); },
         load: (token) => log.push(`load ${gate.isCurrent(token)}`),
       });
     return { gate, log, go };
@@ -171,6 +171,12 @@ describe('welcomeFlow (handling a welcome always ends with the gate open)', () =
     expect(go).toThrow('broken on purpose');
     expect(gate.open).toBe(true);
     expect(log.slice(-2)).toEqual(['place', 'load true']);
+  });
+
+  it('a throw while the place is sent still starts the load, without which a first connection never opens the gate', () => {
+    const { log, go } = run({ place: broken });
+    expect(go).toThrow('broken on purpose');
+    expect(log).toEqual(['first', 'rest', 'load true']);
   });
 
   it('is what the page does with a welcome: status, preferences and devices first', () => {
