@@ -157,7 +157,12 @@ export type AdminOp =
   | { op: 'arena'; enabled: boolean };
 
 export type ClientMsg =
-  | { t: 'join'; name: string; look: Look; memberId?: string; avatar?: AvatarChoice; admin?: string }
+  /**
+   * `page`: a random UUID a page makes once per load and keeps in memory. `pageTry`: a whole number from 1, raised by one
+   * for every socket that page opens. They only count together: with both, the server knows a page that comes back from a
+   * second tab, and a late `join` from a newer one. Neither is ever passed on to anyone, saved or logged.
+   */
+  | { t: 'join'; name: string; look: Look; memberId?: string; avatar?: AvatarChoice; admin?: string; page?: string; pageTry?: number }
   | ({ t: 'state' } & Pose)
   | { t: 'chat'; text: string; to?: 'nearby' | 'office' }
   | { t: 'media'; mic: boolean; cam: boolean; speaking?: boolean }

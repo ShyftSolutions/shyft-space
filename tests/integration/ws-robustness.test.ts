@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import type { RunningServer } from '../../server/app';
 import { startServer } from '../../server/app';
 import type { ClientMsg } from '../../shared/protocol';
+import { SPAWN } from '../../shared/map';
 import { connectClient, startTestServer, type TestClient } from './helpers';
 
 // Hostile or broken input from one client must never take the office down for everyone else.
@@ -32,18 +33,24 @@ const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   preset: true, emoji: true, auto: true, until: true, autoMeeting: true, op: true, deskId: true, areaId: true,
   allow: true, from: true, accept: true, reply: true, seq: true, item: true, on: true, audio: true, w: true, h: true,
   shareId: true, strokeId: true, pts: true, end: true, keep: true, scope: true, url: true, id: true, len: true,
-  color: true, target: true, action: true, podId: true, memberIds: true, enabled: true,
+  color: true, target: true, action: true, podId: true, memberIds: true, enabled: true, page: true, pageTry: true,
   // Pointing Room ops
   key: true, p: true, title: true, description: true, scale: true, tag: true, column: true, skipped: true, session: true,
   points: true, task: true, carry: true,
 };
+
+/** A first place, as every page sends one right after its join. */
+const firstPlace = () => JSON.stringify({ t: 'state', x: SPAWN.x, y: SPAWN.y, a: 0, mode: '2d', moving: false });
 
 /** Opens a bare socket (no join) and sends raw frames. */
 async function raw(port: number, frames: (string | Buffer)[], joinFirst = false) {
   const ws = new WebSocket(`ws://localhost:${port}/ws`);
   ws.on('error', () => {}); // the server may close us; that is fine here
   await new Promise<void>((resolve) => ws.once('open', () => resolve()));
-  if (joinFirst) ws.send(JSON.stringify({ t: 'join', name: 'fuzzer', look: {} }));
+  if (joinFirst) {
+    ws.send(JSON.stringify({ t: 'join', name: 'fuzzer', look: {} }));
+    ws.send(firstPlace());
+  }
   for (const f of frames) ws.send(f);
   await wait(150);
   ws.close();
@@ -99,7 +106,7 @@ describe('malformed messages', () => {
     // Same messages from an admin, so the admin-only branches are exercised too.
     const admin = await startTestServer({ adminToken: 'tok' });
     try {
-      await Promise.all(batches.map((frames) => raw(admin.port, [JSON.stringify({ t: 'join', name: 'a', look: {}, admin: 'tok' }), ...frames])));
+      await Promise.all(batches.map((frames) => raw(admin.port, [JSON.stringify({ t: 'join', name: 'a', look: {}, admin: 'tok' }), firstPlace(), ...frames])));
     } finally {
       await admin.close();
     }
