@@ -1027,6 +1027,9 @@ export class MeshTransport implements MediaTransport {
         peer.wasConnected = true;
         peer.attempt = 0;
         peer.restarted = false;
+        // An offer still unanswered when the path comes back may have been lost while it was down, and the offer watch gave up
+        // while it was: look at it again, or this call waits for an answer for good (does nothing if a watch is already set).
+        if (pc.signalingState === 'have-local-offer') this.armOfferWatch(peer);
         // Settings made before the connection was negotiated may not have taken: set them again once it is up.
         if (!peer.tuned) {
           peer.tuned = true;

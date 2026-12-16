@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkKind } from '../../shared/protocol';
 import { SWITCH_AFTER_MS, SWITCH_AFTER_POLITE_MS, SWITCH_GAP_MS } from '../../src/voice-switch';
-import { FakePc, Harness, installFakeRtc, realText, uninstallFakeRtc, type Desc, type RtcStats } from './fixtures/fake-rtc';
+import { FakePc, Harness, installFakeRtc, realText, uninstallFakeRtc, type Desc, type FakeNet, type RtcStats } from './fixtures/fake-rtc';
 
 // The live switch: when the group crosses 8, or a pod neighbour walks up or leaves, no description is exchanged, so one
 // normal offer per pair brings each voice up to date. Real description text throughout, so the voice settings can be read.
 
 let stats: RtcStats;
+let net: FakeNet;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  ({ stats } = installFakeRtc());
+  ({ net, stats } = installFakeRtc());
   FakePc.text = realText;
 });
 
@@ -284,6 +285,36 @@ describe('while a switch is due', () => {
     expect(offers).toHaveLength(2); // the one that was lost and its repeat; no second switch offer on top
     expect(offers[0].data.description).toEqual(offers[1].data.description);
     expect(h.settled(A, B)).toBe(true);
+    expect(stats.created).toBe(created);
+    expect(stats.firstOfferRollbacks).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('the switch offer is lost and the path is down when the offer watch looks: it is sent again once the path is back, once', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the offer watch looks 6 s after the offer, the connect check 6 s after the cut
+    const { h, A, B } = await pair('ambient');
+    const created = stats.created;
+    const flipped = h.now();
+    let lost = 0;
+    h.dropRule = (m, from) => {
+      if (m.kind === 'offer' && from === A && m.at >= flipped && lost === 0) {
+        lost++;
+        return true;
+      }
+      return false;
+    };
+    setKind(h, 'conversation');
+    expect(await h.until(() => lost === 1, 10_000)).not.toBeNull();
+    await h.advance(3000);
+    net.cut();
+    await h.advance(4000); // the watch looked at 6 s: the path was down, so it did nothing
+    expect(h.pc(A, B)?.signalingState).toBe('have-local-offer');
+    net.restore();
+    expect(await h.until(() => peerOf(h, A, B)?.twice === true && peerOf(h, B, A)?.twice === true && h.settled(A, B), 30_000)).not.toBeNull();
+    await h.advance(60_000);
+    const offers = h.log.filter((m) => m.kind === 'offer' && m.from === A && m.at >= flipped);
+    expect(offers).toHaveLength(2); // the one that was lost and one repeat
+    expect(offers[0].data.description).toEqual(offers[1].data.description);
     expect(stats.created).toBe(created);
     expect(stats.firstOfferRollbacks).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
