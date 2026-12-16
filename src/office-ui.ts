@@ -306,6 +306,13 @@ export function noticeShown(key: string): boolean {
   return $('notices').querySelector(`[data-key="${CSS.escape(key)}"]`) !== null;
 }
 
+/** A notice that other notices must not push out: the lost-connection line and a knock. */
+function keepNotice(el: Element): boolean {
+  // Every child of #notices is made in notice() as an HTMLElement.
+  const key = (el as HTMLElement).dataset.key ?? '';
+  return key === 'conn' || key.startsWith('knock:');
+}
+
 export function notice(text: string, opts: NoticeOpts = {}) {
   const box = $('notices');
   if (opts.key) box.querySelectorAll(`[data-key="${CSS.escape(opts.key)}"]`).forEach((el) => el.remove());
@@ -326,7 +333,13 @@ export function notice(text: string, opts: NoticeOpts = {}) {
     el.append(btn);
   }
   box.append(el);
-  while (box.childElementCount > 4) box.firstElementChild!.remove();
+  // Above four, the oldest goes, except the one just added and the two that must stay in sight: "Connection lost" and a knock
+  // (its buttons are the only way to answer). When all of those are protected, nothing is dropped.
+  while (box.childElementCount > 4) {
+    const oldest = Array.from(box.children).find((c) => c !== el && !keepNotice(c));
+    if (!oldest) break;
+    oldest.remove();
+  }
   window.setTimeout(() => el.remove(), opts.ttlMs ?? 4000);
 }
 
