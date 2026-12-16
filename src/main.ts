@@ -22,6 +22,7 @@ import {
 } from './office-ui';
 import { initReach } from './reach';
 import { initReachUi, offerCard } from './reach-ui';
+import { SpeakingReport } from './speaking-report';
 import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
@@ -1031,26 +1032,12 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   refreshShare(); // the Share screen button greys (or comes back) with the status
 }
 
-let speakingSent = false;
-let speakingWanted = false;
-let speakingAt = 0;
-let speakingTimer = 0;
-
-/** Tells the server when we start or stop talking, at most once a second. */
-function flushSpeaking() {
-  if (speakingWanted === speakingSent) return;
-  const wait = 1000 - (performance.now() - speakingAt);
-  if (wait > 0) {
-    speakingTimer ||= window.setTimeout(() => {
-      speakingTimer = 0;
-      flushSpeaking();
-    }, wait);
-    return;
-  }
-  speakingSent = speakingWanted;
-  speakingAt = performance.now();
-  net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking: speakingSent });
-}
+const speakingReport = new SpeakingReport({
+  send: (speaking) => net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking }),
+  now: () => performance.now(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
 
 /** Flips the wanted state right away, then applies changes one at a time so quick toggles never act on stale state. */
 function toggleDevice(which: 'mic' | 'cam') {
@@ -1425,6 +1412,7 @@ function onMessage(msg: ServerMsg) {
       onWelcome();
       applyBar(true); // your rights are known now: Build and Admin show for those who have them
       showKeysCardFirstTime();
+      speakingReport.reconnected(me.mic);
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();
       for (const p of msg.players) {
@@ -2393,8 +2381,7 @@ async function start() {
   $('callPanel').addEventListener('pointerdown', () => document.exitPointerLock());
   media.onDeviceLost = onDeviceLost;
   media.onSpeaking = (speaking) => {
-    speakingWanted = speaking;
-    flushSpeaking();
+    speakingReport.want(speaking);
   };
   initStatus({
     send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
