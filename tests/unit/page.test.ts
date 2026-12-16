@@ -50,6 +50,10 @@ describe('the page as served', () => {
     );
   });
 
+  it('with sign-in at a provider is the page for the root of a site, its tag saying so', () => {
+    expect(renderPage(built('./'), '', 'oidc')).toBe(built('/').replace('data-sign-in=""', 'data-sign-in="oidc"'));
+  });
+
   it('leaves a page with neither as it is', () => {
     expect(renderPage('<p>office</p>', '/apps/office', 'portal')).toBe('<p>office</p>');
   });

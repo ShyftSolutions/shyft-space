@@ -489,7 +489,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (file === path.join(distDir, 'index.html')) {
       fs.readFile(file, 'utf8', (err, html) => {
         if (err) return void res.destroy();
-        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, portal ? 'portal' : ''));
+        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
       });
       return;
     }
