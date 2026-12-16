@@ -12,6 +12,11 @@
 // prints its own counts (entries, exits, snapshots and their bytes, refusals) and, against its own server, how long the
 // Pointing Room clock took (budget 20 ms). It publishes a layout: use it only against its own server (no --url) or a
 // throwaway one, never an office people use. Its own server keeps its data in a throwaway folder.
+//
+// Behind a company portal: `--url wss://host/apps/<slug>/ws` with OFFICE_BOTS_TOKEN (sent as Authorization: Bearer) or
+// OFFICE_BOTS_COOKIE (sent as the Cookie header) in the environment, never on the command line. All bots are then the
+// same person (one name, one member id) but still separate players; the office counts them as one person for
+// MAX_SOCKETS_PER_ADDRESS (100 by default). --pets and --door are refused. `npm run bots -- --help` says it all.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +27,7 @@ import { byKind, randomLook } from '../shared/wardrobe';
 import { startServer, type RunningServer } from '../server/app';
 import { compileWorld } from '../shared/world';
 import type { Layout } from '../shared/layout';
+import { HELP, closedLine, portalAccess, portalRefusal, refusalLine, refusalStatus } from './bots-options';
 
 const TICK_BUDGET_MS = 20;
 /** Pointing Room tickets the host bot imports, and the length of each description. */
@@ -42,6 +48,11 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
+if (args.includes('--help') || args.includes('-h')) {
+  console.log(HELP);
+  process.exit(0);
+}
+
 const [g, s] = (flag('groups') ?? '').split('x').map(Number);
 let groups = g || 0;
 let size = s || 5;
@@ -53,6 +64,15 @@ if (size > MAX_OPEN) fail(`A group is at most ${MAX_OPEN} people (the open-area 
 function fail(message: string): never {
   console.error(message);
   process.exit(1);
+}
+
+// Behind a portal the bots carry the account's credential from the environment (never the command line).
+const access = portalAccess(process.env, flag('url'));
+if (access && 'error' in access) fail(access.error);
+const portal = access && !('error' in access) ? access : undefined;
+if (portal) {
+  const refusal = portalRefusal({ pets: args.includes('--pets'), door: flag('door') !== undefined });
+  if (refusal) fail(refusal);
 }
 
 interface Bot {
@@ -69,7 +89,8 @@ interface Bot {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function connect(url: string, n: number, group: number, opts: { name?: string; admin?: string } = {}): Promise<Bot> {
-  const ws = new WebSocket(url);
+  const ws = portal ? new WebSocket(url, { headers: portal.headers }) : new WebSocket(url);
+  let closedWith: number | null = null;
   const bot: Bot = {
     id: '', group, ws, peers: new Set(), at: { x: 0, y: 0 }, session: '',
     pointing: { snapshots: 0, bytes: 0, exits: 0, refusals: 0, me: null, live: false },
@@ -93,8 +114,14 @@ async function connect(url: string, n: number, group: number, opts: { name?: str
   });
   await new Promise<void>((resolve, reject) => {
     ws.once('open', () => resolve());
-    ws.once('error', reject);
+    ws.once('error', (err) => {
+      // Without a portal credential the error is passed on as it always was.
+      const status = portal ? refusalStatus(String(err.message)) : undefined;
+      reject(status === undefined ? err : new Error(refusalLine(status, n)));
+    });
   });
+  // Behind a portal a refused sign-in opens the socket and closes it with a code: do not wait for a welcome for ever.
+  if (portal) ws.once('close', (code) => (closedWith = code));
   // Every bot has its own look, and every fifth wears an outfit, so the clients have a crowd of different characters to draw.
   const look = randomLook();
   if (n % 5 === 0) {
@@ -108,7 +135,10 @@ async function connect(url: string, n: number, group: number, opts: { name?: str
     ...(opts.admin ? { admin: opts.admin } : {}),
   };
   ws.send(JSON.stringify(join));
-  while (!bot.id) await sleep(10);
+  while (!bot.id) {
+    if (closedWith !== null) fail(closedLine(closedWith, n));
+    await sleep(10);
+  }
   if (args.includes('--pets')) {
     const kinds = ['cat', 'dog', 'rabbit', 'bird'] as const;
     ws.send(JSON.stringify({ t: 'pet', op: 'adopt', kind: kinds[n % 4], color: (n % 3) as 0 | 1 | 2, name: `Pet ${n}` } satisfies ClientMsg));
@@ -189,6 +219,7 @@ async function main() {
   const door = doorRoom ? await setUpDoor(url, http, doorRoom, admin!) : null;
 
   console.log(`${count} bots in ${groups} groups, against ${url}`);
+  if (portal) console.log(`Through a portal (the ${portal.via} from the environment): all ${count} bots are one person with one name and one member id, but separate players.`);
   const bots: Bot[] = [];
   for (let i = 0; i < count; i++) bots.push(await connect(url, i + 1, i % groups));
 

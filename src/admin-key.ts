@@ -2,6 +2,8 @@
 // server or written in a proxy log) or the older `?admin=<token>`, remembered for this tab only, and taken out of the
 // address. The join message still carries it, so the server's rule is unchanged.
 
+import { storageName } from './base';
+
 export const ADMIN_KEY_ITEM = 'shyft.adminKey';
 
 export interface AdminKeyRead {
@@ -42,15 +44,15 @@ export function adminKeyFrom(search: string, hash: string, stored: string | null
 export function takeAdminKey(): string | undefined {
   let stored: string | null = null;
   try {
-    stored = sessionStorage.getItem(ADMIN_KEY_ITEM);
+    stored = sessionStorage.getItem(storageName(ADMIN_KEY_ITEM));
   } catch {
     stored = null; // blocked storage counts as none
   }
   const r = adminKeyFrom(location.search, location.hash, stored);
   if (r.store !== undefined) {
     try {
-      if (r.store === null) sessionStorage.removeItem(ADMIN_KEY_ITEM);
-      else sessionStorage.setItem(ADMIN_KEY_ITEM, r.store);
+      if (r.store === null) sessionStorage.removeItem(storageName(ADMIN_KEY_ITEM));
+      else sessionStorage.setItem(storageName(ADMIN_KEY_ITEM), r.store);
     } catch {
       // not remembered for this tab; the key still works for this load
     }

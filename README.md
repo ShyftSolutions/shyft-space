@@ -317,9 +317,22 @@ ticket text, so treat `data/pointing/` like the rest of `data/`: delete the fold
 ## Signing in
 
 Sign-in is **off** by default: anyone who can open the office's address walks in, and a "member" is a browser, as
-described under Admin. Nothing below changes that until you set `SIGN_IN=oidc`.
+described under Admin. Nothing below changes that until you set `SIGN_IN=oidc` or `SIGN_IN=portal`.
 
-With sign-in on, people sign in with their company account through an OpenID Connect provider before they
+There are two ways to sign in, and the office uses one at a time. `SIGN_IN=oidc`, described here, makes the office talk to
+an OpenID Connect provider itself. `SIGN_IN=portal` (see Behind a company portal, after this section) is for an office
+that sits behind a company portal which signs people in and passes each request on. `SIGN_IN` is `oidc`, `portal` or `off`,
+and the settings of a way are only for that way:
+
+- `SIGN_IN` unset (or empty) while any sign-in setting is present (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`,
+  `SESSION_SECRET`, `SHYFT_PORTAL_ISSUER`, `SHYFT_PORTAL_JWKS_URL`, `SHYFT_APP_AUD`, `PORTAL_ADMIN_ROLE`): the server
+  refuses to start, with one line naming those settings. Otherwise an office that looks protected would run open.
+- `SIGN_IN=off` written out starts without sign-in and ignores the other sign-in settings: that is a choice, so it is not
+  refused. The start line then says `sign-in off` and names the settings it ignores.
+- The settings of both ways at once (for example `SIGN_IN=oidc` with `SHYFT_APP_AUD`): the server refuses to start, with
+  one line naming the settings that do not belong.
+
+With `SIGN_IN=oidc`, people sign in with their company account through an OpenID Connect provider before they
 can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
 `OIDC_CLIENT_SECRET` and `SESSION_SECRET`, plus `PUBLIC_URL`, which is required then.
 
@@ -354,6 +367,92 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
 pretend sign-in provider on `127.0.0.1` with a page of test users, and prints the settings to start the server with. It is
 for trying and testing only: never use it in production.
 
+## Behind a company portal
+
+Some companies run their apps behind one portal that signs everyone in and passes each request on to the right app. The
+office can run like that. The portal signs people in and sends a signed token, good for 60 seconds, with every request;
+the office checks it and takes the person from it. Everything else in the office works as before. It is off unless you set
+`SIGN_IN=portal`, and it is the other way to sign in, not an addition to `SIGN_IN=oidc` (see Signing in).
+
+**Setting it up.** Register the office at the portal under a name, here `office`, so people open it at
+`https://portal.example/apps/office/`. Then start the office with:
+
+```sh
+SIGN_IN=portal
+SHYFT_PORTAL_ISSUER=https://portal.example                  # the portal's address, as its tokens name it
+SHYFT_PORTAL_JWKS_URL=https://portal.example/<where the portal publishes its keys>
+SHYFT_APP_AUD=office                                        # the name you registered
+PORTAL_ADMIN_ROLE=office-admin                              # optional, see below
+```
+
+The first three are required: a missing or bad one stops the server at start, with a line that names it. The portal may pass
+requests on as `/apps/office/...` or with that part taken off; the office answers both ways, for the page, the pictures,
+the API and the socket. `PUBLIC_URL` is not needed.
+
+- **Everything needs the portal's token.** Except `/health`, `/ready` and `/.well-known/app-roles`, every request needs
+  `Authorization: Bearer <token>`, the page and its files included, also when someone reaches the office's own address
+  instead of the portal's. The token is read from that header only, never from the address. Without a good token the answer
+  is 401 (for a page request, one plain line). A good token is signed by a key in the portal's key set (RS256, RS384, RS512,
+  ES256, ES384 or ES512; the office keeps the set an hour), names the portal as issuer and `SHYFT_APP_AUD` as audience, has
+  an end time, and carries the account's `user_id` as a UUID. If the office cannot read the key set it answers 503, not
+  401, so that nobody is told to sign in again because of the portal's trouble. A socket is checked when it opens: a
+  connection that is open stays open when its 60-second token runs out. `/.well-known/app-roles` lists the roles for the
+  portal's form: `member`, and the admin role when `PORTAL_ADMIN_ROLE` is set.
+- **Who you are.** Your member id is the account's `user_id` and your name is the account's name ("Shyft colleague" when
+  it has none, or only an address). The join card shows the name as text: the page cannot change it or the id, which
+  differs from `SIGN_IN=oidc`, where the name can be edited. Email, groups and the token's own ids are never kept, shown or
+  logged; a refused token is logged as one word, at most once a minute. Ids change when this is switched on, so use a fresh
+  data volume.
+- **When the sign-in ends.** The portal closes the person's connection. The page then shows one card, in both views:
+  "You're signed out of the office. Sign in again to come back." with a button that loads the page again (the portal does
+  the signing in); or, when the person's access changed, "Your access to the office has changed. Open it again to
+  carry on." It does not keep trying to reconnect. Ten minutes before the end the page shows a notice: "Your sign-in ends
+  in 10 minutes. You'll be asked to sign in again, and a call you're in will end." A sign-in ending does end a call: the
+  card switches the camera, microphone and screen share off. The notice needs the end time that comes with a browser
+  sign-in; a personal access token has none, so there is no notice, and the office's longest stay of one day applies.
+- **Admin.** `PORTAL_ADMIN_ROLE` is optional. People whose role at the portal (`app_role`) is exactly that are admins;
+  unset, no role gives admin. It cannot be `member`. `ADMIN_TOKEN` works as before.
+- **Limits.** The portal sends no visitor address, so `MAX_SOCKETS_PER_ADDRESS` (default 100) and the limit on character
+  lookups count per signed-in person, not per address, and `TRUST_PROXY` does not matter for them. One person with 100
+  tabs open is refused with 429 on the 101st.
+- **One web address for every app.** Every app behind the portal is served from the portal's address, so the browser
+  treats them as one site. A page of another app (or a flaw in a script of one) can open the office's socket and API as
+  the signed-in person, read what the office keeps in that browser, and use the camera and microphone permission that was
+  given. The office puts its own name in front of what it stores in the browser (`/apps/office:`), so apps do not trip over
+  each other's names. That is tidiness, not a wall, and it comes with choosing the portal over `SIGN_IN=oidc`.
+- **The item helper.** The studio's item helper waits up to 60 seconds for its answer by default. A portal that cuts
+  requests at 60 seconds cuts first, so set `ITEM_AI_TIMEOUT_MS=50000` behind one.
+
+**Trying it here.** `npm run fake-portal` starts a pretend portal on `127.0.0.1` with two test users. It signs people in,
+passes requests on with a signed token and can break its tokens on purpose; it is for trying and testing only, never for
+production. The office's page comes from `dist/`, so build it first:
+
+```sh
+npm run build
+npm run fake-portal -- --port 3400 --target http://127.0.0.1:3321   # prints the settings below and a personal token
+SIGN_IN=portal SHYFT_PORTAL_ISSUER=http://127.0.0.1:3400 SHYFT_PORTAL_JWKS_URL=http://127.0.0.1:3400/.well-known/jwks.json \
+  SHYFT_APP_AUD=office PORT=3321 DATA_DIR=/tmp/office-try npm start
+```
+
+Then open `http://127.0.0.1:3400/login?as=alex` and the office at `http://127.0.0.1:3400/apps/office/`. `npm run fake-portal`
+prints the controls that end a sign-in, change a role, restart the portal and so on; `--strip-prefix` makes it pass
+requests on without `/apps/office`.
+
+**Load check through a portal.** `npm run bots` can join an office behind a portal with the credential in the
+environment (a command line shows in the process list; the tool never prints either value). Set one of the two:
+
+```sh
+OFFICE_BOTS_TOKEN=<the personal token the pretend portal printed> \
+  npm run bots -- --url ws://127.0.0.1:3400/apps/office/ws --count 25 --groups 5x5
+OFFICE_BOTS_COOKIE='<name>=<value>' npm run bots -- --url wss://portal.example/apps/office/ws --count 25 --groups 5x5
+```
+
+A token is sent as `Authorization: Bearer <token>`, a cookie as the `Cookie` header, and `Origin` is the address's own
+origin. Every bot is then the same person, with the account's name and id, but they still count as separate players and
+the check of who is linked to whom works as usual. The office counts all of them as one person for
+`MAX_SOCKETS_PER_ADDRESS`, so more bots than that are refused (the tool says so; a portal may show the 429 as a 502).
+`--pets` and `--door` are refused in this mode, because they depend on bots being different people.
+
 ## Settings
 
 | Variable | What it does |
@@ -366,16 +465,20 @@ for trying and testing only: never use it in production.
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
 | `APP_REVISION` | The build the server reports in `/health` and its start line (default `unknown`; up to 64 letters, digits, dots, dashes or underscores). The image sets it from its `GIT_SHA` build argument |
 | `ADMIN_TOKEN` | Enables the admin role for `#admin=<token>`: the part after `#` is not sent to the server or written in a proxy log, and the page takes it out of the address and remembers it for this tab (`?admin=<token>` still works) |
-| `SIGN_IN` | `oidc` switches sign-in on (see Signing in); unset, empty or `off` (the default) leaves it off, and then the four settings below are ignored. With it on, `PUBLIC_URL` is required and must use `https://` (`http://` only on `localhost`, `127.0.0.1` or `[::1]`) |
-| `OIDC_ISSUER_URL` | With sign-in on: the provider's issuer URL, copied exactly (trailing slash included). `https://`, or `http://` only on a loopback host |
-| `OIDC_CLIENT_ID` | With sign-in on: the client id the provider gave the office |
-| `OIDC_CLIENT_SECRET` | With sign-in on: the client secret. Never shown in the log |
-| `SESSION_SECRET` | With sign-in on: the key that signs sign-in cookies, at least 32 characters (for example `openssl rand -hex 32`). Changing it signs everyone out. Never shown in the log |
+| `SIGN_IN` | `oidc`, `portal` or `off`. `oidc` and `portal` switch sign-in on, each its own way (see Signing in and Behind a company portal). Unset or empty, with none of the sign-in settings present, leaves it off (the default). Unset or empty with any sign-in setting present refuses to start, with one line naming them. `SIGN_IN=off` written out starts without sign-in and ignores the other sign-in settings. The settings of both ways at once refuse to start. With `oidc`, `PUBLIC_URL` is required and must use `https://` (`http://` only on `localhost`, `127.0.0.1` or `[::1]`) |
+| `OIDC_ISSUER_URL` | With `SIGN_IN=oidc`: the provider's issuer URL, copied exactly (trailing slash included). `https://`, or `http://` only on a loopback host |
+| `OIDC_CLIENT_ID` | With `SIGN_IN=oidc`: the client id the provider gave the office |
+| `OIDC_CLIENT_SECRET` | With `SIGN_IN=oidc`: the client secret. Never shown in the log |
+| `SESSION_SECRET` | With `SIGN_IN=oidc`: the key that signs sign-in cookies, at least 32 characters (for example `openssl rand -hex 32`). Changing it signs everyone out. Never shown in the log |
+| `SHYFT_PORTAL_ISSUER` | With `SIGN_IN=portal`, required: the portal's address, exactly as its tokens name it as issuer. `https://`, or `http://` only on a loopback host; no user name, password, query or `#` part. Its origin is also accepted as the origin of pages, as an entry in `ALLOWED_ORIGINS` |
+| `SHYFT_PORTAL_JWKS_URL` | With `SIGN_IN=portal`, required: the address where the portal publishes the keys its tokens are signed with. Same rules as the issuer. The office keeps the set an hour and asks again for a key it does not know (at most every 30 seconds); while it cannot be read, requests that need a check get 503 |
+| `SHYFT_APP_AUD` | With `SIGN_IN=portal`, required: the office's name at the portal (1 to 63 lower-case letters, digits or dashes, not starting with a dash). Tokens must name it as audience, and the office answers under `/apps/<it>/` as well as at the root |
+| `PORTAL_ADMIN_ROLE` | With `SIGN_IN=portal`, optional: the portal role (`app_role`) whose people are admins, 1 to 64 plain characters and not `member`. Unset, no role gives admin. `ADMIN_TOKEN` works either way |
 | `ALLOWED_ORIGINS` | Optional: comma-separated web origins such as `https://office.example.com`. The server accepts connections only from pages on its own address (any local port when it is reached on `localhost`); a page from anywhere else is refused and logged once. Set this when a reverse proxy rewrites the `Host` header, or every visitor is refused |
 | `FRAME_ANCESTORS` | Optional: other sites that may show the office in a frame, such as a company portal: web origins separated by spaces, each `http://` or `https://`, a host and an optional port (`https://portal.example`; no path, query, wildcard or user name). Unset, only the office's own pages may frame it |
 | `MAX_SOCKETS` | The most connections open at once, from everyone together (default 500; a whole number from 1 to 10000). One more is refused with 503 and the page tries again later |
-| `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address |
-| `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper |
+| `MAX_SOCKETS_PER_ADDRESS` | The most connections open at once from one address (default 100, as a whole company can sit behind one address; 1 to 10000). One more is refused with 429. Behind a proxy, set `TRUST_PROXY`, or every visitor counts as the proxy's address. With `SIGN_IN=portal` it counts per signed-in person instead (the portal sends no address), and `TRUST_PROXY` does not matter for it |
+| `ITEM_AI_KEY`, `ITEM_AI_MODEL`, `ITEM_AI_URL`, `ITEM_AI_TIMEOUT_MS` | Optional: the service behind the studio's item helper (see Furnishing the office). Without a key there is no helper. The helper waits 60 seconds for an answer by default (`ITEM_AI_TIMEOUT_MS=50000` behind a portal that cuts requests at 60 seconds) |
 | `OFFICE_FAKE_DATE` | Optional: an ISO date-time such as `2026-12-20T21:30:00`. The server's clock starts there and then runs on normally, to check seasonal touches and time-of-day light |
 | `OFFICE_HEMISPHERE` | `north` (default) or `south`: which way the seasons run |
 | `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
@@ -469,7 +572,8 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
 - **Sign-in.** Take `OIDC_CLIENT_SECRET` and `SESSION_SECRET` from your secret store, set an `https://` `PUBLIC_URL`, and
-  start on a fresh data volume (see Signing in).
+  start on a fresh data volume (see Signing in). Behind a company portal there is no secret to store: set the portal's
+  three addresses and names and start on a fresh data volume (see Behind a company portal).
 
 ### Backups and going back
 
@@ -580,6 +684,8 @@ carry it too).
 npm run typecheck
 npm test                                       # unit and integration tests
 npm run bots -- --count 25 --groups 5x5        # 25 headless players: checks links and server speed
+OFFICE_BOTS_TOKEN=<token> npm run bots -- --url ws://127.0.0.1:3400/apps/office/ws --count 25 --groups 5x5   # the same through a portal (see Behind a company portal); OFFICE_BOTS_COOKIE works too
+npm run fake-portal -- --port 3400 --target http://127.0.0.1:3321   # a pretend company portal for trying SIGN_IN=portal
 npm run bots -- --count 25 --groups 5x5 --door meet-b   # also a Pointing Room in Meeting Room B: 500 imported tickets, bots walking in and out (its own server only)
 node tools/e2e/ui-sweep.mjs --url http://localhost:3320 --admin <token> --quick --out sweep   # UI sweep (see below)
 ```

@@ -11,7 +11,7 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
-import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen } from './join';
+import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
 import {
   CHAT_HOLD_KEY, NEARBY_REFUSED, NOBODY_NEAR_TEXT, NO_DRAFT, SentNearby,
   chatEnter, chatTarget, conversationStarted, draftTyped, linkState, switchPressed, switchView, type ChatPlace, type ChatTo,
@@ -81,6 +81,8 @@ import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
 import { takeAdminKey } from './admin-key';
+import { openPortalSession } from './portal-client';
+import { showSignedOut, signedOutShown } from './signed-out';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -1117,6 +1119,15 @@ function toggleDevice(which: 'mic' | 'cam') {
   devicesQueue = devicesQueue.then(applyDevices);
 }
 
+/** The sign-in ended (the card is about to show): held keys let go, microphone, camera and screen share off by the buttons' own functions, no "Reconnecting…". */
+function switchEverythingOff() {
+  keys.clear();
+  if (wantMic) toggleDevice('mic');
+  if (wantCam) toggleDevice('cam');
+  if (shareStatus === 'sharing') toggleShare();
+  dropNotice('conn'); // it says "Reconnecting…", and the page no longer does
+}
+
 /** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
 const deviceBlock: Record<'mic' | 'cam', string | null> = { mic: null, cam: null };
 function setDeviceBlocked(which: 'mic' | 'cam', reason: string | null) {
@@ -1292,6 +1303,13 @@ async function startShare() {
   refreshCallPanel();
   // getDisplayMedia is called inside the click's own turn: the browser wants a user gesture.
   const r = await shareScreen();
+  if (r.ok && signedOutShown()) {
+    // The sign-in ended while the picker was open: take what was chosen straight back.
+    r.video.stop();
+    r.audio?.stop();
+    shareStatus = 'idle';
+    return;
+  }
   if (!r.ok) {
     shareStatus = 'idle';
     if (r.error === 'os') {
@@ -2400,7 +2418,11 @@ async function start() {
   // Paint the office behind the join card.
   renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
-  const profile = await showJoinScreen();
+  // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
+  const portalSession = openPortalSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
+  const who = portalSession ? await portalSession.start() : undefined;
+  if (who) useMemberId(who.memberId);
+  const profile = await showJoinScreen({ fixedName: who?.name });
   me = {
     id: 'local', memberId: getMemberId(), name: profile.name, look: profile.look, avatar: makeAvatar(profile.look),
     avatarChoice: profile.avatar,
@@ -2490,6 +2512,7 @@ async function start() {
   // `page` is this load's own key, kept in memory only: session storage would be copied by "Duplicate tab", and the
   // duplicate must count as another page, not as this one coming back.
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin, page: newMemberUuid() };
+  portalSession?.attach(net, switchEverythingOff);
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.

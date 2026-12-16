@@ -57,9 +57,10 @@ export async function connectClient(
      */
     arrive?: boolean;
   } = {},
+  path = '/ws',
 ): Promise<TestClient> {
   const { arrive = extra.page === undefined, ...socketOptions } = wsOptions;
-  const ws = new WebSocket(`ws://localhost:${port}/ws`, socketOptions);
+  const ws = new WebSocket(`ws://localhost:${port}${path}`, socketOptions);
   const closed = new Promise<number>((resolve) => ws.once('close', resolve));
   const log: ServerMsg[] = [];
   let cursor = 0;

@@ -4,6 +4,7 @@ import type { DeskLook } from '../shared/desk-look';
 import type { Layout } from '../shared/layout';
 import { setWorld } from '../shared/map';
 import { compileWorld } from '../shared/world';
+import { at } from './base';
 import { session } from './session';
 
 export interface ApiResult<T = any> {
@@ -13,7 +14,7 @@ export interface ApiResult<T = any> {
 
 /** Calls the builder HTTP API as this connection. */
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<ApiResult<T>> {
-  const res = await fetch(path, {
+  const res = await fetch(at(path), {
     method,
     headers: { 'x-shyft-session': session.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),

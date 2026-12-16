@@ -34,10 +34,10 @@ import {
   SIGNED_OUT_CLOSE,
   type Identity,
   type MeBody,
-  type SignInConfig,
+  type OidcConfig,
 } from './sign-in';
 
-export interface SignInOptions extends SignInConfig {
+export interface SignInOptions extends OidcConfig {
   /** The clock for cookies (ms); tests move it. The provider's tokens are checked against the real clock. */
   now?: () => number;
   /** The client's address for the per-address limits (TRUST_PROXY aware). */
@@ -49,6 +49,8 @@ export interface SignInOptions extends SignInConfig {
 }
 
 export interface SignInRuntime {
+  /** Only behind a portal (server/portal.ts): checks the request, once, before the functions below are asked about it. */
+  prepare?(req: http.IncomingMessage): Promise<'ok' | 'refused' | 'unavailable'>;
   /** Answers /auth/* and returns true; false for any other path. */
   route(req: http.IncomingMessage, res: http.ServerResponse, path: string): boolean;
   /** What GET /api/me answers. */

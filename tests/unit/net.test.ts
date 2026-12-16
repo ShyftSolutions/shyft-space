@@ -277,6 +277,27 @@ describe('Net join: the page key and the try number', () => {
     expect(joinOf(last()).pageTry).toBe(3);
   });
 
+  it('takes no number for a socket held back while the close hook decides', async () => {
+    let settle!: (v: 'retry') => void;
+    const net = new Net({ random: () => 1 });
+    net.onClose = () => new Promise((resolve) => (settle = resolve));
+    net.connect(PAGE_JOIN);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    last().onclose!();
+    vi.advanceTimersByTime(60_000);
+    net.checkNow(); // held back
+    net.connect(PAGE_JOIN); // held back too
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    settle('retry');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    const page = (PAGE_JOIN as { page: string }).page;
+    expect(FakeWebSocket.instances.map(joinOf)).toMatchObject([{ page, pageTry: 1 }, { page, pageTry: 2 }]);
+  });
+
   it('does not change the join it was given, and leaves other messages alone', () => {
     const net = new Net();
     net.connect(PAGE_JOIN);

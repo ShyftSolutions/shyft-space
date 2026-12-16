@@ -4,6 +4,7 @@ import { currentCatalog, setCustomObjects } from '../shared/catalog';
 import { customObjects } from '../shared/catalog';
 import { viewRect, type CustomObject, type View } from '../shared/objects';
 import { makeCanvas, toTexture, type Texture } from './art';
+import { at } from './base';
 
 interface Loaded {
   object: CustomObject;
@@ -36,7 +37,7 @@ export function updateCustomObjects(list: readonly CustomObject[], onReady: () =
       for (const k of [...textures.keys()]) if (k.startsWith(`${o.id}/`)) textures.delete(k);
       onReady();
     };
-    img.src = o.url;
+    img.src = at(o.url);
   }
 }
 
