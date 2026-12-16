@@ -424,6 +424,8 @@ export class Builder {
   }
 
   private async restore(rev: number) {
+    // Why: the newest version is read before the wait; one that arrives while the old version is being fetched was never shown, so it must stay a version to merge with, not be taken as seen.
+    const newest = published?.rev;
     this.busy = true;
     this.emit();
     const r = await api(`/api/layout?rev=${rev}`);
@@ -431,7 +433,7 @@ export class Builder {
     if (r.status !== 200) return this.tell('That version is no longer kept.');
     this.history.push(this.layout, this.baseRev);
     // The restored layout is meant as the office from now on, so it is based on the newest version: publishing it replaces that, not merges "no change" into it.
-    const moved = published ? this.moveBase(published.rev) : false;
+    const moved = newest !== undefined && this.moveBase(newest);
     this.setLayout(r.body.layout);
     if (moved) this.checkBehind();
     this.tell(`Version #${rev} is in your draft. Publish to make it live.`);
@@ -466,10 +468,12 @@ export class Builder {
     this.emit();
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    const r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: this.layout });
+    const sent = this.layout;
+    const r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: sent });
     this.busy = false;
     if (r.status === 200) {
-      this.baseRev = r.body.rev;
+      // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
+      if (this.layout === sent) this.baseRev = r.body.rev;
       this.lastOwnRev = r.body.rev;
       this.message = '';
       this.saveText = 'Published';
@@ -489,7 +493,10 @@ export class Builder {
   }
 
   private async beginMerge(currentRev: number) {
+    // Why: an undo while the two versions are fetched changes the version the draft is based on; a merge worked out from the old one would bring back what the undo took away.
+    const baseRev = this.baseRev;
     const [b, t] = await Promise.all([api(`/api/layout?rev=${this.baseRev}`), api(`/api/layout?rev=${currentRev}`)]);
+    if (this.baseRev !== baseRev) return;
     if (t.status !== 200) return this.tell('Couldn’t load the latest office to merge with.');
     this.merge = { base: b.status === 200 ? b.body.layout : null, theirs: t.body.layout, rev: currentRev };
     const { clashes } = mergeLayouts(this.merge.base, this.merge.theirs, this.layout);
