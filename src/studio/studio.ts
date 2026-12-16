@@ -46,8 +46,6 @@ export class Studio {
   private opened = false;
   private helperAbort: AbortController | null = null;
   private helperMessage = '';
-  /** The saved draft could not be read (no answer came), so what is shown is a blank design: it is not saved over the draft until the member changes it. */
-  private draftUnread = false;
 
   constructor(private deps: StudioDeps) {
     this.root.id = 'studio';
@@ -67,42 +65,46 @@ export class Studio {
     return this.opened;
   }
 
-  /** Opens the studio on `seed`, or on the member's saved draft, or on a fresh design. */
+  /**
+   * Opens the studio on `seed` (nothing is asked of the server), or on the member's saved draft, or on a fresh design. When the saved
+   * design cannot be read (no answer, or a refusal such as 401 just after a restart) it does not open at all, so nothing is shown
+   * that could be saved over the draft that is there; the next press tries again.
+   */
   async open(seed?: Seed) {
+    const fromDraft = !seed;
+    if (!seed) {
+      const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean; error?: string }>('/api/studio/draft');
+      if (r.status === 200 && typeof r.body.design === 'object') seed = { design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper };
+      else if (r.status === 204) seed = { design: m.newDesign('floor') }; // only 204 says nothing is saved
+      else if (r.status === 409 && r.body?.error === 'in-match') return this.deps.notice('Leave the match before you build.');
+      else if (r.status === 403) return this.deps.notice(r.body?.error === 'building-off' ? 'An admin has turned building off.' : 'Only members can build.');
+      else return this.deps.notice('Couldn’t reach the office. Try again in a moment.');
+    }
     this.opened = true;
-    this.draftUnread = false;
     this.root.hidden = false;
     this.notes = [];
     this.undoStack = [];
     this.redoStack = [];
-    if (seed) this.load(seed);
-    else {
-      const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean }>('/api/studio/draft');
-      if (r.status === 200 && typeof r.body.design === 'object') this.load({ design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper });
-      else if (r.status === 0) {
-        this.draftUnread = true;
-        this.load({ design: m.newDesign('floor') }, false);
-        this.notes = ['Couldn’t reach the office, so your saved draft isn’t shown. Close the studio and open it again in a moment.'];
-      } else this.load({ design: m.newDesign('floor') });
-    }
-    this.saveText = seed ? '' : this.saveText;
+    this.load(seed);
+    this.saveText = fromDraft ? this.saveText : '';
     this.render();
     this.panel.focus();
   }
 
   close() {
+    if (!this.opened) return;
     this.opened = false;
     this.root.hidden = true;
     clearTimeout(this.timer);
     void this.flushDraft();
   }
 
-  private load(seed: Seed, save = true) {
+  private load(seed: Seed) {
     this.design = structuredClone(seed.design);
     this.itemId = seed.itemId;
     this.fromHelper = !!seed.fromHelper;
     this.selected = this.design.parts.length ? 0 : null;
-    if (save) this.scheduleDraft();
+    this.scheduleDraft();
   }
 
   // ------------------------------------------------------------------ changing the design
@@ -226,14 +228,12 @@ export class Studio {
   // ------------------------------------------------------------------ the server
 
   private scheduleDraft() {
-    this.draftUnread = false; // a change the member made: this design is theirs to keep
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.flushDraft(), AUTOSAVE_MS);
   }
 
   private async flushDraft() {
     clearTimeout(this.timer);
-    if (this.draftUnread) return;
     const r = await api('/api/studio/draft', 'PUT', { design: this.design, ...(this.itemId ? { itemId: this.itemId } : {}), fromHelper: this.fromHelper });
     this.saveText = r.status === 200 ? 'Draft saved' : r.status === 429 ? '' : 'Draft not saved';
     if (this.opened) this.render();

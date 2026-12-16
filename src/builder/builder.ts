@@ -250,8 +250,10 @@ export class Builder {
     } finally {
       this.busy = false;
     }
-    // No answer: the saved draft is unknown, so build mode does not open on the plain office (the next save would replace the draft).
-    if (r.status === 0) return this.host.notice('Couldn’t reach the office. Try again in a moment.', 4000);
+    // Only an answer that says what is saved lets build mode open: 200 (a draft) or 204 (none). No answer, or a refusal after a restart (401),
+    // is not "no draft": opening on the plain office would let the next save replace the draft that is there.
+    if (r.status === 409 && r.body?.error === 'in-match') return this.host.notice('Leave the match before you build.', 4000);
+    if (r.status !== 200 && r.status !== 204 && r.status !== 403) return this.host.notice('Couldn’t reach the office. Try again in a moment.', 4000);
     const base = published;
     if (!base) return this.host.notice('The office hasn’t loaded yet.', 3000);
     if (r.status === 403) return this.host.notice(r.body?.error === 'building-off' ? 'An admin has turned building off.' : 'Only members can build.', 4000);
@@ -419,7 +421,7 @@ export class Builder {
     this.saveTimer = 0;
     const gone = await api('/api/draft', 'DELETE');
     if (gone.status === 0) {
-      // No answer: the server may still have the draft, so it is not started over; the edits that were waiting to be saved still are.
+      // No answer: the draft may or may not be gone, so nothing is started over; the edits that were waiting to be saved still are.
       if (unsaved) this.scheduleSave();
       return this.tell('Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.');
     }

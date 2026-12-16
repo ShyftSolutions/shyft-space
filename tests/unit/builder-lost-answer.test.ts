@@ -245,6 +245,27 @@ describe('Builder when a request gets no answer', () => {
     expect(f.rows).toEqual([]);
   });
 
+  it.each([401, 404, 500, 503])('enter: an answer %i is not "no draft": build mode does not open on the plain office', async (status) => {
+    const f = make();
+    fetchBy({ 'GET /api/layout': answers(200, { rev: 1, layout: office, by: { name: 'Ana' }, at: 0 }) });
+    await loadLayout();
+    fetchBy({ 'GET /api/draft': answers(status, { error: 'no-session' }) });
+    await run(f, 'enter');
+    expect(f.said).toEqual(['Couldn’t reach the office. Try again in a moment.']);
+    expect(f._active).toBe(false);
+    expect(f.busy).toBe(false);
+  });
+
+  it('enter: in a match the person is told to leave it, not that the office cannot be reached', async () => {
+    const f = make();
+    fetchBy({ 'GET /api/layout': answers(200, { rev: 1, layout: office, by: { name: 'Ana' }, at: 0 }) });
+    await loadLayout();
+    fetchBy({ 'GET /api/draft': answers(409, { error: 'in-match' }) });
+    await run(f, 'enter');
+    expect(f.said).toEqual(['Leave the match before you build.']);
+    expect(f._active).toBe(false);
+  });
+
   describe('publish with no answer and an autosave waiting', () => {
     const live = (extra: Record<string, unknown> = {}) => make({ scheduleSave: proto.scheduleSave, flushSave: proto.flushSave, saveTimer: 9, saveText: 'Saving…', ...extra });
 
