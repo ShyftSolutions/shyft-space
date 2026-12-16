@@ -152,6 +152,30 @@ describe('signing in', () => {
     expect((await meOf(office.port, walk.cookie)).body.signedIn).toBe(true);
   });
 
+  it('leads back to the office\'s own page also when the provider goes away after it has answered before', async () => {
+    let clock = Date.now();
+    office = await startSignedInOffice({ now: () => clock });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const start = () => fetch(`http://localhost:${office!.port}/auth/start`, { redirect: 'manual' });
+    expect((await start()).headers.get('location')).toContain(`${office.issuer.url.replace(/\/$/, '')}/`);
+    const inside = await connectSignedIn(office.port, await signInAs(office.port, 'sam'), 'Sam');
+    const alex = await signInAs(office.port, 'alex');
+
+    office.issuer.setDown(true);
+    clock += 6_000;
+    const down = await start();
+    expect(down.headers.get('location')).toBe('/');
+    expect(setCookies(down).get('shyft-office-note')?.value).toBe('unreachable');
+    // Who is in stays in, and who has signed in already still comes in.
+    const later = await connectSignedIn(office.port, alex, 'Alex');
+    await inside.next('join', (m) => m.player.id === later.id);
+
+    office.issuer.setDown(false);
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+    inside.close();
+    later.close();
+  });
+
   it('limits /auth/start and /auth/callback to 120 a minute per address', async () => {
     office = await startSignedInOffice();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
