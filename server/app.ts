@@ -535,7 +535,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   layouts.pruneDrafts();
   const pruner = setInterval(guarded('office draft pruning', () => layouts.pruneDrafts()), 24 * 60 * 60 * 1000);
   pruner.unref();
-  validateOffice();
+  try {
+    validateOffice();
+  } catch (err) {
+    console.warn('office check:', (err as Error).message); // a published office may break these rules (a pod with no desks); it still opens
+  }
   const store = opts.dataDir ? new StateStore(opts.dataDir) : null;
   const loaded = opts.dataDir ? loadState(opts.dataDir) : undefined;
   const office: OfficeState = new OfficeState(() => [...conns.values()].map((c) => c.p), {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
 import { setStudioItems } from '../../shared/catalog';
+import { defaultLayout } from '../../shared/default-layout';
 import type { ItemDefinition, Kind } from '../../shared/items';
 import { cloneLayout, type Layout, type PlacedObject } from '../../shared/layout';
 import { compileDefault, setWorld } from '../../shared/map';
@@ -71,6 +72,35 @@ afterEach(async () => {
   setStudioItems([]);
   setWorld(compileDefault());
   fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+describe('a desk pod with no desks', () => {
+  /** Publishes `layout`, restarts, and expects the same office back with one line in the log. */
+  async function survives(layout: Layout, warning: string) {
+    const a = await join('Ana');
+    expect(await publish(a, 1, layout)).toMatchObject({ status: 200, body: { rev: 2 } });
+    const before = await current(a);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await restart();
+    expect(warn.mock.calls).toEqual([['office check:', warning]]);
+    const after = await current(await join('Ben'));
+    expect(after.rev).toBe(2);
+    expect(after.layout).toEqual(before.layout);
+    expect(setAside()).toEqual([]);
+  }
+
+  it('starts again with the same office after the desks of a pod were deleted', async () => {
+    const l = cloneLayout(defaultLayout());
+    const [x0, y0, x1, y1] = l.pods[0].rects[0];
+    l.objects = l.objects.filter((o) => !(o.kind === 'desk' && o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1));
+    await survives(l, `Desk pod ${l.pods[0].id} contains no desks`);
+  });
+
+  it('starts again with the same office after a new pod was drawn on empty floor', async () => {
+    const l = cloneLayout(defaultLayout());
+    l.pods.push({ id: 'pod-new', name: 'New team', rects: [[15, 2, 18, 2]], mode: 'ambient' });
+    await survives(l, 'Desk pod pod-new contains no desks');
+  });
 });
 
 describe('a copy at the edge, pinned to the smaller version of its item', () => {
