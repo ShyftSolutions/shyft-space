@@ -119,6 +119,8 @@ interface Peer {
   offerRepeats: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
+  /** Makes a normal offer on this connection and sends it, then watches for its answer. Never throws. */
+  offer: () => Promise<void>;
   /**
    * Messages not looked at yet, oldest first. The list belongs to the connection, not the person: a call the browser never
    * finishes on a closed connection must not hold up the next one.
@@ -415,8 +417,7 @@ export class MeshTransport implements MediaTransport {
     const pc = peer.pc;
     const mid = peer.audioTx.mid;
     if (this.voiceTuningOff || mid === null) return pc.setRemoteDescription(description);
-    const people = 1 + [...this.kinds.values()].filter((k) => k === 'conversation').length;
-    const twice = voiceTwice(this.kinds.get(peer.id), people);
+    const twice = this.wantsTwice(peer);
     const sdp = description.sdp && tuneVoice(description.sdp, mid, { twice });
     if (sdp === description.sdp) {
       await pc.setRemoteDescription(description);
@@ -432,6 +433,12 @@ export class MeshTransport implements MediaTransport {
       }
     }
     peer.twice = twice;
+  }
+
+  /** Whether the voice sent to this person should go twice: they are in my conversation, and it has at most 8 people with me. */
+  private wantsTwice(peer: Peer): boolean {
+    const people = 1 + [...this.kinds.values()].filter((k) => k === 'conversation').length;
+    return voiceTwice(this.kinds.get(peer.id), people);
   }
 
   async setLocal(state: { mic: boolean; cam: boolean }) {
@@ -876,6 +883,19 @@ export class MeshTransport implements MediaTransport {
       offerRepeats: 0,
       makingOffer: false,
       ignoreOffer: false,
+      offer: async () => {
+        peer.offerTimer = undefined;
+        try {
+          peer.makingOffer = true;
+          await pc.setLocalDescription();
+          this.send(peer, { description: pc.localDescription });
+          this.armOfferWatch(peer);
+        } catch (err) {
+          if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
+        } finally {
+          peer.makingOffer = false;
+        }
+      },
       waiting: [],
       stepping: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
@@ -898,26 +918,13 @@ export class MeshTransport implements MediaTransport {
     this.preferCodecs(peer.screenVideoTx);
     this.prioritizeVoice(peer);
 
-    const offer = async () => {
-      peer.offerTimer = undefined;
-      try {
-        peer.makingOffer = true;
-        await pc.setLocalDescription();
-        this.send(peer, { description: pc.localDescription });
-        this.armOfferWatch(peer);
-      } catch (err) {
-        if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
-      } finally {
-        peer.makingOffer = false;
-      }
-    };
     // Both sides add the same four slots and both want to offer at once. When the polite side's offer is rolled back, Chrome
     // answers the other offer with new slots instead of the ones it added, which leaves two sets and breaks the screen slots.
     // So the polite side waits to answer first, and offers on its own only if nothing arrives. A connection built to follow
     // the other side's rebuild waits the same way, whichever side it is.
     pc.onnegotiationneeded = () => {
-      if ((polite || peer.answering) && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void offer(), FIRST_OFFER_WAIT_MS);
-      else void offer();
+      if ((polite || peer.answering) && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void peer.offer(), FIRST_OFFER_WAIT_MS);
+      else void peer.offer();
     };
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.send(peer, { candidate });
