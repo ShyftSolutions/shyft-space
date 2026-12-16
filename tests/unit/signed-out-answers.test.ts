@@ -172,6 +172,100 @@ describe('looking again when the tab is shown', () => {
   });
 });
 
+describe('the notice comes back when the tab is shown and the sign-in is still over', () => {
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+
+  it('a "signed out" answer to that question raises the notice again, and each look raises it once', async () => {
+    const ask = vi.fn(async () => ({ status: 401, body: SIGNED_OUT }));
+    const { ended, renewed } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    expect(ended).toHaveBeenCalledTimes(1);
+    askAgain();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(2);
+    askAgain();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(3);
+    expect(renewed).not.toHaveBeenCalled();
+  });
+
+  it('a good answer is renewed, as before, and the next look asks nothing', async () => {
+    const ask = vi.fn(async () => ({ status: 200, body: [] }));
+    const { ended, renewed } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    askAgain();
+    await settle();
+    expect(renewed).toHaveBeenCalledTimes(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+    askAgain();
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('no answer, or any other answer, changes nothing', async () => {
+    for (const answer of [null, { status: 401, body: { error: 'something else' } }, { status: 401, body: undefined }, { status: 503, body: SIGNED_OUT }, { status: 500, body: undefined }]) {
+      const { ended, renewed } = watch(async () => answer);
+      sawAnswer(401, SIGNED_OUT);
+      askAgain();
+      await settle();
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(renewed).not.toHaveBeenCalled();
+      stop!();
+    }
+  });
+
+  it('a question already running when the tab is shown brings the notice back with its 401', async () => {
+    let answer!: (v: { status: number; body: unknown }) => void;
+    const ask = vi.fn(() => new Promise<{ status: number; body: unknown }>((r) => (answer = r)));
+    const { ended } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    clock = 5 * MIN;
+    pictureFailed(); // a picture asked first
+    askAgain(); // then the tab was shown: the same question
+    expect(ask).toHaveBeenCalledTimes(1);
+    answer({ status: 401, body: SIGNED_OUT });
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
+  it('a question that a picture asked alone does not double the notice', async () => {
+    const ask = vi.fn(async () => ({ status: 401, body: SIGNED_OUT }));
+    const { ended } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    clock = 5 * MIN;
+    pictureFailed();
+    await settle();
+    sawAnswer(401, SIGNED_OUT);
+    sawAnswer(401, SIGNED_OUT);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('a look that was asked once does not make the next picture question bring the notice back', async () => {
+    const ask = vi.fn(async () => ({ status: 401, body: SIGNED_OUT }));
+    const { ended } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    askAgain();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(2);
+    clock = 5 * MIN;
+    pictureFailed();
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
+  it('an answer after watching stopped changes nothing', async () => {
+    let answer!: (v: { status: number; body: unknown }) => void;
+    const { ended } = watch(() => new Promise((r) => (answer = r)));
+    sawAnswer(401, SIGNED_OUT);
+    askAgain();
+    stop!();
+    answer({ status: 401, body: SIGNED_OUT });
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('signing in again in a new tab', () => {
   it('writes the mark first, then opens the sign-in without a link back to this tab', () => {
     const open = vi.fn(() => void order.push('open'));

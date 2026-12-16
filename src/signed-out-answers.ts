@@ -26,6 +26,8 @@ let watch: (Watch & Required<WatchDeps>) | null = null;
 let over = false;
 let lastAsk: number | null = null;
 let asking = false;
+/** The running question was asked because the tab was shown: its "signed out" brings the notice back, though one is already up. */
+let again = false;
 
 async function askOffice(): Promise<{ status: number; body: unknown } | null> {
   try {
@@ -50,6 +52,7 @@ export function watchAnswers(w: Watch, deps: WatchDeps = {}): () => void {
   over = false;
   lastAsk = null;
   asking = false;
+  again = false;
   const mine = watch;
   return () => {
     if (watch === mine) watch = null;
@@ -84,9 +87,18 @@ function question(): void {
   void w.ask().then(
     (answer) => {
       asking = false;
-      if (answer && watch === w) sawAnswer(answer.status, answer.body);
+      const bringBack = again;
+      again = false;
+      if (!answer || watch !== w) return;
+      // The notice goes when its button is pressed, so a look at a sign-in that is still over puts it up again (it has a key: it
+      // replaces itself). Every other answer is an ordinary one.
+      if (bringBack && over && answer.status === 401 && isSignedOut(answer.body)) w.ended();
+      else sawAnswer(answer.status, answer.body);
     },
-    () => void (asking = false),
+    () => {
+      asking = false;
+      again = false;
+    },
   );
 }
 
@@ -96,9 +108,14 @@ export function pictureFailed(): void {
   question();
 }
 
-/** The tab is shown again: when the notice is up, look once more (the person may have signed in elsewhere). Not held back by the minute. */
+/**
+ * The tab is shown again: when the sign-in is still over, look once more (the person may have signed in elsewhere). Not held back by
+ * the minute. A "signed out" answer to it raises the notice again, as the person may have closed it or the new tab.
+ */
 export function askAgain(): void {
-  if (watch && over) question();
+  if (!watch || !over) return;
+  again = true; // also when a question is already running: its answer is the one the person came back for
+  question();
 }
 
 // ---- the mark that tells the new tab it was opened to sign in again
