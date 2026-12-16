@@ -282,6 +282,15 @@ export function cleanName(n: unknown): string {
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
+/** Which page a connection belongs to, and which of that page's connections it is (protocol.ts, `join`). */
+interface PageKey {
+  key: string;
+  attempt: number;
+}
+/** The page a join names. The key and the count only mean something together: with either one missing or wrong there is none. */
+const pageKey = (page: unknown, pageTry: unknown): PageKey | null =>
+  isUuid(page) && Number.isSafeInteger(pageTry) && (pageTry as number) >= 1 ? { key: page.toLowerCase(), attempt: pageTry as number } : null;
+
 interface Conn {
   ws: WebSocket;
   p: PlayerState;
@@ -301,6 +310,8 @@ interface Conn {
    * be read from the spawn point by the whole office.
    */
   arrived: boolean;
+  /** The page this connection belongs to, when its join named one. Never passed on, saved or logged. */
+  page: PageKey | null;
   /** Places the server has just sent this person to (desk walk, ring): the browser's move there is a placement. */
   sentTo: { x: number; y: number; until: number }[];
   /** The status the member set (or Available). Automatic rules never change it; `p.status` is what everyone sees. */
@@ -998,21 +1009,32 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
     if (msg.t === 'join') {
       if (conn) return;
+      // Members without a valid id are guests for this session and cannot claim desks.
+      const memberId = isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`;
+      const page = pageKey(msg.page, msg.pageTry);
+      // The same page may be here already: after a network change it opens a new connection long before the old one is
+      // found dead. Both the page and the member must match, so a second tab or another member never takes a place over.
+      const earlier = page === null ? [] : [...conns.values()].filter((o) => o.page?.key === page.key && o.p.memberId === memberId);
+      // Two connections of one page can reach the server in the wrong order. The page has given this one up: it must not
+      // push out the newer one.
+      if (page && earlier.some((o) => o.page!.attempt >= page.attempt)) return ws.terminate();
+      const old = earlier.at(-1);
+      // It goes on where the old connection stood, except from a match, which ends for that person.
+      const place = old && !arena.isPlayer(old.p.id) ? old.p : null;
       const look = cleanLook(msg.look);
       const p: PlayerState = {
         id: String(nextId++),
         name: cleanName(msg.name),
         look,
-        // Members without a valid id are guests for this session and cannot claim desks.
-        memberId: isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
+        memberId,
         avatar: validateAvatarChoice(msg.avatar, sprites.index, look),
         status: { kind: 'available' },
         mic: false,
         cam: false,
-        x: SPAWN.x,
-        y: SPAWN.y,
-        a: -Math.PI / 2,
-        mode: '2d',
+        x: place?.x ?? SPAWN.x,
+        y: place?.y ?? SPAWN.y,
+        a: place?.a ?? -Math.PI / 2,
+        mode: place?.mode ?? '2d',
         moving: false,
       };
       const c: Conn = {
@@ -1024,6 +1046,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         allowance: freshAllowance(p.x, p.y, Date.now()),
         placed: false,
         arrived: false,
+        page,
         sentTo: [],
         chosen: { kind: 'available' },
         autoMeeting: true,
@@ -1031,53 +1054,71 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         trail: new Trail(),
       };
       c.trail.push(p.x, p.y, officeNow());
-      // A second tab of the same member starts with the status they chose in the first.
-      const otherTab = p.memberId.startsWith('eph-') ? undefined : [...conns.values()].find((o) => o.p.memberId === p.memberId);
+      // A second tab of the same member, and a page that comes back, starts with the status they chose in the first.
+      const otherTab = old ?? (p.memberId.startsWith('eph-') ? undefined : [...conns.values()].find((o) => o.p.memberId === p.memberId));
       if (otherTab) {
         c.chosen = otherTab.chosen;
         c.autoMeeting = otherTab.autoMeeting;
         p.status = shownStatus(c.chosen, false, c.autoMeeting, Date.now());
       }
+      // From here on no list, head count, broadcast or link rule sees an old connection of this page. It is cleaned up and
+      // closed at the end, whatever goes wrong in between: nothing else would close a socket that is in no list.
+      for (const o of earlier) conns.delete(o.ws);
       conns.set(ws, c);
-      office.saveCharacter(p.memberId, p.avatar);
-      byId.set(p.id, c);
-      sessions.set(c.session, c);
-      send(ws, {
-        t: 'welcome',
-        id: p.id,
-        players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
-        office: office.snapshot(),
-        sprites: sprites.index,
-        ice: iceList(),
-        isAdmin: c.isAdmin,
-        session: c.session,
-        layoutRev: layouts.current.rev,
-        deskLooks: office.looksByDesk(),
-        season: seasonNow(),
-        tzOffsetMin: -new Date(officeNow()).getTimezoneOffset(),
-        now: officeNow(),
-        canBuild: canBuild(c),
-        objects: objects.list(),
-        items: itemInfos(),
-        ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
-        companions: book.views(p.memberId),
-      });
-      sendAdminState(c);
-      // Back after being away: once, who looked after their pet and plants meanwhile.
-      if (!otherTab && !p.memberId.startsWith('eph-')) {
-        const entries = book.arrived(p.memberId, p.name);
-        if (entries.length) send(ws, { t: 'careSummary', entries });
+      try {
+        if (old && !place) {
+          // What depended on standing where they were (a lock at their desk, a let-in) ends, as when walking away.
+          office.noteMove(p.memberId, areaAt(old.p.x, old.p.y)?.id ?? null, areaAt(p.x, p.y)?.id ?? null);
+          office.afterMove(p);
+        }
+        office.saveCharacter(p.memberId, p.avatar);
+        byId.set(p.id, c);
+        sessions.set(c.session, c);
+        send(ws, {
+          t: 'welcome',
+          id: p.id,
+          players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
+          office: office.snapshot(),
+          sprites: sprites.index,
+          ice: iceList(),
+          isAdmin: c.isAdmin,
+          session: c.session,
+          layoutRev: layouts.current.rev,
+          deskLooks: office.looksByDesk(),
+          season: seasonNow(),
+          tzOffsetMin: -new Date(officeNow()).getTimezoneOffset(),
+          now: officeNow(),
+          canBuild: canBuild(c),
+          objects: objects.list(),
+          items: itemInfos(),
+          ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
+          companions: book.views(p.memberId),
+        });
+        sendAdminState(c);
+        // Back after being away: once, who looked after their pet and plants meanwhile.
+        if (!otherTab && !p.memberId.startsWith('eph-')) {
+          const entries = book.arrived(p.memberId, p.name);
+          if (entries.length) send(ws, { t: 'careSummary', entries });
+        }
+        // Someone who lost their desk when the office was redesigned or updated hears about it once, on their first join.
+        if (otherTab) send(ws, { t: 'presence', id: p.id, status: p.status });
+        const deskNotice = office.takeDeskNotice(p.memberId);
+        if (deskNotice) send(ws, { t: 'notify', kind: deskNotice === 'reset' ? 'deskReset' : 'deskRemoved', ...(deskNotice === 'removed' ? { text: REMOVED_TEXT(p.memberId) } : {}) });
+        broadcast({ t: 'join', player: p }, ws);
+        if (!earlier.length) broadcastOffice(); // a page that comes back is told of with its old connection gone, below
+        send(ws, arena.summary());
+        syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
+        syncPointing(c);
+        console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
+        // After the new one has entered: the songs of a Jam Room go with its last listener, a Pointing Room's clock starts.
+        for (const o of earlier) office.moveKnocks(o.p.id, p.id);
+      } finally {
+        for (const o of earlier) retire(o);
       }
-      // Someone who lost their desk when the office was redesigned or updated hears about it once, on their first join.
-      if (otherTab) send(ws, { t: 'presence', id: p.id, status: p.status });
-      const deskNotice = office.takeDeskNotice(p.memberId);
-      if (deskNotice) send(ws, { t: 'notify', kind: deskNotice === 'reset' ? 'deskReset' : 'deskRemoved', ...(deskNotice === 'removed' ? { text: REMOVED_TEXT(p.memberId) } : {}) });
-      broadcast({ t: 'join', player: p }, ws);
-      broadcastOffice();
-      send(ws, arena.summary());
-      syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
-      syncPointing(c);
-      console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
+      if (earlier.length) {
+        broadcastOffice();
+        links.update();
+      }
       return;
     }
     if (!conn) return;
@@ -1588,12 +1629,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }
 
-  function onClose(ws: WebSocket) {
-    const c = conns.get(ws);
-    if (!c) return;
+  /** Takes a connection out of everything that knows it by its player id. The member's own state (desk, let-ins) stays. */
+  function forget(c: Conn) {
     jam.leave(c.p.id, true);
     pointing.leave(c.p.id, true);
-    conns.delete(ws);
+    conns.delete(c.ws);
     byId.delete(c.p.id);
     perMinute.forget(`jam:${c.p.id}`);
     perMinute.forget(`jam-add:${c.p.id}`);
@@ -1613,6 +1653,26 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         lastWave.delete(key);
       }
     }
+  }
+
+  /**
+   * Ends a connection whose page has come back on a new one. The member is still here, so their desk, invitations and
+   * let-ins stay. Its socket is cut without a goodbye (nobody answers on it), and its `close` finds nothing left to do.
+   */
+  function retire(c: Conn) {
+    try {
+      forget(c);
+    } finally {
+      c.ws.terminate();
+      broadcast({ t: 'leave', id: c.p.id });
+      console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
+    }
+  }
+
+  function onClose(ws: WebSocket) {
+    const c = conns.get(ws);
+    if (!c) return;
+    forget(c);
     // Two tabs of one browser share a member id: only forget the member when their last tab goes.
     if (![...conns.values()].some((o) => o.p.memberId === c.p.memberId)) {
       office.leave(c.p.memberId);
