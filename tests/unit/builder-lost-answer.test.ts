@@ -26,15 +26,17 @@ interface Fake {
 type Method = (this: Fake, ...args: unknown[]) => Promise<void>;
 let proto: Record<string, Method>;
 let confirmed = true;
+let timers: (() => void)[] = [];
 
 const office = smallOffice();
 const draft = { ...cloneLayout(office), floor: ',' + office.floor.slice(1) }; // not the same as the office, so a publish has something to do
 const down = () => Promise.reject(new TypeError('Failed to fetch'));
 const answers = (status: number, body: unknown = '') => () => Promise.resolve({ status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
-const fetchBy = (routes: Record<string, () => Promise<unknown>>) =>
-  vi.stubGlobal('fetch', vi.fn((path: string, init?: { method?: string }) => {
+const fetchBy = (routes: Record<string, () => Promise<unknown>>, puts?: unknown[]) =>
+  vi.stubGlobal('fetch', vi.fn((path: string, init?: { method?: string; body?: string }) => {
     const hit = routes[`${init?.method ?? 'GET'} ${path}`];
     if (!hit) throw new Error(`unexpected request ${init?.method ?? 'GET'} ${path}`);
+    if (puts && init?.method === 'PUT') puts.push(JSON.parse(init.body!));
     return hit();
   }));
 
@@ -58,7 +60,9 @@ const run = (f: Fake, name: string, ...args: unknown[]) => proto[name]!.apply(f,
 
 beforeEach(async () => {
   confirmed = true;
-  vi.stubGlobal('window', Object.assign(Object.create(globalThis), { confirm: () => confirmed, setTimeout: () => 1 }));
+  timers = [];
+  // Every autosave timer the builder sets is kept, so a test can see how many there are and let one go off.
+  vi.stubGlobal('window', Object.assign(Object.create(globalThis), { confirm: () => confirmed, setTimeout: (fn: () => void) => timers.push(fn) }));
   vi.stubGlobal('document', el());
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1 }));
@@ -205,6 +209,52 @@ describe('Builder when a request gets no answer', () => {
     fetchBy({ 'GET /api/layout/history': answers(200, [{ rev: 2, by: { name: 'Ana' }, at: 5, objects: 3 }]) });
     await run(f, 'loadHistory');
     expect(f.rows).toEqual([{ rev: 2, by: 'Ana', at: 5, objects: 3 }]);
+  });
+
+  describe('publish with no answer and an autosave waiting', () => {
+    const live = (extra: Record<string, unknown> = {}) => make({ scheduleSave: proto.scheduleSave, flushSave: proto.flushSave, saveTimer: 9, saveText: 'Saving…', ...extra });
+
+    it('the waiting autosave is set again, goes out with the edited layout, and "Saving…" goes', async () => {
+      const f = live();
+      const puts: unknown[] = [];
+      fetchBy({ 'POST /api/publish': down, 'PUT /api/draft': answers(200, {}) }, puts);
+      await run(f, 'publish');
+      expect(timers).toHaveLength(1);
+      expect(f.saveText).toBe('Saving…');
+      timers[0]!();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(puts).toEqual([{ baseRev: 1, layout: draft }]);
+      expect(f.saveText).toBe('Draft saved');
+    });
+
+    it('leaving build mode afterwards sends the draft', async () => {
+      const puts: unknown[] = [];
+      const f = live({ _active: true, exit: proto.exit, detach() {}, host: { notice() {}, panel: { hidden: false }, renderer: {}, canvas: { style: {} }, onClose() {} } });
+      fetchBy({ 'POST /api/publish': down, 'PUT /api/draft': answers(200, {}) }, puts);
+      await run(f, 'publish');
+      (f as unknown as { exit(): void }).exit();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(puts).toEqual([{ baseRev: 1, layout: draft }]);
+    });
+
+    it('an edit made while the answer was lost has its own timer: one save, not two', async () => {
+      const f = live();
+      fetchBy({ 'POST /api/publish': () => { (f as unknown as { scheduleSave(): void }).scheduleSave(); return down(); }, 'PUT /api/draft': answers(200, {}) });
+      await run(f, 'publish');
+      expect(timers).toHaveLength(1);
+    });
+
+    it('nothing is set when no save was waiting, and a real answer leaves it as before', async () => {
+      const f = live({ saveTimer: 0 });
+      fetchBy({ 'POST /api/publish': down });
+      await run(f, 'publish');
+      expect(timers).toHaveLength(0);
+      const g = live();
+      fetchBy({ 'POST /api/publish': answers(500) });
+      await run(g, 'publish');
+      expect(timers).toHaveLength(0);
+      expect(g.saveTimer).toBe(0);
+    });
   });
 
   it('merge: no merge is worked out when the answer for the base or the newest office is lost', async () => {

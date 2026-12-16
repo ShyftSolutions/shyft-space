@@ -487,6 +487,7 @@ export class Builder {
     if (this.problems.length) return;
     this.busy = true;
     this.emit();
+    const unsaved = this.saveTimer !== 0; // edits waiting to be saved: the publish sends them, but if it gets no answer they must still reach the draft
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     const sent = this.layout;
@@ -518,6 +519,7 @@ export class Builder {
       // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
       // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
       this.tell('No answer came back, so your changes may already be live. Press Publish again to be sure.');
+      if (unsaved && !this.saveTimer) this.scheduleSave(); // an edit made meanwhile has its own timer already
     } else this.tell('Couldn’t publish. Try again.');
   }
 
