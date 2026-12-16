@@ -11,7 +11,10 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
-import { changeCharacter, getMemberId, showJoinScreen } from './join';
+import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen } from './join';
+import { CHAT_HOLD_KEY, chatEnter, linkState } from './chat-target';
+import { presenceLine } from './presence-lines';
+import { SendGate, afterWelcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
@@ -352,6 +355,10 @@ let dpr = window.devicePixelRatio || 1;
 /** Device pixels per art pixel: always a whole number (see scale.ts). */
 let zoom = defaultZoom(dpr);
 let online = false;
+/** When the first `links` message of this connection came in (performance.now), or null until then; reset on every status change. */
+let firstLinksAt: number | null = null;
+/** What lets the place go out: this connection's welcome is handled and the first office is loaded. */
+const sendGate = new SendGate();
 /** Set once the first connection opens, so a first visit shows no connection notice. */
 let hadBeenOnline = false;
 /** True from the loss until the connection is back (failed retries report the loss again). */
@@ -777,12 +784,21 @@ chatInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   e.stopPropagation(); // otherwise the window handler re-focuses the input
   const text = chatInput.value.trim();
-  if (text) {
-    if (online) net.send({ t: 'chat', text, to: conversation ? chatTo : 'office' });
-    else onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
+  const action = chatEnter(linkState({ online, firstLinksAt, now: performance.now() }), text);
+  if (action.kind === 'hold') {
+    // Right after a connection the server has not told us who is nearby: the line stays here, nothing goes out by itself.
+    notice(action.notice, { key: CHAT_HOLD_KEY, ttlMs: 24 * 3600 * 1000 });
+    return;
   }
+  if (action.kind === 'send') net.send({ t: 'chat', text, to: conversation ? chatTo : 'office' });
+  else if (action.kind === 'local') onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
+  dropNotice(CHAT_HOLD_KEY);
   chatInput.value = '';
   chatInput.blur();
+});
+// The held-line notice goes when the box is emptied.
+chatInput.addEventListener('input', () => {
+  if (!chatInput.value.trim()) dropNotice(CHAT_HOLD_KEY);
 });
 
 /** Opens or closes build mode. Build mode is a top-down view, so first person switches back first. */
@@ -1379,6 +1395,7 @@ hudPanels.onCentreChange = () => updateLockHint();
 let lastSent = { x: 0, y: 0, a: 0, mode: '2d' as ViewMode, moving: false, at: 0 };
 
 function sendState(force = false) {
+  if (!sendGate.open) return; // before this connection's welcome (and the first office) nothing goes out, and lastSent stays
   const now = performance.now();
   const changed =
     Math.abs(me.x - lastSent.x) > 0.01 || Math.abs(me.y - lastSent.y) > 0.01 ||
@@ -1418,6 +1435,7 @@ function onMessage(msg: ServerMsg) {
       applyBar(true); // your rights are known now: Build and Admin show for those who have them
       showKeysCardFirstTime();
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
+      const welcomeToken = sendGate.welcome(); // status, preferences and media are out: the place may follow
       others.clear();
       for (const p of msg.players) {
         others.set(p.id, toPlayer(p));
@@ -1426,7 +1444,7 @@ function onMessage(msg: ServerMsg) {
       pets.reset(msg.companions);
       renderPeople();
       setHelperStatus(msg.helper, msg.helperCooling);
-      void afterWelcome(msg.layoutRev, msg.items ?? []);
+      void afterWelcome(welcomeToken, msg.layoutRev, msg.items ?? []);
       try {
         offerCard();
       } catch {
@@ -1435,7 +1453,10 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'join':
       others.set(msg.player.id, toPlayer(msg.player));
-      if (!rejoinQuiet.isReturning(msg.player.memberId, Date.now())) systemLine(`${msg.player.name} joined`);
+      {
+        const line = presenceLine({ t: 'join', name: msg.player.name, returning: rejoinQuiet.isReturning(msg.player.memberId, Date.now()) });
+        if (line) systemLine(line);
+      }
       renderPeople();
       break;
     case 'leave': {
@@ -1443,8 +1464,9 @@ function onMessage(msg: ServerMsg) {
       others.delete(msg.id);
       if (p) {
         rejoinQuiet.forget(p.memberId); // after leaving, their next join is news
-        systemLine(`${p.name} left`);
       }
+      const left = presenceLine({ t: 'leave', name: p?.name });
+      if (left) systemLine(left);
       // Same rule as the server: the knock lasts until the person's last tab goes.
       senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
       if (walker.targetId === msg.id) {
@@ -1482,6 +1504,7 @@ function onMessage(msg: ServerMsg) {
       media.setIceServers(msg.ice);
       break;
     case 'links': {
+      firstLinksAt ??= performance.now(); // the server sends one after it accepted our place, also an empty one
       const wasTalking = !!conversation;
       links = msg.links;
       renderer2d.hearingLinks = new Set(links.filter((l) => l.kind === 'conversation' && l.context === 'open').map((l) => l.peer));
@@ -1662,15 +1685,24 @@ function onMessage(msg: ServerMsg) {
 let spawned = false;
 
 /** Loads the published office before our first position goes out, so we start at its spawn point, not an old one. */
-async function afterWelcome(rev: number | undefined, items: ItemInfo[]) {
-  await syncItems(items); // before the office loads: it may place them
-  if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
-  if (!spawned) {
-    me.x = SPAWN.x;
-    me.y = SPAWN.y;
-    spawned = true;
-  }
-  sendState(true);
+async function afterWelcome(token: number, rev: number | undefined, items: ItemInfo[]) {
+  // The place goes out in a `finally` (see send-gate.ts): a load that throws must not leave a hidden tab, where no frame
+  // runs, without calls. On a failed first load we carry on from the built-in spawn point.
+  await afterWelcomeFlow(sendGate, token, {
+    load: async () => {
+      await syncItems(items); // before the office loads: it may place them
+      if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
+    },
+    settle: () => {
+      if (!spawned) {
+        me.x = SPAWN.x;
+        me.y = SPAWN.y;
+        spawned = true;
+      }
+    },
+    sendPlace: () => sendState(true),
+    onError: (err) => console.error('office load failed', err),
+  });
 }
 
 /** Someone published a new layout: fetch it, and say who changed the office. */
@@ -2325,6 +2357,8 @@ async function start() {
   net.onMessage = onMessage;
   net.onStatus = (isOnline) => {
     online = isOnline;
+    sendGate.lose(); // a new socket or a lost one: no place goes out until its welcome has been handled
+    firstLinksAt = null;
     if (isOnline) {
       if (connectionLost) {
         connectionLost = false;
@@ -2395,7 +2429,9 @@ async function start() {
     me: () => ({ memberId: me.memberId, x: me.x, y: me.y, a: me.a }),
   });
   void applyAvatar(me, profile.avatar);
-  joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
+  // `page` is this load's own key, kept in memory only: session storage would be copied by "Duplicate tab", and the
+  // duplicate must count as another page, not as this one coming back.
+  joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin, page: newMemberUuid() };
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.

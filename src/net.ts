@@ -9,6 +9,8 @@ export class Net {
   private retryMs = 500;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private handlerFailures = 0;
+  /** How many sockets this page has opened; the join of each carries its number (see `join` in shared/protocol.ts). */
+  private tries = 0;
   private readonly random: () => number;
 
   constructor(opts: { random?: () => number } = {}) {
@@ -68,11 +70,12 @@ export class Net {
   private open() {
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
     const ws = new WebSocket(url);
+    const attempt = ++this.tries; // taken when the socket is made, so a late join of an older socket carries the lower number
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return; // given up before it opened
       this.retryMs = 500;
-      ws.send(JSON.stringify(this.join));
+      ws.send(JSON.stringify(this.join?.t === 'join' ? { ...this.join, pageTry: attempt } : this.join));
       this.onStatus(true);
     };
     ws.onmessage = (e) => {
