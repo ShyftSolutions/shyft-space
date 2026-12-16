@@ -147,7 +147,7 @@ When the connection closes because the sign-in ended, the page asks the server w
 
 - **The provider is down** when the office starts: the office starts anyway; the first sign-in answers 503 "can't be reached" and the next tries again.
 - **A person signs in as someone with no name claim**: they sign in as "Shyft colleague" and the log says once a minute to turn on "Include claims in id_token".
-- **A removed colleague**: disabling the account stops new sign-ins; to cut a connected page now, restart the office (every page must sign in again). The one-day rule bounds the rest.
+- **A removed colleague**: disabling the account stops new sign-ins; a restart alone does not put the person out, because their sign-in still opens connections until its 12 hours end. To remove someone now, disable the account, change `SESSION_SECRET` and restart the office (every page must sign in again). The one-day rule bounds the rest.
 - **Two tabs of one person** share one member, as today.
 - **A restart signs nobody out**, but a signed-out cookie copy works again after one until its 12 hours end (signed-out sign-ins are remembered in memory only).
 - **Changing `SESSION_SECRET`** signs everyone out.
