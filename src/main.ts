@@ -75,6 +75,7 @@ import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
 import { takeAdminKey } from './admin-key';
+import { openOidcSession, type OidcSession } from './oidc-client';
 import { openPortalSession } from './portal-client';
 import { showSignedOut, signedOutShown } from './signed-out';
 import { readLocal, writeLocal } from './storage';
@@ -2314,6 +2315,9 @@ async function loadUiFont() {
   document.fonts.addEventListener('loadingdone', clearNameTagWidths);
 }
 
+/** This visit's sign-in at a provider; null when people do not sign in that way. Set once, when the page starts. */
+let oidcSession: OidcSession | null = null;
+
 async function start() {
   // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
   // the join card. Without either, nothing is created and the frame costs one boolean check.
@@ -2330,9 +2334,12 @@ async function start() {
   renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
   // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
+  // Where people sign in at a provider, the same question comes first, and a signed-out person meets one small card, never the join card.
   const portalSession = openPortalSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
-  const who = portalSession ? await portalSession.start() : undefined;
+  oidcSession = portalSession ? null : openOidcSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
+  const who = portalSession ? await portalSession.start() : oidcSession ? await oidcSession.start() : undefined;
   if (who) useMemberId(who.memberId);
+  if (oidcSession) document.documentElement.dataset.signedIn = ''; // the join card may show now (src/style.css)
   const profile = await showJoinScreen({ fixedName: who?.name });
   me = {
     id: 'local', memberId: getMemberId(), name: profile.name, look: profile.look, avatar: makeAvatar(profile.look),
@@ -2419,6 +2426,7 @@ async function start() {
   void applyAvatar(me, profile.avatar);
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
   portalSession?.attach(net, switchEverythingOff);
+  oidcSession?.attach(net, switchEverythingOff);
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.
