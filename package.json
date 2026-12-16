@@ -18,9 +18,11 @@
     "items:check": "tsx tools/item-check.ts",
     "finishes:sheet": "tsx tools/finishes-sheet.ts",
     "docker:smoke": "tsx tools/docker-smoke.ts",
+    "fake-issuer": "tsx tools/fake-oidc.ts",
     "backup": "node --import tsx server/backup.ts"
   },
   "dependencies": {
+    "openid-client": "6.9.1",
     "tsx": "^4.20.0",
     "ws": "^8.18.0",
     "pngjs": "^7.0.0"

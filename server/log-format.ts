@@ -38,6 +38,7 @@ export function formatStartLine(config: Config, run: { port: number; version: st
       `trust proxy ${onOff(config.trustProxy !== null)}`,
       `names in logs ${onOff(config.logNames)}`,
       `admin token ${yesNo(Boolean(config.adminToken))}`,
+      `sign-in ${onOff(Boolean(config.signIn))}`,
       `TURN relay ${relay(config)}`,
       `item helper ${yesNo(run.helper)}`,
       `allowed origins ${config.allowedOrigins.length}`,

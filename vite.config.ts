@@ -7,6 +7,7 @@ export default defineConfig({
       '/sprites': 'http://localhost:3001',
       '/objects': 'http://localhost:3001',
       '/api': 'http://localhost:3001',
+      '/auth': 'http://localhost:3001',
     },
   },
 });

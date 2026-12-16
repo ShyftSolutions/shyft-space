@@ -49,6 +49,7 @@ export async function connectClient(
   /** Pass `{ autoPong: false }` for a client that goes silent: it stops answering the server's pings. */
   wsOptions: {
     autoPong?: boolean;
+    headers?: Record<string, string>;
     /**
      * A page reports where it stands right after its welcome, and so does this client, at the spawn point. Pass
      * `arrive: false` for a page that has not reported a place yet. One that sends a page key never does it by itself:

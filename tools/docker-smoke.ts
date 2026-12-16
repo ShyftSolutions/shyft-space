@@ -365,6 +365,31 @@ async function run() {
     return `exit 0, ${s.seconds} s`;
   });
 
+  // Since the sign-in library loads only with sign-in on, this is the step that proves the image can load it.
+  // Discovery waits for the first sign-in, so the issuer (a loopback port where nothing listens) is never asked.
+  const signed = `${base}-signin`;
+  await step('sign-in on (SIGN_IN=oidc): the start line says sign-in on, /api/me answers 401 signed out', async () => {
+    await startContainer(signed, [
+      '-e', 'SIGN_IN=oidc',
+      '-e', 'OIDC_ISSUER_URL=http://127.0.0.1:9/',
+      '-e', 'OIDC_CLIENT_ID=office',
+      '-e', 'OIDC_CLIENT_SECRET=smoke-client-secret',
+      '-e', `SESSION_SECRET=${crypto.randomBytes(16).toString('hex')}`,
+      '-e', `PUBLIC_URL=http://127.0.0.1:${hostPort()}/`,
+    ]);
+    await waitHealthy(signed);
+    const logs = await docker(['logs', ours(signed)]);
+    const start = `${logs.out}${logs.err}`.split('\n').find((l) => l.startsWith('Shyft Office server on')) ?? '';
+    must(start.includes('sign-in on'), `the start line does not say sign-in on: ${start || 'no start line'}`);
+    const r = await fetch(`${httpBase(signed)}/api/me`, { signal: AbortSignal.timeout(3000) });
+    const body = await r.text();
+    must(r.status === 401, `/api/me answered ${r.status}`);
+    must(body === JSON.stringify({ signIn: 'on', signedIn: false }), `/api/me said ${body}`);
+    const s = await stopContainer(signed);
+    must(s.exit === '0', `exit code was ${s.exit}`);
+    return `401 ${body}, exit 0`;
+  });
+
   const bad = `${base}-bad`;
   await step('a bad setting (PORT=abc): exit 1 and one line that names it', async () => {
     containers.push(ours(bad));
