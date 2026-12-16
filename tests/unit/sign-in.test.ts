@@ -11,6 +11,7 @@ import {
   isOpenPath,
   meAnswer,
   newSession,
+  noteOf,
   open,
   openFlow,
   openSession,
@@ -203,6 +204,17 @@ describe('cookie names and attributes', () => {
     expect(clearFlowCookie('http://localhost:3321/')).toBe('shyft-office-flow=; HttpOnly; SameSite=Lax; Path=/auth; Max-Age=0');
     expect(setNoteCookie('http://localhost:3321/', 'signed-out')).toBe('shyft-office-note=signed-out; HttpOnly; SameSite=Lax; Path=/');
     expect(clearNoteCookie('http://localhost:3321/')).toBe('shyft-office-note=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  });
+
+  it('keeps the note that the provider cannot be reached for two minutes only', () => {
+    expect(setNoteCookie('https://office.example/', 'unreachable')).toBe('shyft-office-note=unreachable; HttpOnly; SameSite=Lax; Path=/; Max-Age=120; Secure');
+    expect(setNoteCookie('http://localhost:3321/', 'unreachable')).toBe('shyft-office-note=unreachable; HttpOnly; SameSite=Lax; Path=/; Max-Age=120');
+  });
+
+  it('reads the three known notes and no other', () => {
+    const read = (value: string) => noteOf(parseCookieHeader(`shyft-office-note=${value}`), 'http://localhost:3321/');
+    for (const note of ['signed-out', 'failed', 'unreachable']) expect(read(note)).toBe(note);
+    for (const other of ['', 'Unreachable', 'welcome', '<b>']) expect(read(other), other).toBeUndefined();
   });
 
   it('parses a Cookie header: first value wins, malformed pairs ignored, at most 50 pairs', () => {

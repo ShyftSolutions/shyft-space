@@ -64,7 +64,6 @@ export interface SignInRuntime {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const UNREACHABLE_PAGE = "Shyft sign-in can't be reached right now. Try again in a minute.";
 const SUBJECT_PAGE = "This office needs the sign-in provider's subject mode set to user UUID.";
 
 type FailReason = 'state' | 'exchange' | 'provider-error' | 'flow-cookie';
@@ -159,7 +158,7 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
     } catch (err) {
       const words = errorWords(err);
       warn(`unreachable${words}`, `sign-in: the sign-in provider cannot be reached (discovery failed)${words}`);
-      return plain(res, 503, UNREACHABLE_PAGE);
+      return seeOther(res, [setNoteCookie(publicUrl, 'unreachable')]);
     }
     const verifier = client.randomPKCECodeVerifier();
     const state = client.randomState();

@@ -128,17 +128,28 @@ describe('signing in', () => {
     expect(lines).toEqual(["sign-in refused: the provider's subject is not a user UUID (set the provider's subject mode to user UUID)"]);
   });
 
-  it('answers 503 while the provider cannot be reached, and works once it can', async () => {
+  it('leads back to the office\'s own page while the provider cannot be reached, and works once it can', async () => {
     office = await startSignedInOffice();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     office.issuer.setDown(true);
     const down = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual' });
-    expect(down.status).toBe(503);
-    expect(await down.text()).toBe("Shyft sign-in can't be reached right now. Try again in a minute.");
+    expect(down.status).toBe(303);
+    expect(down.headers.get('location')).toBe('/');
+    expect(down.headers.get('cache-control')).toBe('no-store');
+    expect([...setCookies(down).values()].map((c) => c.header)).toEqual([
+      'shyft-office-note=unreachable; HttpOnly; SameSite=Lax; Path=/; Max-Age=120',
+    ]);
+    expect(await meOf(office.port, 'shyft-office-note=unreachable')).toEqual({
+      status: 401,
+      body: { signIn: 'on', signedIn: false, note: 'unreachable' },
+    });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toBe('sign-in: the sign-in provider cannot be reached (discovery failed) (OAUTH_RESPONSE_IS_NOT_CONFORM)');
+
     office.issuer.setDown(false);
-    expect((await meOf(office.port, await signInAs(office.port, 'alex'))).body.signedIn).toBe(true);
+    const walk = await walkSignIn(office.port, 'alex');
+    expect(setCookies(walk.callback).get('shyft-office-note')?.header).toContain('Max-Age=0');
+    expect((await meOf(office.port, walk.cookie)).body.signedIn).toBe(true);
   });
 
   it('limits /auth/start and /auth/callback to 120 a minute per address', async () => {
