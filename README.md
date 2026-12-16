@@ -131,7 +131,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Switch view | V (or the Map / First person switch) | V (or the switch) |
 | Move between the bar's buttons | Tab, Shift+Tab (Space or Enter presses the focused one) | Tab, Shift+Tab (not while the mouse is locked) |
 | Keys card | ? or the Keys button | ? or the Keys button |
-| Chat | Enter (to *Nearby* or the whole office); right after a reconnect a line waits in the box for a moment | Enter |
+| Chat | Enter (to *Nearby* or the whole office); right after a reconnect a line waits in the box for a moment; a line for the people nearby waits there when nobody is near any more, until someone is or you pick *Office* (Shift+Tab, then Enter) | Enter |
 | Mic / camera | M / C | M / C |
 | Desk | click a desk · G takes you to yours | F opens the desk in front of you · G |
 | Walk to a person | people list: Go to (Stop, any move key or Esc ends it) | people list: Go to; the view turns to face the way |

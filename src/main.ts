@@ -12,7 +12,10 @@ import { Builder } from './builder/builder';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen } from './join';
-import { CHAT_HOLD_KEY, chatEnter, linkState } from './chat-target';
+import {
+  CHAT_HOLD_KEY, NEARBY_REFUSED, NOBODY_NEAR_TEXT, NO_DRAFT, SentNearby,
+  chatEnter, chatTarget, conversationStarted, draftTyped, linkState, switchPressed, switchView, type ChatPlace, type ChatTo,
+} from './chat-target';
 import { presenceLine } from './presence-lines';
 import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
@@ -367,7 +370,11 @@ const rejoinQuiet = new RejoinQuiet();
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
-let chatTo: 'nearby' | 'office' = 'nearby';
+let chatTo: ChatTo = 'nearby';
+/** Who the line in the chat box is for (src/chat-target.ts). It outlives a lost connection, as the text does. */
+let draft = NO_DRAFT;
+const sentNearby = new SentNearby();
+const chatPlace = (): ChatPlace => (!conversation ? null : conversation.context === 'open' ? 'open' : 'private');
 /** The desk under the mouse in the top-down view. */
 let hoverDesk: string | null = null;
 
@@ -783,23 +790,51 @@ document.addEventListener('pointerlockchange', () => {
 chatInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   e.stopPropagation(); // otherwise the window handler re-focuses the input
+  if (e.repeat) return; // a held key sends nothing: the press may have been for the switch, or for opening the chat
   const text = chatInput.value.trim();
   const action = chatEnter(linkState({ online, firstLinksAt, now: performance.now() }), text);
-  if (action.kind === 'hold') {
-    // Right after a connection the server has not told us who is nearby: the line stays here, nothing goes out by itself.
-    notice(action.notice, { key: CHAT_HOLD_KEY, ttlMs: 24 * 3600 * 1000 });
-    return;
-  }
-  if (action.kind === 'send') net.send({ t: 'chat', text, to: conversation ? chatTo : 'office' });
-  else if (action.kind === 'local') onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
+  // Right after a connection the server has not told us who is nearby: the line stays here, nothing goes out by itself.
+  if (action.kind === 'hold') return holdLine(action.notice);
+  if (action.kind === 'send') {
+    const openFloor = !areaAt(me.x, me.y)?.private && !deskAt(me.x, me.y);
+    const target = chatTarget({ draft, conversation: chatPlace(), chatTo, openFloor });
+    if (target.kind === 'hold') return holdLine(target.notice);
+    net.send({ t: 'chat', text, to: target.to });
+    if (target.to === 'nearby') sentNearby.add(text);
+  } else if (action.kind === 'local') onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
   dropNotice(CHAT_HOLD_KEY);
   chatInput.value = '';
+  draft = NO_DRAFT;
+  updateChatScope();
   chatInput.blur();
 });
-// The held-line notice goes when the box is emptied.
 chatInput.addEventListener('input', () => {
-  if (!chatInput.value.trim()) dropNotice(CHAT_HOLD_KEY);
+  if (!chatInput.value.trim()) dropNotice(CHAT_HOLD_KEY); // the held-line notice goes when the box is emptied
+  draft = draftTyped(draft, { text: chatInput.value, conversation: chatPlace(), chatTo });
+  updateChatScope();
 });
+
+/** Says why the line in the chat box was not sent. It stays until the line is sent or emptied, or the reason is gone. */
+let holdNotice = '';
+function holdLine(text: string) {
+  holdNotice = text;
+  notice(text, { key: CHAT_HOLD_KEY, ttlMs: 24 * 3600 * 1000 });
+}
+function dropNobodyNear() {
+  if (holdNotice === NOBODY_NEAR_TEXT) dropNotice(CHAT_HOLD_KEY);
+}
+
+/** The server refused a line because the others left in that moment: it comes back into the box, unless something new is typed there. */
+function nearbyRefused() {
+  const text = sentNearby.refused();
+  if (text && !chatInput.value.trim()) {
+    chatInput.value = text;
+    draft = { nearby: true, office: false };
+    updateChatScope();
+    setChatOpen(true);
+  }
+  holdLine(NOBODY_NEAR_TEXT);
+}
 
 /** Opens or closes build mode. Build mode is a top-down view, so first person switches back first. */
 function toggleBuild() {
@@ -933,10 +968,18 @@ function showKeysCardFirstTime() {
   setKeysCard(true);
   writeLocal(KEYS_SEEN_KEY, KEYS_SEEN_VALUE); // storage blocked: nothing is kept, so it shows on each load until closed
 }
-chatScopeBtn.onclick = () => {
-  chatTo = chatTo === 'nearby' ? 'office' : 'nearby';
+// Shift+Tab goes from the chat box to the switch, in both views. Its Enter, Space and Tab stay its own: the window handler
+// would open the chat, jump, or swallow the Tab while the mouse is locked.
+chatScopeBtn.addEventListener('keydown', (e) => {
+  if (['Enter', 'NumpadEnter', 'Space'].includes(e.code) || (e.code === 'Tab' && !e.shiftKey)) e.stopPropagation();
+});
+chatScopeBtn.onclick = (e) => {
+  ({ draft, chatTo } = switchPressed({ draft, conversation: chatPlace(), chatTo, text: chatInput.value }));
   updateChatScope();
-  chatScopeBtn.blur();
+  dropNobodyNear();
+  // Back to the line in the box; a click with the mouse and nothing typed gives the keys back to the game.
+  if (e.detail === 0 || chatInput.value.trim()) chatInput.focus();
+  else chatScopeBtn.blur();
 };
 
 // The Chat button opens and closes the chat; a number on it counts lines from others that came in while it was closed.
@@ -990,10 +1033,11 @@ function setUnread(n: number) {
   chatBtn.setAttribute('aria-label', chatButtonLabel(n));
 }
 
-/** The scope switch only matters in open-floor conversations; private areas keep chat inside the room. */
+/** The scope switch only matters on the open floor (in a conversation, or for a line that waits); private areas keep chat inside the room. */
 function updateChatScope() {
-  chatScopeBtn.hidden = !(conversation && conversation.context === 'open');
-  chatScopeBtn.textContent = chatTo === 'nearby' ? 'Nearby' : 'Office';
+  const { shown, scope } = switchView({ draft, conversation: chatPlace(), chatTo });
+  chatScopeBtn.hidden = !shown;
+  chatScopeBtn.textContent = scope === 'nearby' ? 'Nearby' : 'Office';
 }
 
 let wantMic = false;
@@ -1501,6 +1545,7 @@ function onMessage(msg: ServerMsg) {
       break;
     }
     case 'chat':
+      if (msg.id === me.id && msg.scope !== 'office') sentNearby.heard(msg.text);
       onChat(msg.id, msg.name, msg.text, msg.zone, msg.scope ?? 'office');
       break;
     case 'ice':
@@ -1513,7 +1558,11 @@ function onMessage(msg: ServerMsg) {
       links = msg.links;
       renderer2d.hearingLinks = new Set(links.filter((l) => l.kind === 'conversation' && l.context === 'open').map((l) => l.peer));
       conversation = msg.conversation;
-      if (conversation && !wasTalking) void warnIfDevicesBlocked();
+      if (conversation && !wasTalking) {
+        void warnIfDevicesBlocked();
+        draft = conversationStarted(draft);
+        dropNobodyNear();
+      }
       convFull = !!msg.full;
       media.setLinks(links, me.id);
       updateVoiceVolumes();
@@ -1553,6 +1602,10 @@ function onMessage(msg: ServerMsg) {
       }
       break;
     case 'notify':
+      if (msg.kind === 'error' && msg.text === NEARBY_REFUSED) {
+        nearbyRefused(); // says it in the page's own words, with the line back in the box
+        break;
+      }
       try {
         void reach.onNotify(msg).catch(() => {});
       } catch {
@@ -2363,6 +2416,7 @@ async function start() {
     online = isOnline;
     sendGate.lose(); // a new socket or a lost one: no place goes out until its welcome has been handled
     firstLinksAt = null;
+    sentNearby.clear(); // no answer comes on a new connection
     if (isOnline) {
       if (connectionLost) {
         connectionLost = false;
