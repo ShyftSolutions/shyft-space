@@ -359,7 +359,7 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
   is shown again when you come back to the tab while the sign-in is still over.
 - **A saved name and look** count only for the account that saved them: someone else who signs in on the same browser
   starts from their own account name, not the first person's name and look. (A name and look saved before sign-in was
-  switched on still count for whoever signs in.)
+  switched on still count for whoever signs in first on that device.)
 - **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (the notice
   above shows instead, and the page asks once the call ends: quietly back in if the person signed in again, else the
   card). Until then someone whose account is disabled stays until their page reconnects. To remove

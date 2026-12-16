@@ -110,4 +110,17 @@ describe('the id of the browser', () => {
     expect(store.get('shyft-office:member')).toBe('stored-by-an-old-visit');
     expect([...store.keys()]).toEqual(['shyft-office:member']);
   });
+
+  it('is not the stored one either when no account has given an id: a fresh one, and the store as it was', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/join');
+    const base = await import('../../src/base');
+    store.set('shyft-office:member', 'stored-by-an-old-visit');
+    base.applyOfficeTag({ base: '', portal: false, oidc: true });
+    const id = fresh.getMemberId(); // no useMemberId before it
+    expect(id).not.toBe('stored-by-an-old-visit');
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(fresh.getMemberId()).toBe(id);
+    expect([...store.entries()]).toEqual([['shyft-office:member', 'stored-by-an-old-visit']]);
+  });
 });
