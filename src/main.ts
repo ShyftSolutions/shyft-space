@@ -834,7 +834,8 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   if (arena.inMatch()) return;
   keys.clear();
   document.exitPointerLock();
-  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice });
+  const signing = oidcSession; // Sign out is only on the screen where people sign in at a provider
+  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice }, signing ? () => signing.signOut() : undefined);
   if (!next) return;
   me.look = next.look;
   void applyAvatar(me, next.avatar); // show it at once; the server's echo confirms or corrects it

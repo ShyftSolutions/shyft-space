@@ -128,12 +128,33 @@ export async function showJoinScreen(opts: { fixedName?: string; accountName?: s
   return profile!; // joining cannot be cancelled
 }
 
-/** The same creator, opened inside the office. Resolves with the new look, or null if cancelled. */
-export function changeCharacter(current: Profile): Promise<Profile | null> {
-  return runPicker({ initial: current, joining: false });
+/**
+ * The same creator, opened inside the office. Resolves with the new look, or null if cancelled. With `onSignOut` the screen also has
+ * a Sign out button (only where people sign in at a provider; the join card never has one).
+ */
+export function changeCharacter(current: Profile, onSignOut?: () => Promise<boolean>): Promise<Profile | null> {
+  return runPicker({ initial: current, joining: false, onSignOut });
 }
 
-async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean; fixedName?: string; accountName?: string }): Promise<Profile | null> {
+/**
+ * Adds the Sign out button as the last element of the form, and returns what takes it away again. Nothing is added without a
+ * callback or on the join card. A press asks once and the button is off while it runs; it is on again if the sign-out did not work.
+ */
+export function addSignOut(form: HTMLElement, joining: boolean, onSignOut: (() => Promise<boolean>) | undefined): () => void {
+  if (joining || !onSignOut) return () => {};
+  const button = Object.assign(document.createElement('button'), { type: 'button', id: 'signOut', textContent: 'Sign out' });
+  button.onclick = () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    onSignOut().then((ok) => void (ok || (button.disabled = false)), () => void (button.disabled = false)); // on success the card takes over
+  };
+  form.append(button);
+  return () => button.remove();
+}
+
+async function runPicker(opts: {
+  initial: Partial<Profile> | null; joining: boolean; fixedName?: string; accountName?: string; onSignOut?: () => Promise<boolean>;
+}): Promise<Profile | null> {
   const sprites = await fetchSprites();
   session.sprites = sprites;
 
@@ -438,13 +459,17 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   raf = requestAnimationFrame(draw);
   if (opts.joining && fixed === undefined) nameInput.focus();
 
+  const form = document.getElementById('joinForm') as HTMLFormElement;
+  document.getElementById('signOut')?.remove(); // never two, whatever closed the screen last
+  const removeSignOut = addSignOut(form, opts.joining, opts.onSignOut);
   return new Promise((resolve) => {
     cancel.onclick = () => {
       cancelAnimationFrame(raf);
+      removeSignOut();
       overlay.hidden = true;
       resolve(null);
     };
-    (document.getElementById('joinForm') as HTMLFormElement).onsubmit = (e) => {
+    form.onsubmit = (e) => {
       e.preventDefault();
       const name = opts.joining ? fixed ?? enteredName(nameInput.value, opts.accountName) : saved?.name ?? 'Guest';
       const profile: Profile = {
@@ -454,6 +479,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
       };
       saveProfile(profile);
       cancelAnimationFrame(raf);
+      removeSignOut();
       overlay.hidden = true;
       resolve(profile);
     };

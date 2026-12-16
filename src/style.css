@@ -1158,5 +1158,10 @@ body.building #pointingCue { display: none; }
 html:has(meta[name="office"][data-sign-in="oidc"]):not([data-signed-in]) #join { display: none; }
 #signInWait { position: fixed; z-index: var(--z-join); left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, calc(100vw - 32px)); text-align: center; color: var(--text); }
 
+/* Sign out, the last thing on the Character screen: a plain underlined line of text, not a second call to action. */
+#signOut { align-self: center; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; padding: 8px; }
+#signOut:hover { background: none; color: var(--text); }
+#signOut:disabled { cursor: default; opacity: 0.6; }
+
 /* Behind a portal the account gives the name: no name field, from the first frame on (before the page's script has run). */
 html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display: none; }
