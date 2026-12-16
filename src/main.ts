@@ -14,7 +14,7 @@ import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './call
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen } from './join';
 import { CHAT_HOLD_KEY, chatEnter, linkState } from './chat-target';
 import { presenceLine } from './presence-lines';
-import { SendGate, afterWelcomeFlow } from './send-gate';
+import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
@@ -1415,36 +1415,40 @@ function onMessage(msg: ServerMsg) {
       session.token = msg.session ?? '';
       session.canBuild = !!msg.canBuild;
       session.season = msg.season ?? session.season;
-      setSeason(session.season);
       session.tzOffsetMin = msg.tzOffsetMin ?? 0;
       session.clockOffset = msg.now === undefined ? 0 : msg.now - Date.now();
-      setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
-      updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
       session.ice = msg.ice ?? [];
       session.sprites = msg.sprites ?? [];
-      media.setIceServers(session.ice);
-      {
-        // After a reconnect the server has forgotten our status: say it again, unless it has run out.
-        const mine = expireStatus(myChosen, Date.now());
-        setMyStatus(mine);
-        if (mine.kind !== 'available' || mine.text) net.send({ t: 'status', ...mine, resume: true });
-        net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
-      }
-      if (msg.office) setOffice(msg.office);
-      onWelcome();
-      applyBar(true); // your rights are known now: Build and Admin show for those who have them
-      showKeysCardFirstTime();
-      if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
-      const welcomeToken = sendGate.welcome(); // status, preferences and media are out: the place may follow
-      others.clear();
-      for (const p of msg.players) {
-        others.set(p.id, toPlayer(p));
-        rejoinQuiet.forget(p.memberId); // already here, not coming back
-      }
-      pets.reset(msg.companions);
-      renderPeople();
-      setHelperStatus(msg.helper, msg.helperCooling);
-      void afterWelcome(welcomeToken, msg.layoutRev, msg.items ?? []);
+      welcomeFlow(sendGate, {
+        first: () => {
+          // After a reconnect the server has forgotten our status: say it again, unless it has run out.
+          const mine = expireStatus(myChosen, Date.now());
+          setMyStatus(mine);
+          if (mine.kind !== 'available' || mine.text) net.send({ t: 'status', ...mine, resume: true });
+          net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
+          if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
+        },
+        rest: () => {
+          setSeason(session.season);
+          setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
+          updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
+          media.setIceServers(session.ice);
+          if (msg.office) setOffice(msg.office);
+          onWelcome();
+          applyBar(true); // your rights are known now: Build and Admin show for those who have them
+          showKeysCardFirstTime();
+          others.clear();
+          for (const p of msg.players) {
+            others.set(p.id, toPlayer(p));
+            rejoinQuiet.forget(p.memberId); // already here, not coming back
+          }
+          pets.reset(msg.companions);
+          renderPeople();
+          setHelperStatus(msg.helper, msg.helperCooling);
+        },
+        sendPlace: () => sendState(true),
+        load: (token) => void afterWelcome(token, msg.layoutRev, msg.items ?? []),
+      });
       try {
         offerCard();
       } catch {

@@ -67,3 +67,30 @@ export async function afterWelcomeFlow(gate: SendGate, token: number, steps: Aft
     if (gate.isCurrent(token)) steps.sendPlace();
   }
 }
+
+export interface WelcomeSteps {
+  /** What the server must hear before the place: status, its preferences, microphone and camera. */
+  first: () => void;
+  /** Everything else the page does with a welcome. */
+  rest: () => void;
+  /** Sends the place (through the gate, so on the very first connection it does nothing yet). */
+  sendPlace: () => void;
+  /** Starts this connection's loads, with its token. */
+  load: (token: number) => void;
+}
+
+/**
+ * Handles a welcome. The gate opens in the `finally`: a panel that throws here costs that panel, never every call and
+ * chat line of the connection. The error still goes to the caller, which reports it. The place goes out at once when it
+ * can, so a hidden tab that reconnects does not wait for the loads.
+ */
+export function welcomeFlow(gate: SendGate, steps: WelcomeSteps): void {
+  try {
+    steps.first();
+    steps.rest();
+  } finally {
+    const token = gate.welcome();
+    steps.sendPlace();
+    steps.load(token);
+  }
+}

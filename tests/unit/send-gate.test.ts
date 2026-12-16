@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SendGate, afterWelcomeFlow } from '../../src/send-gate';
+import { SendGate, afterWelcomeFlow, welcomeFlow } from '../../src/send-gate';
 
 /** A page in miniature with no frame loop at all: `sendState` is the gated send, `welcome` is the welcome case. */
 function page() {
@@ -130,5 +132,52 @@ describe('SendGate', () => {
     expect(p.sent).toEqual([]);
     await p.welcome('c2', async () => {});
     expect(p.sent).toEqual(['c2']);
+  });
+});
+
+describe('welcomeFlow (handling a welcome always ends with the gate open)', () => {
+  /** Runs a welcome and notes what happens in which order; a place is noted only when the gate lets it out. */
+  function run(opts: { first?: () => void; rest?: () => void; knownOffice?: boolean } = {}) {
+    const gate = new SendGate();
+    if (opts.knownOffice) gate.officeLoaded();
+    const log: string[] = [];
+    const go = () =>
+      welcomeFlow(gate, {
+        first: () => { log.push('first'); opts.first?.(); },
+        rest: () => { log.push('rest'); opts.rest?.(); },
+        sendPlace: () => { if (gate.open) log.push('place'); },
+        load: (token) => log.push(`load ${gate.isCurrent(token)}`),
+      });
+    return { gate, log, go };
+  }
+  const broken = () => { throw new Error('broken on purpose'); };
+
+  it('on a reconnect sends the place at once, before the loads are even started', () => {
+    const { log, go } = run({ knownOffice: true });
+    go();
+    expect(log).toEqual(['first', 'rest', 'place', 'load true']);
+  });
+
+  it('on the first connection the place still waits for the first office', () => {
+    const { gate, log, go } = run();
+    go();
+    expect(log).toEqual(['first', 'rest', 'load true']);
+    gate.officeLoaded();
+    expect(gate.open).toBe(true);
+  });
+
+  it.each(['first', 'rest'] as const)('a throw in "%s" opens the gate and starts the load all the same, and is passed on to be reported', (where) => {
+    const { gate, log, go } = run({ knownOffice: true, [where]: broken });
+    expect(go).toThrow('broken on purpose');
+    expect(gate.open).toBe(true);
+    expect(log.slice(-2)).toEqual(['place', 'load true']);
+  });
+
+  it('is what the page does with a welcome: status, preferences and devices first', () => {
+    const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
+    const welcome = main.slice(main.indexOf("case 'welcome':"), main.indexOf("case 'join':"));
+    const order = ['welcomeFlow(sendGate', 'first:', "t: 'status'", "t: 'statusPrefs'", "t: 'media'", 'rest:', 'setDeskLooks(', 'updateCustomObjects(', 'setOffice(', 'sendPlace:', 'load:'].map((s) => welcome.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });
