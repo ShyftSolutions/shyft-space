@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakePc, Harness, installFakeRtc, uninstallFakeRtc, type PcCall, type RtcStats } from './fixtures/fake-rtc';
+import { FakePc, Harness, installFakeRtc, makePair, uninstallFakeRtc, type PcCall, type RtcStats } from './fixtures/fake-rtc';
 
 // Each connection takes what the other side sends one message at a time. One real `MeshTransport` with the other side's
 // messages made by hand, so a test decides exactly which browser call is still busy when the next message arrives.
@@ -123,7 +123,7 @@ describe('messages from one person are taken one at a time', () => {
 });
 
 describe('a connection that is replaced or dropped while messages wait', () => {
-  it('the other side rebuilt: its offer and the candidate right behind it both reach the fresh connection', async () => {
+  it('the other side rebuilt: its offer is followed at once, and it and the candidate right behind it both reach the fresh connection', async () => {
     const { h, pc, say } = await alone('1');
     await say({ gen: 'g1', description: offer(900) });
     await h.advance(50);
@@ -132,8 +132,7 @@ describe('a connection that is replaced or dropped while messages wait', () => {
     void say({ gen: 'g1', candidate: candidate(900) }); // busy
     void say({ gen: 'g2', description: offer(901) }); // the other side's fresh connection
     const last = say({ gen: 'g2', candidate: candidate(901) });
-    await h.advance(20);
-    expect(pc()).toBe(old);
+    expect(pc()).not.toBe(old); // in the same tick, not after the busy candidate: the other side has closed that connection
     held.release();
     await last;
     expect(pc()).not.toBe(old);
@@ -163,7 +162,8 @@ describe('a connection that is replaced or dropped while messages wait', () => {
     const { h, pc, tag, say } = await alone('2');
     const old = pc();
     holdCalls((c, p) => p === old && c.op === 'remote'); // never released
-    void say({ gen: 'g1', to: tag(), description: answer(900) });
+    // Untagged, so the other side's tag is not known yet: the offer below has to wait instead of being followed at once.
+    void say({ description: answer(900) });
     const stale = say({ gen: 'g1', to: tag(), description: answer(900) }); // meant for the old connection only
     void say({ gen: 'g2', description: offer(901) });
     const last = say({ gen: 'g2', candidate: candidate(901) });
@@ -175,6 +175,63 @@ describe('a connection that is replaced or dropped while messages wait', () => {
     expect(pc().calls[0].desc?.sdp).toBe('fake:901:1'); // the old answer was not applied here
     expect(pc().received.has('901:1')).toBe(true);
     expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it('a call the browser never finishes on the polite side does not hold up the other side\'s fresh offer', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.settled(A, B), 3000)).not.toBeNull();
+    const old = h.pc(B, A);
+    holdCalls((_c, p) => p === old); // never released
+    h.pc(A, B)?.restartIce();
+    await h.advance(200); // A's restart offer reaches B, and B's browser is busy with it for good
+    expect(old?.calls.at(-1)?.op).toBe('remote');
+    expect(old?.calls.at(-1)?.result).toBeUndefined();
+    h.setLinks(A, []);
+    h.setLinks(A, [B]); // A builds a fresh connection and offers on it
+    expect(await h.until(() => h.settled(A, B), 3000)).not.toBeNull(); // well before any 6 s check
+    expect(h.pc(B, A)).not.toBe(old);
+    expect(stats.firstOfferRollbacks).toBe(0);
+  });
+
+  it('the messages in front of that offer are settled and thrown away, and a late finish of the stuck call changes nothing', async () => {
+    const { h, pc, say } = await alone('1');
+    const old = pc();
+    const held = holdCalls((_c, p) => p === old);
+    void say({ gen: 'g1', description: offer(900) }); // busy for good
+    let candidateSettled = false;
+    void say({ gen: 'g1', candidate: candidate(900) }).then(() => (candidateSettled = true)); // waits behind it
+    await h.advance(20);
+    expect(candidateSettled).toBe(false);
+    const last = say({ gen: 'g2', description: offer(901) });
+    expect(candidateSettled || (await Promise.resolve(), candidateSettled)).toBe(true); // it belonged to the closed connection
+    await last;
+    const fresh = pc();
+    expect(fresh).not.toBe(old);
+    expect(ops(fresh)).toEqual(['remote', 'local']);
+    expect(h.sent('answer')).toBe(1);
+    held.release();
+    await h.advance(200);
+    expect(pc()).toBe(fresh);
+    expect(ops(fresh).slice(0, 2)).toEqual(['remote', 'local']); // anything after is the fresh connection's own renegotiation
+    expect(fresh.remoteDescription?.sdp).toBe('fake:901:1');
+    expect(h.sent('answer')).toBe(1);
+    expect(stats.created).toBe(2);
+  });
+
+  it('over the follows limit the offer is not followed: nothing more is built and the stuck connection stays', async () => {
+    const { h, pc, say } = await alone('1');
+    holdCalls((c) => c.op === 'remote'); // no connection ever finishes applying an offer
+    void say({ gen: 'g1', description: offer(900) });
+    for (let i = 2; i <= 6; i++) void say({ gen: `g${i}`, description: offer(900 + i) }); // five follows in a row
+    expect(stats.created).toBe(6);
+    const last = pc();
+    let settled = false;
+    void say({ gen: 'g7', description: offer(907) }).then(() => (settled = true));
+    await h.advance(100);
+    expect(stats.created).toBe(6);
+    expect(pc()).toBe(last);
+    expect(last.calls.filter((c) => c.op === 'remote').map((c) => c.desc?.sdp)).toEqual(['fake:906:1']);
+    expect(settled).toBe(false); // it waits behind the stuck step, as before
   });
 
   it('a dropped link throws its waiting messages away, and a call it never finished does not block the next link', async () => {

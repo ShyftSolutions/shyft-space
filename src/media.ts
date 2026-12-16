@@ -313,9 +313,37 @@ export class MeshTransport implements MediaTransport {
     const peer = this.peers.get(from);
     if (!peer || typeof data !== 'object' || !data) return Promise.resolve();
     return new Promise((done) => {
-      peer.waiting.push({ data, done });
+      const entry = { data, done };
+      if (peer.stepping && this.isFreshOffer(peer, data) && this.follows.allow(peer.id, Date.now())) {
+        this.followAtOnce(peer, entry);
+        return;
+      }
+      peer.waiting.push(entry);
       void this.takeWaiting(peer);
     });
+  }
+
+  /**
+   * An offer from a connection of theirs that is not the one this connection knows, while a step on this one is still running.
+   * It is the other side's fresh connection (the verdict is `acceptSignal`'s, the same one `judge` reaches when its turn comes).
+   * Before their tag is known the offer queues as before: it may be this connection's first.
+   */
+  private isFreshOffer(peer: Peer, data: object): boolean {
+    const incoming = data as IncomingSignal;
+    return peer.remoteGen !== undefined && incoming.gen !== peer.remoteGen && this.verdictOf(peer, incoming) === 'follow';
+  }
+
+  /**
+   * Follows the other side's rebuild without waiting for a step that may never finish: what waited in front of this offer was
+   * for the connection they have closed, so it is settled and thrown away. The offer is the first step on the fresh connection
+   * and whatever arrives later waits behind it. The old connection's loop ends by itself when its browser call returns: its list is empty.
+   */
+  private followAtOnce(peer: Peer, entry: Waiting) {
+    this.noteSender(peer, entry.data as IncomingSignal);
+    for (const w of peer.waiting.splice(0)) w.done();
+    const fresh = this.rebuild(peer.id, { answering: true });
+    fresh.waiting.push(entry);
+    void this.takeWaiting(fresh);
   }
 
   /**
@@ -342,9 +370,18 @@ export class MeshTransport implements MediaTransport {
 
   /** What to do with a message, by the connection's state right now; also keeps what the message tells about the sender. */
   private judge(peer: Peer, data: object): AcceptVerdict {
-    // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
     const incoming = data as IncomingSignal;
-    const verdict = acceptSignal({
+    const verdict = this.verdictOf(peer, incoming);
+    this.noteSender(peer, incoming);
+    if (verdict === 'ignore') peer.ignoreOffer = true;
+    if (verdict === 'follow' && !this.follows.allow(peer.id, Date.now())) return 'drop';
+    return verdict;
+  }
+
+  /** `acceptSignal`'s verdict by the connection's state right now; keeps nothing. */
+  private verdictOf(peer: Peer, incoming: IncomingSignal): AcceptVerdict {
+    // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
+    return acceptSignal({
       myGen: peer.gen,
       remoteGen: peer.remoteGen,
       polite: peer.polite,
@@ -354,15 +391,16 @@ export class MeshTransport implements MediaTransport {
       answerPending: peer.answerPending,
       msg: incoming,
     });
+  }
+
+  /** Notes whether the sender tags its messages (a new client) or never has (an old tab). */
+  private noteSender(peer: Peer, incoming: IncomingSignal) {
     if (typeof incoming.gen === 'string') {
       peer.tagged = true;
       peer.legacy = false;
     } else if (!peer.tagged) {
       peer.legacy = true;
     }
-    if (verdict === 'ignore') peer.ignoreOffer = true;
-    if (verdict === 'follow' && !this.follows.allow(peer.id, Date.now())) return 'drop';
-    return verdict;
   }
 
   /** Applies one message that was taken; an offer's step includes our answer. Never throws. */
