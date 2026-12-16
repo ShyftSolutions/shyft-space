@@ -17,7 +17,7 @@ import { session } from '../session';
 import { api, published, type ApiResult } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
-import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
+import { NOTHING_TO_PUBLISH, nothingToPublish, sameLayout, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
 import { BuilderPanel, HISTORY_FAILED, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
@@ -63,6 +63,8 @@ interface Drag {
   moved: boolean;
 }
 
+const PUBLISH_NO_ANSWER = 'No answer came back, so your changes may already be live. Press Publish again to be sure.';
+
 export class Builder {
   private readonly panel: BuilderPanel;
   private _active = false;
@@ -94,6 +96,8 @@ export class Builder {
   private saveTimer = 0;
   /** Edits the server does not have yet: set by every edit, cleared when a save or a publish of that same layout went through, or the draft was discarded. */
   private dirty = false;
+  /** The layout of a publish that got no answer, until a publish gets one: the next press first asks whether it landed. */
+  private lostPublish: Layout | null = null;
   private saveText = '';
   private behindText = '';
   private message = '';
@@ -292,6 +296,7 @@ export class Builder {
   exit() {
     if (!this._active) return;
     if (this.dirty) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
+    this.lostPublish = null;
     this._active = false;
     hudPanels.close('builder');
     this.detach();
@@ -434,6 +439,7 @@ export class Builder {
       return this.tell('Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.');
     }
     this.dirty = false;
+    this.lostPublish = null;
     const p = published;
     if (!p) return this.exit();
     this.baseRev = p.rev;
@@ -461,6 +467,7 @@ export class Builder {
     }
     if (r.status === 0) return this.tell('Couldn’t load that version. Try again.'); // not "no longer kept": nothing was heard
     if (r.status !== 200) return this.tell('That version is no longer kept.');
+    this.lostPublish = null;
     this.history.push(this.layout, this.baseRev);
     // The restored layout is meant as the office from now on, so it is based on the newest version: publishing it replaces that, not merges "no change" into it.
     const moved = newest !== undefined && this.moveBase(newest);
@@ -486,8 +493,30 @@ export class Builder {
 
   // --------------------------------------------------------------- publishing
 
+  /** Asks the office whether the publish that got no answer landed; if so the draft is based on it, so undoing or changing it again is judged against it. False: the press ends here. */
+  private async settleLostPublish(lost: Layout): Promise<boolean> {
+    this.busy = true;
+    this.emit();
+    let r: ApiResult;
+    try {
+      r = await api('/api/layout');
+    } finally {
+      this.busy = false;
+    }
+    if (r.status === 0) {
+      this.tell(PUBLISH_NO_ANSWER);
+      return false;
+    }
+    if (r.status === 200 && r.body.rev > this.baseRev && sameLayout(r.body.layout, lost)) {
+      this.lostPublish = null;
+      this.moveBase(r.body.rev);
+    }
+    return true;
+  }
+
   private async publish() {
     if (this.busy) return;
+    if (this.lostPublish && !(await this.settleLostPublish(this.lostPublish))) return;
     // A draft that means the same as the office, with the office still at that version, would only make a copy of it.
     if (nothingToPublish(published, this.baseRev, this.layout, this.merge !== null)) return this.tell(NOTHING_TO_PUBLISH);
     if (this.merge && this.clashes.length) {
@@ -514,6 +543,7 @@ export class Builder {
     } finally {
       this.busy = false;
     }
+    this.lostPublish = r.status === 0 ? sent : null;
     if (r.status === 200) {
       // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
       if (this.layout === sent) {
@@ -538,7 +568,7 @@ export class Builder {
     } else if (r.status === 0) {
       // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
       // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
-      this.tell('No answer came back, so your changes may already be live. Press Publish again to be sure.');
+      this.tell(PUBLISH_NO_ANSWER);
       if (this.dirty && !this.saveTimer) this.scheduleSave(); // the publish took the waiting save's place; an edit made meanwhile has its own timer already
     } else this.tell('Couldn’t publish. Try again.');
   }

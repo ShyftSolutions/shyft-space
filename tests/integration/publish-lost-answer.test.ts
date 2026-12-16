@@ -17,6 +17,7 @@ type Publish = (this: Record<string, unknown>) => Promise<void>;
 let server: RunningServer;
 let clients: TestClient[] = [];
 let lose: 'no' | 'before' | 'after' = 'no';
+let officeDown = false; // the page cannot read the current office either
 const realFetch = globalThis.fetch;
 
 const join = async (name: string) => {
@@ -46,7 +47,7 @@ const makeBuilder = async (layout: Layout) => {
   const calls: string[] = [];
   const b: Record<string, unknown> = Object.create(Builder.prototype);
   Object.assign(b, {
-    busy: false, baseRev: 1, layout, merge: null, clashes: [], resolve: {}, problems: [], saveTimer: 0, saveText: '', message: '', lastOwnRev: 0,
+    busy: false, baseRev: 1, layout, merge: null, clashes: [], resolve: {}, problems: [], saveTimer: 0, dirty: false, lostPublish: null, saveText: '', message: '', lastOwnRev: 0,
     world: { block: [] }, history: { push() {} }, emit() {}, checkBehind() {}, setLayout: (l: Layout) => (b.layout = l),
     tell: (t: string) => said.push(t), host: { notice: (t: string) => said.push(t) }, exit: () => calls.push('exit'),
   });
@@ -57,12 +58,14 @@ const makeBuilder = async (layout: Layout) => {
 beforeEach(async () => {
   server = await startTestServer({ publishCooldownMs: 0, draftCooldownMs: 0 });
   lose = 'no';
+  officeDown = false;
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('document', new Proxy({}, { get: () => () => ({}) }));
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
   // The page's relative paths go to the test server. A lost answer for a publish: before it is sent, or after the server did it.
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (path.startsWith('http')) return realFetch(path, init); // the test's own calls (Ben's) are never lost
+    if (officeDown && path === '/api/layout') throw new TypeError('Failed to fetch');
     const isPublish = path === '/api/publish';
     if (isPublish && lose === 'before') throw new TypeError('Failed to fetch');
     const res = await realFetch(`http://localhost:${server.port}${path}`, init);
@@ -102,10 +105,11 @@ describe('Publish pressed a second time after its answer was lost', () => {
 
     lose = 'no';
     await press();
-    expect(said.at(-1)).toBe('Published. Everyone can see your changes.'); // no clash, no merge screen
-    expect(calls).toEqual(['exit']);
+    // No clash and no merge screen. With the list caught up the office already is the draft, which is said; otherwise it is published again.
+    expect(said.at(-1)).toBe(caughtUp ? 'Nothing to publish: your draft is the same as the office.' : 'Published. Everyone can see your changes.');
+    expect(calls).toEqual(caughtUp ? [] : ['exit']);
     const now = await officeNow(ana);
-    expect(now.rev).toBe(3);
+    expect(now.rev).toBe(caughtUp ? 2 : 3);
     expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
   });
 
@@ -165,5 +169,81 @@ describe('Publish pressed a second time after its answer was lost', () => {
     expect(now.rev).toBe(3);
     expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
     expect(now.layout.objects.find((o) => o.id === 'plant-14-1')).toMatchObject({ x: 15 });
+  });
+
+  it.each([
+    ['the office list is still the old one', false],
+    ['the office list has caught up with the first publish', true],
+  ])('A: the first landed, the person undoes the change and presses Publish: the undone office is live (%s)', async (_name, caughtUp) => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { b, said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'after';
+    await press();
+    if (caughtUp) await loadLayout();
+    b.layout = defaultLayout(); // undo
+
+    lose = 'no';
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.'); // not "Nothing to publish", not a false "Published"
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).not.toBe(',');
+  });
+
+  it('A: the first landed, the same thing is changed again: no clash with the person\'s own change, the newest change is live', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const first = edit(defaultLayout(), (c) => setFloor(c, 20, 20, ','));
+    const { b, said, press } = await makeBuilder(first);
+
+    lose = 'after';
+    await press();
+    b.layout = edit(first, (c) => setFloor(c, 20, 20, ';')); // the same tile, changed again
+
+    lose = 'no';
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.'); // not "Someone else published while you were editing"
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).toBe(';');
+  });
+
+  it('when the office cannot be read either, the press says the same and changes nothing, then works', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { b, said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'after';
+    await press();
+    officeDown = true;
+    await press();
+    expect(said).toEqual([LOST, LOST]);
+    expect(b.busy).toBe(false);
+    expect(b.baseRev).toBe(1);
+    expect((await officeNow(ana)).rev).toBe(2); // no second publish went out
+
+    officeDown = false;
+    lose = 'no';
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.');
+  });
+
+  it('a publish that got a real answer is forgotten: the next press does not look for it', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { b, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'after';
+    await press();
+    expect(b.lostPublish).not.toBeNull();
+    lose = 'no';
+    await press();
+    expect(b.lostPublish).toBeNull();
   });
 });

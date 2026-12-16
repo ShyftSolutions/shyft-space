@@ -96,7 +96,8 @@ describe('Builder when a request gets no answer', () => {
     expect(f.layout).toBe(draft);
     expect(f.baseRev).toBe(1);
     expect(f.calls).toEqual([]); // still building, nothing replaced
-    fetchBy({ 'POST /api/publish': answers(200, { rev: 2 }) });
+    // the press first asks the office whether the first publish landed: it did not
+    fetchBy({ 'GET /api/layout': answers(200, { rev: 1, layout: office, by: { name: 'Ana' }, at: 0 }), 'POST /api/publish': answers(200, { rev: 2 }) });
     await run(f, 'publish');
     expect(f.said.at(-1)).toBe('Published. Everyone can see your changes.');
     expect(f.baseRev).toBe(2);
