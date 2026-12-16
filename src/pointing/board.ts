@@ -328,7 +328,7 @@ export class PointingBoard {
   }
 
   /**
-   * Puts the board between the place chip row and the hint line over the bar, under the call panel, and (src/pointing/layout.ts) left of the top-right
+   * Puts the board between the place chip row and the bar (a gap over it), under the call panel, and (src/pointing/layout.ts) left of the top-right
    * column in first person or under the switch row in the map view, and left of the open side panel. Reads boxes only while the board is open and one of them changed.
    */
   place() {

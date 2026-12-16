@@ -961,7 +961,7 @@ body.building #deskCard, body.building #deskHint, body.building #deskCue { displ
 /* The `?perf` frame-time readout: a small box in the bottom-right corner, never in the way of a click. */
 #perfHud { position: fixed; right: 8px; bottom: 8px; z-index: var(--z-notice); margin: 0; pointer-events: none; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
 /* ---------------------------------------------------------------- Pointing Room */
-/* The cue sits where the music card does (a room is never both: the bottom band's left column, above the chat); the board fills the page between the place chip row and the hint line. */
+/* The cue sits where the music card does (a room is never both: the bottom band's left column, above the chat); the board fills the page between the place chip row and the bar; it covers the bottom band (chat log, hint line), which sit under it. */
 #pointingCue { grid-area: jamL; justify-self: start; margin-bottom: 8px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; z-index: var(--z-overlay); }
 #pointingCue .pcTitle { font: 800 14px/1.2 var(--font); }
 #pointingCue .pcState { font-size: 13px; color: var(--muted); }

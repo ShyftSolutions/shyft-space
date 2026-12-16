@@ -1,8 +1,8 @@
 // Where the Pointing board sits on the page. The board never starts under the call panel, so none of its controls can be
 // covered by it; when little height is left its body scrolls inside while its header stays. It also leaves alone what the overlay keeps clear:
-// the place chip row at the top left, the view switch and (in first person) the small map at the top right, the hint line and the bar at the
+// the place chip row at the top left, the view switch and (in first person) the small map at the top right, the bar at the
 // bottom, so the bar's mic, camera and Share screen buttons stay in reach while the board is open. Pure: the caller measures.
-import { BAR_H, HINT_LINE_H, HUD_GAP, aboveBar, type Box } from '../hudLayout';
+import { BAR_H, aboveBar, type Box } from '../hudLayout';
 
 export const BOARD_MARGIN = 16;
 /** The board starts at least this far from the top (below the place chip row). */
@@ -16,8 +16,6 @@ export const BOARD_MIN_BODY = 360;
  * inside); when less would remain it keeps this width and the panel lies over it, as panels always did (spec 015). Only below the supported window sizes.
  */
 export const BOARD_MIN_W = 480;
-/** The board is never made shorter than this, so the header and one line of body always fit. */
-const BOARD_MIN_HEIGHT = 120;
 
 export interface BoardBox extends Box {
   /** Less than `BOARD_MIN_BODY` is left: the board's body scrolls inside while its header stays pinned. */
@@ -41,13 +39,10 @@ export function boardReserves(i: { chip: Box | null; viewSwitch: Box | null; min
   return { topLine: i.chip && i.chip.w > 0 && i.chip.h > 0 ? i.chip.y + i.chip.h : 0, viewSwitch: i.viewSwitch, minimap: i.minimap, side: i.side ?? null };
 }
 
-/** The lowest the board may end: just over the hint line (the line is always counted, shown or not, so nothing moves when a hint appears). */
-const hintTop = (pageH: number) => pageH - (aboveBar(BAR_H) + HINT_LINE_H + HUD_GAP);
-
 /**
  * `callPanel`: the call panel's box, or null with no call. `reserves`: the top line, the view switch and the small map. The board starts under the
  * top line and under the call panel; in the map view it also starts under the switch row, in first person it ends left of the switch and the small
- * map instead, and in both views left of the open side panel (down to `BOARD_MIN_W`); it ends over the hint line. When even `BOARD_MIN_HEIGHT` does not fit it runs into the hint line's room, never into the bar.
+ * map instead, and in both views left of the open side panel (down to `BOARD_MIN_W`); it ends `HUD_GAP` over the bar (the bottom band's lower edge), hint shown or not, so the chat log and the hint line, which the board covers, never show under it. It never touches the bar.
  */
 export function boardBox(page: { w: number; h: number }, callPanel: Box | null, reserves: BoardReserves): BoardBox {
   const { viewSwitch, minimap } = reserves;
@@ -67,8 +62,7 @@ export function boardBox(page: { w: number; h: number }, callPanel: Box | null, 
   }
   if (callPanel) y = Math.max(y, callPanel.y + callPanel.h + BOARD_GAP);
   const barTop = page.h - aboveBar(BAR_H);
-  const end = Math.min(barTop, Math.max(hintTop(page.h), y + BOARD_MIN_HEIGHT));
-  const h = Math.max(0, end - y);
+  const h = Math.max(0, barTop - y);
   return { x: BOARD_MARGIN, y, w: Math.max(0, rightEdge - BOARD_MARGIN), h, scrolls: h < BOARD_MIN_BODY };
 }
 
