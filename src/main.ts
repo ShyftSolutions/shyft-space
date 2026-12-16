@@ -16,7 +16,7 @@ import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown 
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, dropRings, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
   noticeShown, officeSnapshot, onOfficeChange,
 } from './office-ui';
@@ -1412,6 +1412,7 @@ function onMessage(msg: ServerMsg) {
       onWelcome();
       applyBar(true); // your rights are known now: Build and Admin show for those who have them
       showKeysCardFirstTime();
+      dropRings();
       speakingReport.reconnected(me.mic);
       if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
       others.clear();

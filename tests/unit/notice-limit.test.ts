@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A tiny stand-in for the page: a #notices box whose children can be looked up by data-key and removed.
@@ -68,6 +70,14 @@ describe('notice: the most that show at once (four)', () => {
     expect(box.children[0].children).toHaveLength(3); // the text and both buttons
   });
 
+  it('keeps a ring that waits for an answer, with its buttons, but not the line that says you are ringing someone', () => {
+    ui.notice('Ringing Bo…', { key: 'ringing:bo' });
+    ui.notice('Ann is ringing you', { key: 'ring:ann', buttons: [{ label: 'Accept', onClick() {} }, { label: 'Decline', onClick() {} }] });
+    for (let i = 1; i <= 4; i++) ordinary(i);
+    expect(keys()).toEqual(['ring:ann', 'n2', 'n3', 'n4']);
+    expect(box.children[0].children).toHaveLength(3); // the text and both buttons
+  });
+
   it('with four protected ones and a fifth ordinary one, all five show; the next ordinary one replaces that one', () => {
     ui.notice('Connection lost', { key: 'conn' });
     for (const m of ['a', 'b', 'c']) ui.notice(`${m} is knocking`, { key: `knock:${m}` });
@@ -81,5 +91,21 @@ describe('notice: the most that show at once (four)', () => {
     for (let i = 1; i <= 4; i++) ordinary(i);
     ui.notice('Bo is knocking', { key: 'knock:m-bo' });
     expect(keys()).toEqual(['n2', 'n3', 'n4', 'knock:m-bo']);
+  });
+});
+
+describe('dropRings: rings from before a reconnect', () => {
+  it('removes every ring and nothing else', () => {
+    ui.notice('Ann is ringing you', { key: 'ring:ann' });
+    ui.notice('Cy is knocking', { key: 'knock:m-cy' });
+    ui.notice('Ringing Bo…', { key: 'ringing:bo' });
+    ui.notice('Di is ringing you', { key: 'ring:di' });
+    ui.dropRings();
+    expect(keys()).toEqual(['knock:m-cy', 'ringing:bo']);
+  });
+  it('runs in the welcome: the server forgets a ring when the connection goes, so its buttons would do nothing', () => {
+    const main = fs.readFileSync(path.resolve(__dirname, '../..', 'src/main.ts'), 'utf8');
+    const welcome = main.slice(main.indexOf("case 'welcome':"), main.indexOf("case 'join':"));
+    expect(welcome).toMatch(/dropRings\(\);/);
   });
 });
