@@ -433,7 +433,14 @@ export function resize(l: Layout, w: number, h: number, catalog: Catalog = curre
     c.spawn = { x: Math.min(c.spawn.x, w - 1), y: Math.min(c.spawn.y, h - 1) };
     cut.push('the spawn point');
   }
-  return { layout: compactPaints(c), cut };
+  // Whatever lost its desk or wall to the cut goes too, and is named with the rest so the question before shrinking lists it.
+  const layout = tidy(compactPaints(c), catalog);
+  const kept = new Set(layout.objects.map((o) => o.id));
+  for (const o of c.objects) {
+    const text = `${catalog.get(o.kind)?.name ?? o.kind} at ${o.x},${o.y}`;
+    if (!kept.has(o.id) && !cut.includes(text)) cut.push(text);
+  }
+  return { layout, cut };
 }
 
 // ------------------------------------------------------------ rooms and pods
@@ -653,5 +660,5 @@ export function placePrefab(l: Layout, prefabId: string, x: number, y: number, c
     last.mode = p.pod.mode;
     last.rects = [[x, y, x + p.size[0] - 1, y + p.size[1] - 1]];
   }
-  return { ok: true, layout: c };
+  return { ok: true, layout: tidy(c, catalog) };
 }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  deleteObject, erase, moveObject, newRegion, objectAt, paintFloor, paintRegion, paintWall, placeObject, placePrefab, rectsFromTiles, resize,
-  rotateObject, setSpawn, unpaintRegion, updatePod, updateRoom, whyNotFit, type Edit,
+  deleteObject, erase, moveObject, newRegion, objectAt, paintFloor, paintRegion, paintWall, placeObject, placePrefab, rectsFromTiles, resize, whyNotPrefab,
+  placeDeskItem, rotateObject, setSpawn, unpaintRegion, updatePod, updateRoom, whyNotFit, type Edit,
 } from '../../src/builder/tools';
-import { builtInCatalog } from '../../shared/catalog';
+import { builtInCatalog, currentCatalog } from '../../shared/catalog';
+import { defaultLayout } from '../../shared/default-layout';
+import { cloneLayout } from '../../shared/layout';
 import { checkLayout } from '../../shared/layout-check';
 import { compileWorld } from '../../shared/world';
 import { emptyLayout, smallOffice, withObject, withWall } from './fixtures/layouts';
@@ -218,5 +220,65 @@ describe('rooms and pods', () => {
     expect(placePrefab(room, 'meeting-6', 4, 4)).toMatchObject({ ok: false, error: expect.stringMatching(/private room/) });
     const plant = withObject(l, { id: 'p', kind: 'plant', x: 12, y: 5, rot: 0 });
     expect(edit(placePrefab(plant, 'pod-4', 10, 4)).objects.some((o) => o.id === 'p')).toBe(false);
+  });
+});
+
+describe('an edit never leaves an item on a desk that is gone', () => {
+  /** The default office with a desk item on the desk picked (the right-most one by default). */
+  const withLamp = (pick: (d: { x: number; y: number }) => boolean) => {
+    const l = cloneLayout(defaultLayout());
+    const kinds = [...currentCatalog().values()].filter((i) => i.kind === 'deskitem').map((i) => i.id);
+    for (const desk of l.objects.filter((o) => o.kind === 'desk' && pick(o))) {
+      for (const kind of kinds) {
+        for (const [dx, dy] of [[0.5, 0.5], [1, 0.5], [1.5, 0.5], [0.3, 0.3], [0.5, 1], [0.5, 1.5]]) {
+          const r = placeDeskItem(l, kind, desk.x + dx!, desk.y + dy!, 0);
+          if (r.ok && r.id) return { l: r.layout, desk, lamp: r.id };
+        }
+      }
+    }
+    throw new Error('no desk took an item');
+  };
+  const rightmost = (l: Layout) => Math.max(...l.objects.filter((o) => o.kind === 'desk').map((o) => o.x));
+  const problems = (l: Layout) => checkLayout(l).map((p) => p.code);
+
+  it('shrinking the office takes the lamp with its desk, names both in `cut`, and leaves nothing to fix', () => {
+    const { l, desk, lamp } = withLamp((d) => d.x === rightmost(defaultLayout()));
+    expect(problems(l)).toEqual([]);
+    const r = resize(l, desk.x + 1, l.h);
+    expect(r.layout.objects.some((o) => o.id === desk.id)).toBe(false);
+    expect(r.layout.objects.some((o) => o.id === lamp)).toBe(false);
+    expect(problems(r.layout)).toEqual([]);
+    const lampKind = l.objects.find((o) => o.id === lamp)!;
+    const name = currentCatalog().get(lampKind.kind)!.name;
+    expect(r.cut).toContain(`${name} at ${lampKind.x},${lampKind.y}`);
+    expect(r.cut.some((c) => c.startsWith('Desk at'))).toBe(true);
+    expect(new Set(r.cut).size).toBe(r.cut.length);
+  });
+
+  it('making the office bigger keeps the lamp and cuts nothing', () => {
+    const { l, lamp } = withLamp((d) => d.x === rightmost(defaultLayout()));
+    const r = resize(l, l.w + 2, l.h);
+    expect(r.cut).toEqual([]);
+    expect(r.layout.objects.some((o) => o.id === lamp)).toBe(true);
+    expect(problems(r.layout)).toEqual([]);
+  });
+
+  it('a ready-made room over a desk takes its lamp too', () => {
+    const { l, desk, lamp } = withLamp(() => true);
+    l.pods = [];
+    l.rooms = [];
+    let tried = 0;
+    for (let y = 0; y < l.h && tried < 1; y++) {
+      for (let x = 0; x < l.w && tried < 1; x++) {
+        if (desk.x < x || desk.x >= x + 7 || desk.y < y || desk.y >= y + 6 || whyNotPrefab(l, 'pod-4', x, y)) continue;
+        const r = placePrefab(l, 'pod-4', x, y);
+        if (!r.ok) continue;
+        tried++;
+        expect(r.layout.objects.some((o) => o.id === desk.id)).toBe(false);
+        expect(r.layout.objects.some((o) => o.id === lamp)).toBe(false);
+        expect(problems(r.layout)).toEqual([]);
+      }
+    }
+    expect(tried).toBe(1);
   });
 });
