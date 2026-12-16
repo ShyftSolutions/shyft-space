@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunningServer } from '../../server/app';
+import { defaultLayout } from '../../shared/default-layout';
+import { cloneLayout, type Layout } from '../../shared/layout';
+import { compileDefault, setWorld } from '../../shared/map';
+import { session } from '../../src/session';
+import { loadLayout } from '../../src/world-client';
+import { api, connectClient, newMemberId, sessionOf, startTestServer, type TestClient } from './helpers';
+
+// The answer to a publish is lost (the Wi-Fi drops, the server restarts). The builder's own Publish runs against the real server,
+// so the second press is judged by the server's real merge rules: it must end with the person's changes in the office and nothing
+// anyone else published lost, whether the first publish landed (A) or not (B).
+vi.mock('../../src/builder/panel', () => ({ BuilderPanel: class { render() {} } }));
+vi.mock('../../src/hudPanels', () => ({ hudPanels: { registerSide() {}, canOpen: () => true, open: () => true, close() {} } }));
+vi.mock('../../src/render2d', () => ({ buildMapCanvas: () => null }));
+type Publish = (this: Record<string, unknown>) => Promise<void>;
+let server: RunningServer;
+let clients: TestClient[] = [];
+let lose: 'no' | 'before' | 'after' = 'no';
+const realFetch = globalThis.fetch;
+
+const join = async (name: string) => {
+  const c = await connectClient(server.port, name, { memberId: newMemberId() });
+  clients.push(c);
+  return c;
+};
+const edit = (l: Layout, f: (c: Layout) => void): Layout => {
+  const c = cloneLayout(l);
+  f(c);
+  return c;
+};
+const setFloor = (c: Layout, x: number, y: number, code: string) => {
+  const i = y * c.w + x;
+  c.floor = c.floor.slice(0, i) + code + c.floor.slice(i + 1);
+};
+const movePlant = (c: Layout) => {
+  const o = c.objects.find((q) => q.id === 'plant-14-1')!;
+  o.x = 15;
+};
+const officeNow = async (c: TestClient) => (await api(server.port, c, 'GET', '/api/layout')).body as { rev: number; layout: Layout };
+
+// A builder with just what Publish reads. `calls` records what it did to the page.
+const makeBuilder = async (layout: Layout) => {
+  const { Builder } = await import('../../src/builder/builder');
+  const said: string[] = [];
+  const calls: string[] = [];
+  const b: Record<string, unknown> = Object.create(Builder.prototype);
+  Object.assign(b, {
+    busy: false, baseRev: 1, layout, merge: null, clashes: [], resolve: {}, problems: [], saveTimer: 0, saveText: '', message: '', lastOwnRev: 0,
+    world: { block: [] }, history: { push() {} }, emit() {}, checkBehind() {}, setLayout: (l: Layout) => (b.layout = l),
+    tell: (t: string) => said.push(t), host: { notice: (t: string) => said.push(t) }, exit: () => calls.push('exit'),
+  });
+  const press = () => (Builder.prototype as unknown as { publish: Publish }).publish.call(b);
+  return { b, said, calls, press };
+};
+
+beforeEach(async () => {
+  server = await startTestServer({ publishCooldownMs: 0, draftCooldownMs: 0 });
+  lose = 'no';
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('document', new Proxy({}, { get: () => () => ({}) }));
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+  // The page's relative paths go to the test server. A lost answer for a publish: before it is sent, or after the server did it.
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path.startsWith('http')) return realFetch(path, init); // the test's own calls (Ben's) are never lost
+    const isPublish = path === '/api/publish';
+    if (isPublish && lose === 'before') throw new TypeError('Failed to fetch');
+    const res = await realFetch(`http://localhost:${server.port}${path}`, init);
+    if (isPublish && lose === 'after') {
+      await res.text();
+      throw new TypeError('Failed to fetch');
+    }
+    return res;
+  });
+});
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  clients.forEach((c) => c.close());
+  clients = [];
+  await server.close();
+  setWorld(compileDefault());
+});
+
+const LOST = 'No answer came back, so your changes may already be live. Press Publish again to be sure.';
+
+describe('Publish pressed a second time after its answer was lost', () => {
+  it.each([
+    ['the office list is still the old one', false],
+    ['the office list has caught up with the first publish', true],
+  ])('A: the first publish landed (%s): the second makes no clash with the person\'s own changes', async (_name, caughtUp) => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const mine = edit(defaultLayout(), (c) => setFloor(c, 20, 20, ','));
+    const { said, calls, press } = await makeBuilder(mine);
+
+    lose = 'after';
+    await press();
+    expect(said).toEqual([LOST]);
+    expect((await officeNow(ana)).rev).toBe(2); // it did land
+    if (caughtUp) await loadLayout();
+
+    lose = 'no';
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.'); // no clash, no merge screen
+    expect(calls).toEqual(['exit']);
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
+  });
+
+  it('A: and what someone else published in between is kept', async () => {
+    const ana = await join('Ana');
+    const ben = await join('Ben');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'after';
+    await press();
+    lose = 'no';
+    const second = (await officeNow(ben)).layout;
+    expect((await api(server.port, ben, 'POST', '/api/publish', { baseRev: 2, layout: edit(second, movePlant) })).status).toBe(200);
+
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.');
+    const now = await officeNow(ben);
+    expect(now.rev).toBe(4);
+    expect(now.layout.floor[20 * now.layout.w + 20]).toBe(','); // Ana's change
+    expect(now.layout.objects.find((o) => o.id === 'plant-14-1')).toMatchObject({ x: 15 }); // Ben's change
+  });
+
+  it('B: the first publish never arrived: the second puts the changes in the office', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'before';
+    await press();
+    expect(said).toEqual([LOST]);
+    expect((await officeNow(ana)).rev).toBe(1); // it did not land
+
+    lose = 'no';
+    await press();
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(2);
+    expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
+  });
+
+  it('B: and what someone else published in between is kept', async () => {
+    const ana = await join('Ana');
+    const ben = await join('Ben');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'before';
+    await press();
+    lose = 'no';
+    expect((await api(server.port, ben, 'POST', '/api/publish', { baseRev: 1, layout: edit(defaultLayout(), movePlant) })).status).toBe(200);
+
+    await press();
+    const now = await officeNow(ben);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
+    expect(now.layout.objects.find((o) => o.id === 'plant-14-1')).toMatchObject({ x: 15 });
+  });
+});

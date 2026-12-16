@@ -14,7 +14,7 @@ import { compileWorld, type World } from '../../shared/world';
 import { buildMapCanvas, type MapView, type Renderer2D } from '../render2d';
 import type { DeskLook } from '../../shared/desk-look';
 import { session } from '../session';
-import { api, published } from '../world-client';
+import { api, published, type ApiResult } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
 import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
@@ -242,8 +242,14 @@ export class Builder {
     if (this._active || this.busy) return;
     if (!hudPanels.canOpen('builder')) return; // Customize desk holds the spot
     this.busy = true;
-    const r = await api('/api/draft');
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      r = await api('/api/draft');
+    } finally {
+      this.busy = false;
+    }
+    // No answer: the saved draft is unknown, so build mode does not open on the plain office (the next save would replace the draft).
+    if (r.status === 0) return this.host.notice('Couldn’t reach the office. Try again in a moment.', 4000);
     const base = published;
     if (!base) return this.host.notice('The office hasn’t loaded yet.', 3000);
     if (r.status === 403) return this.host.notice(r.body?.error === 'building-off' ? 'An admin has turned building off.' : 'Only members can build.', 4000);
@@ -400,15 +406,21 @@ export class Builder {
     } else if (r.status === 403) {
       if (this._active) this.buildingOff();
       return;
-    } else this.saveText = 'Couldn’t save your draft';
+    } else this.saveText = 'Couldn’t save your draft'; // also when no answer came; the next edit saves again
     if (this._active) this.emit();
   }
 
   private async discard() {
     if (this.busy || !window.confirm('Throw away your draft and start again from the office as it is?')) return;
+    const unsaved = this.saveTimer !== 0;
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    await api('/api/draft', 'DELETE');
+    const gone = await api('/api/draft', 'DELETE');
+    if (gone.status === 0) {
+      // No answer: the server may still have the draft, so it is not started over; the edits that were waiting to be saved still are.
+      if (unsaved) this.scheduleSave();
+      return this.tell('Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.');
+    }
     const p = published;
     if (!p) return this.exit();
     this.baseRev = p.rev;
@@ -428,8 +440,13 @@ export class Builder {
     const newest = published?.rev;
     this.busy = true;
     this.emit();
-    const r = await api(`/api/layout?rev=${rev}`);
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      r = await api(`/api/layout?rev=${rev}`);
+    } finally {
+      this.busy = false;
+    }
+    if (r.status === 0) return this.tell('Couldn’t load that version. Try again.'); // not "no longer kept": nothing was heard
     if (r.status !== 200) return this.tell('That version is no longer kept.');
     this.history.push(this.layout, this.baseRev);
     // The restored layout is meant as the office from now on, so it is based on the newest version: publishing it replaces that, not merges "no change" into it.
@@ -441,6 +458,10 @@ export class Builder {
 
   private async loadHistory() {
     const r = await api('/api/layout/history');
+    if (r.status === 0) {
+      // No answer: an empty list would say nothing was published, so the list as it was stays and the person is told.
+      return this.tell('Couldn’t load the list of versions. Open the tab again in a moment.');
+    }
     this.rows = r.status === 200 ? r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects })) : [];
     this.emit();
   }
@@ -469,8 +490,12 @@ export class Builder {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     const sent = this.layout;
-    const r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: sent });
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: sent });
+    } finally {
+      this.busy = false;
+    }
     if (r.status === 200) {
       // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
       if (this.layout === sent) this.baseRev = r.body.rev;
@@ -489,6 +514,10 @@ export class Builder {
       this.tell('Wait a moment before publishing again.');
     } else if (r.status === 403) {
       this.buildingOff();
+    } else if (r.status === 0) {
+      // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
+      // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
+      this.tell('No answer came back, so your changes may already be live. Press Publish again to be sure.');
     } else this.tell('Couldn’t publish. Try again.');
   }
 
@@ -497,7 +526,8 @@ export class Builder {
     const baseRev = this.baseRev;
     const [b, t] = await Promise.all([api(`/api/layout?rev=${this.baseRev}`), api(`/api/layout?rev=${currentRev}`)]);
     if (this.baseRev !== baseRev) return;
-    if (t.status !== 200) return this.tell('Couldn’t load the latest office to merge with.');
+    // A lost answer for the base is not "the base has dropped out of history": a merge without it would call every difference a clash.
+    if (t.status !== 200 || b.status === 0) return this.tell('Couldn’t load the latest office to merge with.');
     this.merge = { base: b.status === 200 ? b.body.layout : null, theirs: t.body.layout, rev: currentRev };
     const { clashes } = mergeLayouts(this.merge.base, this.merge.theirs, this.layout);
     this.clashes = clashes;
@@ -529,17 +559,22 @@ export class Builder {
     if (this.uploadErrors.length || !meta.ok) return this.emit();
     this.busy = true;
     this.emit();
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const r = await api('/api/objects', 'POST', { png: btoa(binary), meta: meta.meta });
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      r = await api('/api/objects', 'POST', { png: btoa(binary), meta: meta.meta });
+    } finally {
+      this.busy = false;
+    }
     if (r.status === 201) {
       this.host.notice(`Added ${r.body.object.name}. Pick it and click the map to place it.`, 5000);
       this.brush.kind = `custom:${r.body.object.id}`;
     } else if (r.status === 409) this.uploadErrors = ['too-many'];
     else if (r.status === 429) this.uploadErrors = ['You can add ten objects a minute. Wait a little and try again.'];
     else if (r.status === 403) return this.buildingOff();
+    else if (r.status === 0) this.uploadErrors = ['No answer came back, so it may already be added. Look in the list before adding it again.'];
     else this.uploadErrors = r.body?.errors ?? ['Couldn\u2019t add that. Try again.'];
     this.emit();
   }
@@ -554,12 +589,17 @@ export class Builder {
     if (!window.confirm(text)) return;
     this.busy = true;
     this.emit();
-    const done = await api(`/api/objects/${id}?confirm=1`, 'DELETE');
-    this.busy = false;
+    let done: ApiResult;
+    try {
+      done = await api(`/api/objects/${id}?confirm=1`, 'DELETE');
+    } finally {
+      this.busy = false;
+    }
     if (done.status === 200) {
       if (this.brush.kind === `custom:${id}`) this.brush.kind = 'desk';
       this.host.notice(`Removed ${obj.name}.`, 3000);
-    } else this.tell('Couldn\u2019t remove that.');
+    } else if (done.status === 0) this.tell(`No answer came back, so ${obj.name} may already be removed. Check the list before trying again.`);
+    else this.tell('Couldn\u2019t remove that.');
     this.emit();
   }
 
