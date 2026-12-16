@@ -336,18 +336,33 @@ With `SIGN_IN=oidc`, people sign in with their company account through an OpenID
 can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
 `OIDC_CLIENT_SECRET` and `SESSION_SECRET`, plus `PUBLIC_URL`, which is required then.
 
-- **What people see.** Opening the office sends you to the company sign-in page and back. (Until the page part of this
-  feature lands, the page loads but cannot connect until you open `/auth/start` once yourself.)
+- **What people see.** Someone who is not signed in meets one small card over the dimmed office, with one button, "Sign in
+  with Shyft", that goes to the company sign-in page. Back from there they go on to the join card; the big character card
+  never shows first. The same card, with its own words, comes back when a sign-in was cancelled or did not work ("Try
+  again"), after signing out, and when the provider cannot be reached (pressing Sign in then leads back to the card with
+  "Sign-in is unavailable, try again in a minute", not to a bare page). After a restart or a lost connection the page
+  reconnects; the card shows only when the office says the person is no longer signed in.
 - **Who you are.** Your member id is your company account's id, so your desk and your look follow you to any browser.
   The name others see starts as your account name; you can change it on the join card. A page can no longer choose its
   own id, and there are no guests while sign-in is on.
 - **How long it lasts.** A sign-in lets you connect for 12 hours. It is checked when a connection opens; an office you
   are already in is never cut off because it ran out. A restart does not sign anyone out (the sign-in is a signed cookie,
   nothing is stored on the server), but changing `SESSION_SECRET` signs everyone out.
-- **Signing out** leaves the office only; it does not sign you out of the company account. The admin key (see Admin)
-  still works on top of sign-in.
-- **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (it is
-  asked once the call ends). Until then someone whose account is disabled stays until their page reconnects. To remove
+- **Signing out** is the last button on the Character screen (the Character button, in either view). One press signs you
+  out, also during a call: the call ends, your camera, microphone and share go off, and the card says you are signed out.
+  It leaves the office only, not the company account, so signing in again may not ask for a password. The admin key (see
+  Admin) still works on top of sign-in.
+- **When the sign-in runs out during a call** (the cookie is gone, or a day has passed), the call is never cut. One notice
+  says so: "Your sign-in has run out. Your call goes on. Until you sign in again, new pictures don't load, and building,
+  the studio and uploads don't save." Its button, "Sign in (new tab)", signs in in a new tab, which then says to go back
+  to the tab with the call and does not put up the join card. The notice goes when the office answers well again, and it
+  is shown again when you come back to the tab while the sign-in is still over.
+- **A saved name and look** count only for the account that saved them: someone else who signs in on the same browser
+  starts from their own account name, not the first person's name and look. (A name and look saved before sign-in was
+  switched on still count for whoever signs in.)
+- **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (the notice
+  above shows instead, and the page asks once the call ends: quietly back in if the person signed in again, else the
+  card). Until then someone whose account is disabled stays until their page reconnects. To remove
   someone now, disable their account at the provider, then restart the office: every page must sign in again (a release
   does the same). Signed-out sign-ins are remembered in memory only, so after a restart a copied cookie works again until
   its 12 hours end.
@@ -365,7 +380,9 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
 
 **Trying it locally.** `npm run fake-issuer -- --port 3399 --redirect http://localhost:3321/auth/callback` starts a
 pretend sign-in provider on `127.0.0.1` with a page of test users, and prints the settings to start the server with. It is
-for trying and testing only: never use it in production.
+for trying and testing only: never use it in production. The office's page comes from `dist/`, so run `npm run build` and
+start the office with `npm start`: under `npm run dev` Vite serves the page without the sign-in tag in it, so the page
+does not know people sign in at a provider and cannot sign in there.
 
 ## Behind a company portal
 
