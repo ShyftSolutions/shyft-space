@@ -228,9 +228,9 @@ export function footprintOf(kind: string, rot: number, catalog: Catalog = curren
   return rotFootprint(catalog.get(kind)?.footprint ?? [1, 1], rot);
 }
 
-/** `parseLayout` against a catalog. */
+/** `parseLayout` against a catalog. A copy pinned to an older version is read as that version, as `compileWorld` draws it. */
 export function parseLayoutWith(raw: unknown, catalog: Catalog = currentCatalog(), opts: { lenient?: boolean } = {}): ParseResult {
-  return parseLayout(raw, (k) => catalog.has(k), (k) => catalog.get(k)?.footprint, (k) => catalog.get(k)?.kind, opts);
+  return parseLayout(raw, (k) => catalog.has(k), (k, v) => itemAt(k, v, catalog)?.footprint, (k, v) => itemAt(k, v, catalog)?.kind, opts);
 }
 
 /** The kind of a studio item or an uploaded object: things people make, and can delete. Ready-made items (`item:rm-…`) ship with the app. */
@@ -242,7 +242,7 @@ const DELETABLE_KIND = /^(item:(?!rm-)|custom:)[a-z0-9-]{1,32}$/;
  * stood on one is left without its host, for `normalizeLayout` to take out.
  */
 export function parseEditedLayout(raw: unknown, catalog: Catalog = currentCatalog()): ParseResult {
-  const parsed = parseLayout(raw, (k) => catalog.has(k) || DELETABLE_KIND.test(k), (k) => catalog.get(k)?.footprint, (k) => catalog.get(k)?.kind);
+  const parsed = parseLayout(raw, (k) => catalog.has(k) || DELETABLE_KIND.test(k), (k, v) => itemAt(k, v, catalog)?.footprint, (k, v) => itemAt(k, v, catalog)?.kind);
   if (!parsed.ok) return parsed;
   return { ok: true, layout: { ...parsed.layout, objects: parsed.layout.objects.filter((o) => catalog.has(o.kind)) } };
 }
