@@ -50,7 +50,7 @@ export type PortalConfig = {
 export type SignInConfig = OidcConfig | PortalConfig;
 
 export type Purpose = 'session' | 'flow';
-export type Note = 'signed-out' | 'failed';
+export type Note = 'signed-out' | 'failed' | 'unreachable';
 
 export type SessionPayload = { v: 1; sub: string; name: string; sid: string; iat: number; exp: number };
 export type FlowPayload = { v: 1; state: string; nonce: string; verifier: string; exp: number };
@@ -61,6 +61,8 @@ export const SESSION_MS = 12 * 60 * 60 * 1000;
 export const COOKIE_MAX_AGE_S = 24 * 60 * 60;
 /** A sign-in started at the provider must come back within 10 minutes. */
 export const FLOW_MS = 10 * 60 * 1000;
+/** How long the page is told that the provider could not be reached. */
+const UNREACHABLE_NOTE_S = 2 * 60;
 /** The close code a socket gets when its sign-in ends (signed out, or the longest stay is over). */
 export const SIGNED_OUT_CLOSE = 4401;
 /** The longest a page stays in on one sign-in: after a day it is asked to sign in again, never during a call. */
@@ -276,8 +278,12 @@ export const setSessionCookie = (publicUrl: string, value: string) => cookie(pub
 export const clearSessionCookie = (publicUrl: string) => cookie(publicUrl, cookieNames(publicUrl).session, '', '/', 0);
 export const setFlowCookie = (publicUrl: string, value: string) => cookie(publicUrl, cookieNames(publicUrl).flow, value, '/auth', FLOW_MS / 1000);
 export const clearFlowCookie = (publicUrl: string) => cookie(publicUrl, cookieNames(publicUrl).flow, '', '/auth', 0);
-/** The note lasts for the browser session: it tells the page why it is signed out. */
-export const setNoteCookie = (publicUrl: string, note: Note) => cookie(publicUrl, cookieNames(publicUrl).note, note, '/', undefined);
+/**
+ * The note tells the page why it is signed out. It lasts for the browser session, except `unreachable`: that the
+ * provider could not be reached is soon old news, so it goes after two minutes.
+ */
+export const setNoteCookie = (publicUrl: string, note: Note) =>
+  cookie(publicUrl, cookieNames(publicUrl).note, note, '/', note === 'unreachable' ? UNREACHABLE_NOTE_S : undefined);
 export const clearNoteCookie = (publicUrl: string) => cookie(publicUrl, cookieNames(publicUrl).note, '', '/', 0);
 
 /** A Cookie header as name → value. The first value of a name wins; malformed pairs are skipped; at most 50 pairs. */
@@ -300,7 +306,7 @@ export function parseCookieHeader(header: string | undefined): Map<string, strin
 /** Reads the note cookie, if it holds a known note. */
 export function noteOf(cookies: Map<string, string>, publicUrl: string): Note | undefined {
   const v = cookies.get(cookieNames(publicUrl).note);
-  return v === 'signed-out' || v === 'failed' ? v : undefined;
+  return v === 'signed-out' || v === 'failed' || v === 'unreachable' ? v : undefined;
 }
 
 // --- gates and answers --------------------------------------------------------------------------------------

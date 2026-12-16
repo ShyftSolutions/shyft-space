@@ -141,7 +141,7 @@ export interface ServerOptions {
    * SIGN_IN: who people are comes from a signed cookie (`oidc`; README, Signing in) or from the token a company portal
    * sends with every request (`portal`; server/portal.ts). Unset = off, today's behaviour.
    */
-  signIn?: SignInConfig & { now?: () => number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
+  signIn?: SignInConfig & { now?: () => number; answerWaitMs?: number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
   /** Loads the sign-in module; tests replace it. Only called when `signIn` is set to `oidc`. */
   signInLoader?: () => Promise<typeof import('./oidc')>;
   /** The same for `portal`. */
@@ -509,7 +509,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (file === path.join(distDir, 'index.html')) {
       fs.readFile(file, 'utf8', (err, html) => {
         if (err) return void res.destroy();
-        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, portal ? 'portal' : ''));
+        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
       });
       return;
     }
@@ -1199,7 +1199,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           office.noteMove(p.memberId, areaAt(old.p.x, old.p.y)?.id ?? null, areaAt(p.x, p.y)?.id ?? null);
           office.afterMove(p);
         }
-        office.saveCharacter(p.memberId, p.avatar);
+        // With sign-in on, a page left open by someone else (their id in the message, this cookie) joins as the signed-in account
+        // but must not save that person's look as the account's character.
+        const leftOpenByOther = identity !== undefined && isUuid(msg.memberId) && msg.memberId.toLowerCase() !== p.memberId;
+        if (!leftOpenByOther) office.saveCharacter(p.memberId, p.avatar);
         byId.set(p.id, c);
         sessions.set(c.session, c);
         send(ws, {

@@ -43,6 +43,8 @@ export interface FakeIssuer {
   setClockOffset(seconds: number): void;
   /** While down, discovery answers 503 (a provider that cannot be reached). */
   setDown(down: boolean): void;
+  /** While silent, discovery is taken in and never answered (a provider that accepts the connection and says nothing). `close()` still finishes. */
+  setSilent(silent: boolean): void;
   close(): Promise<void>;
 }
 
@@ -99,6 +101,7 @@ export function startFakeIssuer(opts: FakeIssuerOptions): Promise<FakeIssuer> {
   const users = opts.users ?? DEFAULT_USERS;
   let clockOffsetS = opts.clockOffsetS ?? 0;
   let down = false;
+  let silent = false;
   let codesIssued = 0;
   const codes = new Map<string, PendingCode>();
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -232,6 +235,7 @@ export function startFakeIssuer(opts: FakeIssuerOptions): Promise<FakeIssuer> {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (req.method === 'GET' && u.pathname === '/.well-known/openid-configuration') {
+      if (silent) return; // never answered; close() ends the connection
       if (down) return text(res, 503, 'pretend provider is down');
       return json(res, 200, {
         issuer: url,
@@ -273,6 +277,9 @@ export function startFakeIssuer(opts: FakeIssuerOptions): Promise<FakeIssuer> {
         },
         setDown: (d) => {
           down = d;
+        },
+        setSilent: (s) => {
+          silent = s;
         },
         close: () =>
           new Promise<void>((done) => {

@@ -41,6 +41,8 @@ export async function startSignedInOffice(
     issuer?: Partial<FakeIssuerOptions>;
     clientSecret?: string;
     now?: () => number;
+    /** How long Sign in waits for a provider that says nothing; short in tests (the office's default is 5 s). */
+    answerWaitMs?: number;
     sweepMs?: number;
     server?: Partial<ServerOptions>;
   } = {},
@@ -59,6 +61,7 @@ export async function startSignedInOffice(
       sessionSecret: SESSION_SECRET,
       publicUrl,
       now: opts.now,
+      answerWaitMs: opts.answerWaitMs,
       sweepMs: opts.sweepMs,
     },
   });

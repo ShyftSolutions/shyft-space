@@ -1,6 +1,6 @@
 // Signing in with the pretend provider: /auth/start, /auth/callback and /auth/sign-out, and every way they refuse.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALEX, meOf, SAM, setCookies, signInAs, startSignedInOffice, walkSignIn, type SignedInOffice } from './sign-in-helpers';
+import { ALEX, connectSignedIn, meOf, SAM, setCookies, signInAs, startSignedInOffice, walkSignIn, type SignedInOffice } from './sign-in-helpers';
 
 let office: SignedInOffice | undefined;
 afterEach(async () => {
@@ -128,17 +128,71 @@ describe('signing in', () => {
     expect(lines).toEqual(["sign-in refused: the provider's subject is not a user UUID (set the provider's subject mode to user UUID)"]);
   });
 
-  it('answers 503 while the provider cannot be reached, and works once it can', async () => {
+  it('leads back to the office\'s own page while the provider cannot be reached, and works once it can', async () => {
     office = await startSignedInOffice();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     office.issuer.setDown(true);
     const down = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual' });
-    expect(down.status).toBe(503);
-    expect(await down.text()).toBe("Shyft sign-in can't be reached right now. Try again in a minute.");
+    expect(down.status).toBe(303);
+    expect(down.headers.get('location')).toBe('/');
+    expect(down.headers.get('cache-control')).toBe('no-store');
+    expect([...setCookies(down).values()].map((c) => c.header)).toEqual([
+      'shyft-office-note=unreachable; HttpOnly; SameSite=Lax; Path=/; Max-Age=120',
+    ]);
+    expect(await meOf(office.port, 'shyft-office-note=unreachable')).toEqual({
+      status: 401,
+      body: { signIn: 'on', signedIn: false, note: 'unreachable' },
+    });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toBe('sign-in: the sign-in provider cannot be reached (discovery failed) (OAUTH_RESPONSE_IS_NOT_CONFORM)');
+
     office.issuer.setDown(false);
-    expect((await meOf(office.port, await signInAs(office.port, 'alex'))).body.signedIn).toBe(true);
+    const walk = await walkSignIn(office.port, 'alex');
+    expect(setCookies(walk.callback).get('shyft-office-note')?.header).toContain('Max-Age=0');
+    expect((await meOf(office.port, walk.cookie)).body.signedIn).toBe(true);
+  });
+
+  it('leads back to the office\'s own page also when the provider goes away after it has answered before', async () => {
+    let clock = Date.now();
+    office = await startSignedInOffice({ now: () => clock });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const start = () => fetch(`http://localhost:${office!.port}/auth/start`, { redirect: 'manual' });
+    expect((await start()).headers.get('location')).toContain(`${office.issuer.url.replace(/\/$/, '')}/`);
+    const inside = await connectSignedIn(office.port, await signInAs(office.port, 'sam'), 'Sam');
+    const alex = await signInAs(office.port, 'alex');
+
+    // Within five seconds of its last answer a provider that has gone is not asked again: start still leads to it.
+    office.issuer.setDown(true);
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+
+    clock += 6_000;
+    const down = await start();
+    expect(down.headers.get('location')).toBe('/');
+    expect(setCookies(down).get('shyft-office-note')?.value).toBe('unreachable');
+    // Who is in stays in, and who has signed in already still comes in.
+    const later = await connectSignedIn(office.port, alex, 'Alex');
+    await inside.next('join', (m) => m.player.id === later.id);
+
+    office.issuer.setDown(false);
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+    inside.close();
+    later.close();
+  });
+
+  it('leads back to the office\'s own page when the provider takes the connection and says nothing, well before the library\'s own limit', async () => {
+    let clock = Date.now();
+    office = await startSignedInOffice({ now: () => clock, answerWaitMs: 200 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const start = () => fetch(`http://localhost:${office!.port}/auth/start`, { redirect: 'manual' });
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+
+    office.issuer.setSilent(true);
+    clock += 6_000;
+    const t0 = Date.now();
+    const silent = await start();
+    expect(silent.headers.get('location')).toBe('/');
+    expect(setCookies(silent).get('shyft-office-note')?.value).toBe('unreachable');
+    expect(Date.now() - t0).toBeLessThan(2_000);
   });
 
   it('limits /auth/start and /auth/callback to 120 a minute per address', async () => {
@@ -211,5 +265,29 @@ describe('signing out', () => {
     });
     const start = await fetch(`http://localhost:${office.port}/auth/start`, { redirect: 'manual', headers: { cookie: 'shyft-office-note=signed-out' } });
     expect(setCookies(start).get('shyft-office-note')!.header).toContain('Max-Age=0');
+  });
+});
+
+describe('a page left open by someone else', () => {
+  it('does not save its look as the signed-in account\'s character', async () => {
+    office = await startSignedInOffice();
+    const alexLook = { shirt: '#112233', hair: '#111111', skin: '#8d5524' };
+    const samLook = { shirt: '#445566', hair: '#222222', skin: '#f1c27d' };
+    const samCookie = await signInAs(office.port, 'sam');
+    const savedAs = async () => {
+      const res = await fetch(`http://localhost:${office!.port}/api/character`, { headers: { cookie: samCookie } });
+      return ((await res.json()) as { avatar: unknown }).avatar;
+    };
+    // Alex's page, reconnecting after Sam signed in on the same browser: Alex's id and look, Sam's cookie.
+    const stale = await connectSignedIn(office.port, samCookie, 'Alex', { memberId: ALEX, look: alexLook, avatar: { kind: 'built-in', look: alexLook } });
+    expect(await savedAs()).toBeNull();
+    stale.close();
+    // Sam's own page (his own id, or none) saves as before.
+    const own = await connectSignedIn(office.port, samCookie, 'Sam', { memberId: SAM, look: samLook, avatar: { kind: 'built-in', look: samLook } });
+    expect(await savedAs()).toEqual({ kind: 'built-in', look: samLook });
+    own.close();
+    const bare = await connectSignedIn(office.port, samCookie, 'Sam', { look: alexLook, avatar: { kind: 'built-in', look: alexLook } });
+    expect(await savedAs()).toEqual({ kind: 'built-in', look: alexLook });
+    bare.close();
   });
 });

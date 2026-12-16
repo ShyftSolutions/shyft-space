@@ -32,6 +32,7 @@ import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } fr
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
 import { RejoinQuiet } from './rejoin';
+import { ConnectionNews } from './connection-news';
 import { session } from './session';
 import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
@@ -81,8 +82,10 @@ import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
 import { takeAdminKey } from './admin-key';
+import { openOidcSession, type OidcSession } from './oidc-client';
 import { openPortalSession } from './portal-client';
 import { showSignedOut, signedOutShown } from './signed-out';
+import { askAgain, signInInNewTab, watchAnswers } from './signed-out-answers';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -364,11 +367,8 @@ let online = false;
 let firstLinksAt: number | null = null;
 /** What lets the place go out: this connection's welcome is handled and the first office is loaded. */
 const sendGate = new SendGate();
-/** Set once the first connection opens, so a first visit shows no connection notice. */
-let hadBeenOnline = false;
-/** True from the loss until the connection is back (failed retries report the loss again). */
-let connectionLost = false;
 const rejoinQuiet = new RejoinQuiet();
+const connectionNews = new ConnectionNews({ notice, dropNotice, line: systemLine });
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
@@ -884,7 +884,8 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   if (arena.inMatch()) return;
   keys.clear();
   document.exitPointerLock();
-  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice });
+  const signing = oidcSession; // Sign out is only on the screen where people sign in at a provider
+  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice }, signing ? () => signing.signOut() : undefined);
   if (!next) return;
   me.look = next.look;
   void applyAvatar(me, next.avatar); // show it at once; the server's echo confirms or corrects it
@@ -1125,7 +1126,7 @@ function switchEverythingOff() {
   if (wantMic) toggleDevice('mic');
   if (wantCam) toggleDevice('cam');
   if (shareStatus === 'sharing') toggleShare();
-  dropNotice('conn'); // it says "Reconnecting…", and the page no longer does
+  connectionNews.signInEnded(); // "Reconnecting…" and "Connection lost" are not true any more: the page no longer reconnects
 }
 
 /** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
@@ -1802,16 +1803,17 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
   appendLine(line, id === me.id ? 'own' : 'person');
 }
 
-function systemLine(text: string) {
-  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
+function systemLine(text: string): HTMLElement {
+  return appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
 }
 
-function appendLine(el: HTMLElement, kind: ChatLineKind) {
+function appendLine(el: HTMLElement, kind: ChatLineKind): HTMLElement {
   chatLog.append(el);
   const more = chatBadgeDelta(kind, chatOpen);
   if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
+  return el;
 }
 
 // -------------------------------------------------------------------- HUD
@@ -2403,6 +2405,30 @@ async function loadUiFont() {
   document.fonts.addEventListener('loadingdone', clearNameTagWidths);
 }
 
+/** This visit's sign-in at a provider; null when people do not sign in that way. Set once, when the page starts. */
+let oidcSession: OidcSession | null = null;
+
+/**
+ * Where people sign in at a provider: when the sign-in runs out during a visit (the cookie is gone, or a day has passed) the call
+ * goes on, but pictures stop loading and what goes through the builder's address does not save. One notice says so, with a button
+ * that signs in again in a new tab; it goes when the office answers well again (or the tab is shown and the answer is good).
+ */
+function watchSignInRunningOut() {
+  const KEY = 'sign-in-again';
+  watchAnswers({
+    ended: () => notice(
+      "Your sign-in has run out. Your call goes on. Until you sign in again, new pictures don't load, and building, the studio and uploads don't save.",
+      { key: KEY, ttlMs: 24 * 3_600_000, buttons: [{ label: 'Sign in (new tab)', onClick: () => signInInNewTab() }] },
+    ),
+    renewed: () => dropNotice(KEY),
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') askAgain();
+  });
+  // The sign-in tab may be its own window or on another screen, so this tab is never "shown" again: coming back to it is a focus.
+  window.addEventListener('focus', askAgain);
+}
+
 async function start() {
   // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
   // the join card. Without either, nothing is created and the frame costs one boolean check.
@@ -2419,10 +2445,13 @@ async function start() {
   renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
   // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
+  // Where people sign in at a provider, the same question comes first, and a signed-out person meets one small card, never the join card.
   const portalSession = openPortalSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
-  const who = portalSession ? await portalSession.start() : undefined;
+  oidcSession = portalSession ? null : openOidcSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
+  const who = portalSession ? await portalSession.start() : oidcSession ? await oidcSession.start() : undefined;
   if (who) useMemberId(who.memberId);
-  const profile = await showJoinScreen({ fixedName: who?.name });
+  if (oidcSession) document.documentElement.dataset.signedIn = ''; // the join card may show now (src/style.css)
+  const profile = await showJoinScreen(oidcSession ? { accountName: who?.name } : { fixedName: who?.name });
   me = {
     id: 'local', memberId: getMemberId(), name: profile.name, look: profile.look, avatar: makeAvatar(profile.look),
     avatarChoice: profile.avatar,
@@ -2440,20 +2469,9 @@ async function start() {
     firstLinksAt = null;
     sentNearby.clear(); // no answer comes on a new connection
     if (isOnline) {
-      if (connectionLost) {
-        connectionLost = false;
-        rejoinQuiet.back(Date.now());
-        dropNotice('conn');
-        notice('Back online', { key: 'conn', ttlMs: 3000 });
-        systemLine('Back online');
-      }
-      hadBeenOnline = true;
+      if (connectionNews.up()) rejoinQuiet.back(Date.now());
     } else {
-      if (hadBeenOnline && !connectionLost) {
-        connectionLost = true;
-        notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
-        systemLine('Connection lost');
-      }
+      connectionNews.down();
       rejoinQuiet.lost([...others.values()].map((p) => p.memberId), Date.now()); // ids change per connection; member ids do not
       others.clear();
       arena.onArena({ t: 'arena', match: null });
@@ -2513,6 +2531,8 @@ async function start() {
   // duplicate must count as another page, not as this one coming back.
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin, page: newMemberUuid() };
   portalSession?.attach(net, switchEverythingOff);
+  oidcSession?.attach(net, switchEverythingOff);
+  if (oidcSession) watchSignInRunningOut();
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.

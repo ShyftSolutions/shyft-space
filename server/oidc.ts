@@ -46,6 +46,8 @@ export interface SignInOptions extends OidcConfig {
   allowedOrigins: readonly string[];
   /** Requests per minute per address on /auth/start and on /auth/callback. Default 120. */
   perMinute?: number;
+  /** How long someone who pressed Sign in waits for the provider to answer before the card says it is unavailable. Default 5 s; tests make it short. */
+  answerWaitMs?: number;
 }
 
 export interface SignInRuntime {
@@ -64,7 +66,10 @@ export interface SignInRuntime {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const UNREACHABLE_PAGE = "Shyft sign-in can't be reached right now. Try again in a minute.";
+/** A provider that answered this recently is taken to be there still. */
+const ANSWERED_MS = 5_000;
+/** How long someone who pressed Sign in waits for the provider to answer the office before the card says it is unavailable. */
+const ANSWER_WAIT_MS = 5_000;
 const SUBJECT_PAGE = "This office needs the sign-in provider's subject mode set to user UUID.";
 
 type FailReason = 'state' | 'exchange' | 'provider-error' | 'flow-cookie';
@@ -102,9 +107,11 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
   // Discovery waits for the first sign-in, so a provider that is down never stops the office from starting; a failed
   // attempt is forgotten, so the next request tries again.
   const insecure = new URL(opts.issuerUrl).protocol === 'http:' && LOOPBACK_HOSTS.has(new URL(opts.issuerUrl).hostname);
-  let discovered: Promise<client.Configuration> | undefined;
-  const configuration = () =>
-    (discovered ??= client
+  let discovered: client.Configuration | undefined;
+  let answeredAt = 0;
+  let asking: Promise<client.Configuration> | undefined;
+  const ask = () =>
+    (asking ??= client
       .discovery(
         new URL(opts.issuerUrl),
         opts.clientId,
@@ -112,10 +119,28 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
         undefined,
         insecure ? { execute: [client.allowInsecureRequests] } : undefined,
       )
-      .catch((err: unknown) => {
-        discovered = undefined;
-        throw err;
+      .then((config) => {
+        discovered = config;
+        answeredAt = now();
+        return config;
+      })
+      .finally(() => {
+        asking = undefined;
       }));
+  const configuration = async () => discovered ?? ask();
+  /** For someone about to be sent to the provider: it has answered in the last seconds, or is asked again and must answer soon. */
+  const reachable = async () => {
+    if (discovered && now() - answeredAt < ANSWERED_MS) return discovered;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the provider did not answer in time')), opts.answerWaitMs ?? ANSWER_WAIT_MS);
+    });
+    try {
+      return await Promise.race([ask(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const plain = (res: http.ServerResponse, status: number, text: string, headers: Record<string, string | string[]> = {}) => {
     res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...headers }).end(text);
@@ -155,11 +180,11 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
   async function start(res: http.ServerResponse) {
     let config: client.Configuration;
     try {
-      config = await configuration();
+      config = await reachable();
     } catch (err) {
       const words = errorWords(err);
       warn(`unreachable${words}`, `sign-in: the sign-in provider cannot be reached (discovery failed)${words}`);
-      return plain(res, 503, UNREACHABLE_PAGE);
+      return seeOther(res, [setNoteCookie(publicUrl, 'unreachable')]);
     }
     const verifier = client.randomPKCECodeVerifier();
     const state = client.randomState();

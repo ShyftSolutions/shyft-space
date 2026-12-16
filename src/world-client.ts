@@ -6,6 +6,7 @@ import { setWorld } from '../shared/map';
 import { compileWorld } from '../shared/world';
 import { at } from './base';
 import { session } from './session';
+import { sawAnswer } from './signed-out-answers';
 
 export interface ApiResult<T = any> {
   status: number;
@@ -26,6 +27,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   } catch {
     parsed = text;
   }
+  sawAnswer(res.status, parsed); // a sign-in that has run out shows here (only watched where people sign in at a provider)
   return { status: res.status, body: parsed as T };
 }
 

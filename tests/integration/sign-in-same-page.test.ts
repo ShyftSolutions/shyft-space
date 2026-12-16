@@ -190,6 +190,34 @@ describe('Alex signs out and Sam signs in on the same page', () => {
   });
 });
 
+describe("Alex's page comes back after Sam signed in on the same browser", () => {
+  it("enters as Sam without Alex's place, and never saves Alex's look as Sam's character, also when it comes back again", async () => {
+    const { alex } = await alexAt(ROOM);
+    const cookie = await signInAs(office.port, 'sam');
+    const savedAs = async () => {
+      const res = await fetch(`http://localhost:${office.port}/api/character`, { headers: { cookie } });
+      return ((await res.json()) as { avatar: unknown }).avatar;
+    };
+    const look = { shirt: '#112233', hair: '#111111', skin: '#8d5524' };
+    const stale: Join = { memberId: ALEX, look, avatar: { kind: 'built-in', look }, page };
+    const first = await join(cookie, 'Alex', null, { ...stale, pageTry: 2 });
+    expect(first.players.find((p) => p.id === alex.id)).toMatchObject({ memberId: ALEX, ...ROOM });
+    expect(await savedAs()).toBeNull();
+
+    const second = await join(cookie, 'Alex', null, { ...stale, pageTry: 3 });
+    await first.closed;
+    expect(second.players.map((p) => p.id)).toContain(alex.id);
+    expect(await savedAs()).toBeNull();
+
+    // Sam's own page saves as before, also when it comes back.
+    const own: Join = { ...stale, memberId: SAM, page: newMemberId() };
+    await join(cookie, 'Sam', null, { ...own, pageTry: 1 });
+    const hair = { ...look, hair: '#222222' };
+    await join(cookie, 'Sam', null, { ...own, look: hair, avatar: { kind: 'built-in', look: hair }, pageTry: 2 });
+    expect(await savedAs()).toEqual({ kind: 'built-in', look: hair });
+  });
+});
+
 describe('a join of the same page that arrives late', () => {
   /** Joins on a bare socket that may never be welcomed; resolves with all it was sent, once it is closed. */
   async function refusedJoin(cookie: string, extra: Join): Promise<ServerMsg[]> {

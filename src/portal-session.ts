@@ -4,7 +4,7 @@
 
 /** What `/api/me` told us. */
 export type Me = { memberId: string; name: string; endsInMs?: number };
-export type Probe = { kind: 'in'; me: Me } | { kind: 'out' } | { kind: 'no-access' } | { kind: 'unknown' };
+export type Probe = { kind: 'in'; me: Me } | { kind: 'out'; note?: string } | { kind: 'no-access' } | { kind: 'unknown' };
 
 /**
  * Reads the answer to `fetch(at('/api/me'), { redirect: 'manual' })`. `body` is the parsed JSON, or undefined when it was not JSON.

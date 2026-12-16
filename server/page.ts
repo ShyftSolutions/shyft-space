@@ -19,7 +19,7 @@ export function stripPrefix(url: string, prefix: string): string {
 const TAG = /<meta name="office"[^>]*>/;
 const RELATIVE = /(<(?:script|link|img)\b[^>]*?\s(?:src|href)=")\.\//g;
 
-/** The page as served: `prefix` is '' or `/apps/<slug>` (checked at start), `signIn` is `portal` or ''. */
-export function renderPage(html: string, prefix: string, signIn: '' | 'portal'): string {
+/** The page as served: `prefix` is '' or `/apps/<slug>` (checked at start), `signIn` is how people sign in, '' when they don't. */
+export function renderPage(html: string, prefix: string, signIn: '' | 'portal' | 'oidc'): string {
   return html.replace(RELATIVE, `$1${prefix}/`).replace(TAG, `<meta name="office" data-base="${prefix}" data-sign-in="${signIn}" />`);
 }

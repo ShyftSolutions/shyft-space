@@ -107,6 +107,11 @@ export class Net {
     });
   }
 
+  /** The page decided to stop (a sign-out that worked): no socket opens again, and a waiting retry is cancelled. */
+  stop() {
+    this.halt();
+  }
+
   private halt() {
     this.halted = true;
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);

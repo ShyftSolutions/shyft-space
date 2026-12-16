@@ -1153,5 +1153,15 @@ body.building #pointingCue { display: none; }
 #signedOut { position: fixed; inset: 0; z-index: var(--z-full); display: grid; place-items: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
 #signedOut p { margin: 0; text-align: center; color: var(--text); }
 
+/* Where people sign in at a provider, the character card stays away until someone is signed in (src/main.ts sets data-signed-in), so
+   its empty form never shows before the sign-in card. The small "Connecting…" box stands in the middle of the dimmed office. */
+html:has(meta[name="office"][data-sign-in="oidc"]):not([data-signed-in]) #join { display: none; }
+#signInWait { position: fixed; z-index: var(--z-join); left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, calc(100vw - 32px)); text-align: center; color: var(--text); }
+
+/* Sign out, the last thing on the Character screen: a plain underlined line of text, not a second call to action. */
+#signOut { align-self: center; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; padding: 8px; }
+#signOut:hover { background: none; color: var(--text); }
+#signOut:disabled { cursor: default; opacity: 0.6; }
+
 /* Behind a portal the account gives the name: no name field, from the first frame on (before the page's script has run). */
 html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display: none; }
