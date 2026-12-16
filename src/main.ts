@@ -2387,7 +2387,7 @@ async function start() {
       }
       hadBeenOnline = true;
     } else {
-      if (hadBeenOnline && !connectionLost) {
+      if (hadBeenOnline && !connectionLost && !net.stopped) { // stopped: the page let go itself (signed out), nothing was lost
         connectionLost = true;
         notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
         systemLine('Connection lost');
