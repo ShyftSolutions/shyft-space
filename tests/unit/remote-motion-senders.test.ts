@@ -56,18 +56,37 @@ interface Seen {
   /** The fastest single step, in real steps. */
   fastest: number;
   backwards: number;
+  /** Frames in which a shown place was not a finite number. */
+  notFinite: number;
+}
+
+/** What the watcher's browser does around a stall: the clock reads in 0.1 ms steps, and the real places are known. */
+interface Extra {
+  /** The time of a report is passed to `pushSample` rounded down to 0.1 ms, as the browser's clock gives it. */
+  round?: boolean;
+  /** When the stall ends (ms, time of the first bunch); the frames after it are looked at, see `Seen.resumed` and `Seen.lost`. */
+  end?: number;
+  /** The reports as they would have arrived with no stall: what the real place is. */
+  truth?: Report[];
+}
+
+interface After extends Seen {
+  /** Whether some frame up to a moment after `end` (the delay itself and two frames) shows a step of at least half a real step. */
+  resumed: boolean;
+  /** How far the shown place is from the real one (tiles) in the first frame 800 ms after `end`. */
+  lost: number;
 }
 
 /** Looks at the part of each walk from `from` to `to` (ms into it, on the walker's own clock). */
-function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, seed: number): Seen {
+function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, seed: number, extra: Extra = {}): After {
   const late = rng(seed + 2000);
   const m = createMotion(), o = { x: 0, y: 0, a: 0, speed: 0 };
   let clock = 0, next = 0, shown = 0, tx = 0, prev = 0;
-  let n = 0, sum = 0, stood = 0, legs = 0, fastest = 0, backwards = 0;
+  let n = 0, sum = 0, stood = 0, legs = 0, fastest = 0, backwards = 0, notFinite = 0, resumed = false, lost = 0, real = 0, seenTruth = 0, checked = false;
   for (let f = 1; f * FRAME < TOTAL; f++) {
     const now = f * FRAME + late() * 3;
     for (; next < list.length && list[next].at <= now; next++) {
-      pushSample(m, list[next].at, list[next].x, 0, 0, list[next].moving);
+      pushSample(m, extra.round ? Math.floor(list[next].at * 10) / 10 : list[next].at, list[next].x, 0, 0, list[next].moving);
       tx = list[next].x;
     }
     clock = steadyClock(clock, FRAME, now);
@@ -76,7 +95,13 @@ function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, se
     } else shown += (tx - shown) * Math.min(1, (FRAME / 1000) * 12);
     const ratio = (shown - prev) / (PER_MS * FRAME);
     prev = shown;
+    if (!Number.isFinite(shown)) notFinite++;
     if (ratio < -1e-6) backwards++;
+    if (extra.truth && extra.end !== undefined) {
+      for (; seenTruth < extra.truth.length && extra.truth[seenTruth].at <= now; seenTruth++) real = extra.truth[seenTruth].x;
+      if (now >= extra.end + 800 && !checked) { lost = Math.abs(real - shown); checked = true; }
+      if (now >= extra.end && now <= extra.end + DELAY_MS + 2 * FRAME && ratio >= 0.5) resumed = true;
+    }
     const phase = (now - LATENCY - 130) % CYCLE;
     if (next === 0 || phase < from || phase > to) continue;
     n++;
@@ -85,14 +110,14 @@ function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, se
     if (rule === 'new' && o.speed <= MOVING_SPEED) legs++;
     fastest = Math.max(fastest, ratio);
   }
-  return { off: Math.sqrt(sum / n), standing: stood / n, legsStill: legs / n, fastest, backwards };
+  return { off: Math.sqrt(sum / n), standing: stood / n, legsStill: legs / n, fastest, backwards, notFinite, resumed, lost };
 }
 
 const SEEDS = [9, 23, 42, 77];
 function seen(frames: Frames, rule: 'new' | 'old', sendGap: number, from: number, to: number, netJitter = 10): Seen {
   const all = SEEDS.map((s) => watch(reports(frames, sendGap, netJitter, s), rule, from, to, s));
   const mean = (k: keyof Seen) => all.reduce((a, r) => a + r[k], 0) / all.length;
-  return { off: mean('off'), standing: mean('standing'), legsStill: mean('legsStill'), fastest: Math.max(...all.map((r) => r.fastest)), backwards: mean('backwards') };
+  return { off: mean('off'), standing: mean('standing'), legsStill: mean('legsStill'), fastest: Math.max(...all.map((r) => r.fastest)), backwards: mean('backwards'), notFinite: mean('notFinite') };
 }
 
 const SENDERS: [string, Frames][] = [
@@ -141,29 +166,53 @@ describe('someone walking on a network that delays each report by up to 40 ms', 
 
 describe('someone walking when the network stops for a moment, so that the reports of that time arrive in one bunch', () => {
   const STALL_FROM = 1200;
-  /** Once in every walk: what was sent during the stall arrives at its end, 0.02 ms apart, and nothing overtakes it. */
-  function stalled(list: Report[], ms: number): Report[] {
+  /**
+   * What was sent during the stall arrives at its end, `apart` ms between two reports, and nothing overtakes it. A short
+   * stall happens once in every walk; a long one (`every` infinite) only once, in the first.
+   */
+  function stalled(list: Report[], ms: number, apart: number, every = CYCLE): Report[] {
     let last = -1;
     return list.map((r) => {
-      const phase = (r.at - LATENCY) % CYCLE;
+      const phase = (r.at - LATENCY) % every;
       const held = phase >= STALL_FROM && phase < STALL_FROM + ms;
-      last = Math.max(held ? r.at - phase + STALL_FROM + ms : r.at, last + 0.02);
+      last = Math.max(held ? r.at - phase + STALL_FROM + ms : r.at, last + apart);
       return { ...r, at: last };
     });
   }
+  const endOf = (ms: number) => LATENCY + STALL_FROM + ms;
 
-  it.each([150, 200, 400])('%i ms: they catch up at a run instead of jumping', (ms) => {
-    const both = SEEDS.map((s) => ({
-      now: watch(stalled(reports(steady(60, 1), SEND_GAP_MS, 10, s), ms), 'new', 150, 2900, s),
-      before: watch(stalled(reports(steady(60, 1), OLD_SEND_GAP, 10, s), ms), 'old', 150, 2900, s),
-    }));
-    if (process.env.SHOW) for (const b of both) console.log(`stall ${ms} | new ${line(b.now)} | old ${line(b.before)}`);
-    for (const { now } of both) {
-      expect(now.fastest).toBeLessThan(4);
-      expect(now.backwards).toBe(0);
-    }
-    const off = (k: 'now' | 'before') => both.reduce((a, b) => a + b[k].off, 0) / both.length;
-    expect(off('now')).toBeLessThan(off('before'));
+  describe.each([0.02, 0.05, 0.1, 0.2])('the bunch arrives %d ms apart, the time read in 0.1 ms steps', (apart) => {
+    it.each([150, 200, 400, 600, 800, 1000])('%i ms: they catch up at a run, never backwards, and move again at once', (ms) => {
+      const runs = SEEDS.map((s) => {
+        const list = reports(steady(60, 1), SEND_GAP_MS, 10, s);
+        const bunch = stalled(list, ms, apart);
+        return {
+          now: watch(bunch, 'new', 150, 2900, s, { round: true, end: endOf(ms), truth: list }),
+          before: watch(stalled(reports(steady(60, 1), OLD_SEND_GAP, 10, s), ms, apart), 'old', 150, 2900, s),
+        };
+      });
+      if (process.env.SHOW) for (const b of runs) console.log(`stall ${ms} apart ${apart} | new ${line(b.now)} resumed ${b.now.resumed} | old ${line(b.before)}`);
+      for (const { now } of runs) {
+        expect(now.fastest).toBeLessThan(ms <= 400 ? 2.5 : 4.5);
+        expect(now.backwards).toBe(0);
+        expect(now.resumed).toBe(true);
+      }
+      if (ms <= 400) {
+        const off = (k: 'now' | 'before') => runs.reduce((a, b) => a + b[k].off, 0) / runs.length;
+        expect(off('now')).toBeLessThan(off('before'));
+      }
+    });
+
+    it.each([2000, 6000])('%i ms: never backwards, always a number, and back at their real place within 800 ms', (ms) => {
+      for (const s of SEEDS) {
+        const list = reports(steady(60, 1), SEND_GAP_MS, 10, s);
+        const now = watch(stalled(list, ms, apart, Infinity), 'new', 150, 2900, s, { round: true, end: endOf(ms), truth: list });
+        if (process.env.SHOW) console.log(`stall ${ms} apart ${apart} | ${line(now)} lost ${now.lost.toFixed(2)} not finite ${now.notFinite}`);
+        expect(now.backwards).toBe(0);
+        expect(now.notFinite).toBe(0);
+        expect(now.lost).toBeLessThan(0.6);
+      }
+    });
   });
 });
 
