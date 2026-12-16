@@ -504,15 +504,38 @@ export class Builder {
     } finally {
       this.busy = false;
     }
-    if (r.status === 0) {
+    // Only an answer that shows the office tells whether it landed; no answer, or a refusal after a restart (401), settles nothing.
+    if (r.status !== 200) {
       this.tell(PUBLISH_NO_ANSWER);
       return false;
     }
-    if (r.status === 200 && r.body.rev > this.baseRev && sameLayout(r.body.layout, lost)) {
+    if (r.body.rev > this.baseRev && sameLayout(r.body.layout, lost)) {
       this.lostPublish = null;
       this.moveBase(r.body.rev);
+      if (sameLayout(this.layout, lost)) {
+        // It landed and the draft is still what was sent: this press ends like a publish, without making a second revision.
+        clearTimeout(this.saveTimer);
+        this.saveTimer = 0;
+        this.finishPublish(r.body.rev, this.layout);
+        return false;
+      }
     }
     return true;
+  }
+
+  /** The office is the draft that was sent, as of version `rev`: say so and leave build mode. */
+  private finishPublish(rev: number, sent: Layout) {
+    // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
+    if (this.layout === sent) {
+      this.baseRev = rev;
+      this.dirty = false; // the server dropped the draft with the publish
+    }
+    this.lastOwnRev = rev;
+    this.message = '';
+    this.saveText = 'Published';
+    this.host.notice('Published. Everyone can see your changes.', 4000);
+    this.checkBehind();
+    this.exit(); // done building: back to the office
   }
 
   private async publish() {
@@ -544,20 +567,11 @@ export class Builder {
     } finally {
       this.busy = false;
     }
-    this.lostPublish = r.status === 0 ? sent : null;
-    if (r.status === 200) {
-      // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
-      if (this.layout === sent) {
-        this.baseRev = r.body.rev;
-        this.dirty = false; // the server dropped the draft with the publish
-      }
-      this.lastOwnRev = r.body.rev;
-      this.message = '';
-      this.saveText = 'Published';
-      this.host.notice('Published. Everyone can see your changes.', 4000);
-      this.checkBehind();
-      this.exit(); // done building: back to the office
-    } else if (r.status === 409) {
+    // Forgotten only when the publish got through (200) or goes to the merge (409); no answer remembers it, and a refusal (401, 403, 422, 429, 5xx) published nothing and settles nothing.
+    if (r.status === 0) this.lostPublish = sent;
+    else if (r.status === 200 || r.status === 409) this.lostPublish = null;
+    if (r.status === 200) this.finishPublish(r.body.rev, sent);
+    else if (r.status === 409) {
       await this.beginMerge(r.body.currentRev);
     } else if (r.status === 422) {
       this.problems = withBoxedInSpawn(r.body.problems, this.layout, this.world.block);

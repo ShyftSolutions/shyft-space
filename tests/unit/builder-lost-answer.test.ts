@@ -197,9 +197,44 @@ describe('Builder when a request gets no answer', () => {
     await run(f, 'discard');
     expect(f.said).toEqual(['No answer came back, so your draft may still be there. Try again in a moment.']);
     expect(f.calls).toEqual(['scheduleSave']); // the edits that were waiting to be saved still will be
-    fetchBy({ 'DELETE /api/draft': answers(200, {}) });
+    fetchBy({ 'DELETE /api/draft': answers(204) });
     await run(f, 'discard');
     expect(f.calls).toContain('exit');
+  });
+
+  describe('a publish that got no answer is remembered until a publish settles it', () => {
+    const lostOne = (extra: Record<string, unknown> = {}) => make({ lostPublish: draft, world: { block: [] }, ...extra });
+    const notYet = { 'GET /api/layout': answers(200, { rev: 1, layout: office, by: { name: 'Ana' }, at: 0 }) }; // the first one did not land
+
+    it.each([401, 403, 422, 429, 500, 503])('an answer %i published nothing and settles nothing: it is still remembered', async (status) => {
+      const f = lostOne();
+      fetchBy({ ...notYet, 'POST /api/publish': answers(status, { error: 'x', problems: [] }) });
+      await run(f, 'publish');
+      expect(f.lostPublish).toBe(draft);
+    });
+
+    it('a publish that went through forgets it', async () => {
+      const f = lostOne();
+      fetchBy({ ...notYet, 'POST /api/publish': answers(200, { rev: 2 }) });
+      await run(f, 'publish');
+      expect(f.lostPublish).toBeNull();
+    });
+
+    it('so does one that goes to the merge (409)', async () => {
+      const f = lostOne();
+      fetchBy({ ...notYet, 'POST /api/publish': answers(409, { error: 'clash', currentRev: 3 }), 'GET /api/layout?rev=1': answers(200, { layout: office }), 'GET /api/layout?rev=3': answers(200, { layout: office }) });
+      await run(f, 'publish');
+      expect(f.lostPublish).toBeNull();
+    });
+
+    it('a refused look at the office (401) stops the press: nothing is sent, nothing forgotten', async () => {
+      const f = lostOne();
+      fetchBy({ 'GET /api/layout': answers(401, { error: 'no-session' }) });
+      await run(f, 'publish');
+      expect(f.said).toEqual(['No answer came back, so your changes may already be live. Press Publish again to be sure.']);
+      expect(f.lostPublish).toBe(draft);
+      expect(f.busy).toBe(false);
+    });
   });
 
   it('history list: a lost first load is a failure in the list\'s place, not an empty list and not a second message', async () => {

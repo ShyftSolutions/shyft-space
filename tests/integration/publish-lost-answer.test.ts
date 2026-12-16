@@ -18,6 +18,7 @@ let server: RunningServer;
 let clients: TestClient[] = [];
 let lose: 'no' | 'before' | 'after' = 'no';
 let officeDown = false; // the page cannot read the current office either
+let refuse: string | null = null; // the server answers this path with 401, as it does just after a restart
 const realFetch = globalThis.fetch;
 
 const join = async (name: string) => {
@@ -59,6 +60,7 @@ beforeEach(async () => {
   server = await startTestServer({ publishCooldownMs: 0, draftCooldownMs: 0 });
   lose = 'no';
   officeDown = false;
+  refuse = null;
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('document', new Proxy({}, { get: () => () => ({}) }));
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
@@ -66,6 +68,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (path.startsWith('http')) return realFetch(path, init); // the test's own calls (Ben's) are never lost
     if (officeDown && path === '/api/layout') throw new TypeError('Failed to fetch');
+    if (refuse === path) return { status: 401, text: async () => '{"error":"no-session"}' } as Response;
     const isPublish = path === '/api/publish';
     if (isPublish && lose === 'before') throw new TypeError('Failed to fetch');
     const res = await realFetch(`http://localhost:${server.port}${path}`, init);
@@ -105,11 +108,11 @@ describe('Publish pressed a second time after its answer was lost', () => {
 
     lose = 'no';
     await press();
-    // No clash and no merge screen. With the list caught up the office already is the draft, which is said; otherwise it is published again.
-    expect(said.at(-1)).toBe(caughtUp ? 'Nothing to publish: your draft is the same as the office.' : 'Published. Everyone can see your changes.');
-    expect(calls).toEqual(caughtUp ? [] : ['exit']);
+    // No clash and no merge screen: the office already is the draft, so the press ends like a publish, with no second revision.
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.');
+    expect(calls).toEqual(['exit']);
     const now = await officeNow(ana);
-    expect(now.rev).toBe(caughtUp ? 2 : 3);
+    expect(now.rev).toBe(2);
     expect(now.layout.floor[20 * now.layout.w + 20]).toBe(',');
   });
 
@@ -245,5 +248,51 @@ describe('Publish pressed a second time after its answer was lost', () => {
     lose = 'no';
     await press();
     expect(b.lostPublish).toBeNull();
+  });
+
+  it('A: after a restart the page is refused (401): nothing is forgotten, and the next press with a good session puts the undone office live', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { b, said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'after';
+    await press();
+    b.layout = defaultLayout(); // undo
+    lose = 'no';
+    refuse = '/api/layout'; // the server is up again but does not know this session yet
+    await press();
+    expect(said.at(-1)).toBe(LOST);
+    expect(b.baseRev).toBe(1);
+    expect(b.busy).toBe(false);
+    expect((await officeNow(ana)).rev).toBe(2); // nothing was published
+
+    refuse = null;
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.');
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).not.toBe(',');
+  });
+
+  it('a publish refused with 401 forgets nothing; the next press still looks for the first one', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const { b, said, press } = await makeBuilder(edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')));
+
+    lose = 'before'; // never arrived
+    await press();
+    expect(b.lostPublish).not.toBeNull();
+    lose = 'no';
+    refuse = '/api/publish';
+    await press();
+    expect(said.at(-1)).toBe('Couldn’t publish. Try again.');
+    expect(b.lostPublish).not.toBeNull();
+
+    refuse = null;
+    await press();
+    expect(b.lostPublish).toBeNull(); // a publish that went through
+    expect((await officeNow(ana)).rev).toBe(2);
   });
 });
