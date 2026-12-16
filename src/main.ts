@@ -78,6 +78,7 @@ import { takeAdminKey } from './admin-key';
 import { openOidcSession, type OidcSession } from './oidc-client';
 import { openPortalSession } from './portal-client';
 import { showSignedOut, signedOutShown } from './signed-out';
+import { askAgain, signInInNewTab, watchAnswers } from './signed-out-answers';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -2319,6 +2320,25 @@ async function loadUiFont() {
 /** This visit's sign-in at a provider; null when people do not sign in that way. Set once, when the page starts. */
 let oidcSession: OidcSession | null = null;
 
+/**
+ * Where people sign in at a provider: when the sign-in runs out during a visit (the cookie is gone, or a day has passed) the call
+ * goes on, but pictures stop loading and what goes through the builder's address does not save. One notice says so, with a button
+ * that signs in again in a new tab; it goes when the office answers well again (or the tab is shown and the answer is good).
+ */
+function watchSignInRunningOut() {
+  const KEY = 'sign-in-again';
+  watchAnswers({
+    ended: () => notice(
+      "Your sign-in has run out. Your call goes on. Until you sign in again, new pictures don't load, and building, the studio and uploads don't save.",
+      { key: KEY, ttlMs: 24 * 3_600_000, buttons: [{ label: 'Sign in (new tab)', onClick: () => signInInNewTab() }] },
+    ),
+    renewed: () => dropNotice(KEY),
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') askAgain();
+  });
+}
+
 async function start() {
   // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
   // the join card. Without either, nothing is created and the frame costs one boolean check.
@@ -2428,6 +2448,7 @@ async function start() {
   joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
   portalSession?.attach(net, switchEverythingOff);
   oidcSession?.attach(net, switchEverythingOff);
+  if (oidcSession) watchSignInRunningOut();
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.

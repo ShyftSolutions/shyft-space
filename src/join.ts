@@ -7,6 +7,7 @@ import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
 import { at, oidc, portal } from './base';
 import { session } from './session';
+import { sawAnswer } from './signed-out-answers';
 import { readLocal, writeLocal } from './storage';
 
 const STORAGE_KEY = 'shyft-office:profile';
@@ -94,7 +95,12 @@ export function enteredName(typed: string, account: string | undefined): string 
 async function fetchSprites(): Promise<SpriteIndex> {
   try {
     const res = await fetch(at('/sprites/index.json'));
-    return res.ok ? await res.json() : [];
+    if (!res.ok) {
+      sawAnswer(res.status, await res.json().catch(() => undefined));
+      return [];
+    }
+    sawAnswer(res.status, undefined);
+    return await res.json();
   } catch {
     return []; // no server yet (or solo mode): only the built-in characters
   }

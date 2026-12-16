@@ -3,7 +3,9 @@
 // in at a provider (src/base.ts). Nothing here runs, or asks the server anything, without it.
 import { at, oidc } from './base';
 import { OIDC_CARDS, oidcStartCard, readOidcProbe, type CardWords } from './oidc-way';
+import type { Me } from './portal-session';
 import { SignInSession, type SignInDeps, type Way } from './sign-in-client';
+import { takeMark } from './signed-out-answers';
 
 /** What the page shows; the answer to a question may be replaced in tests. */
 export type OidcDeps = SignInDeps<CardWords>;
@@ -40,19 +42,32 @@ const oidcWay: Way<CardWords> = {
 
 /** One visit with a provider sign-in. */
 export class OidcSession extends SignInSession<CardWords> {
+  private readonly wrapped: OidcDeps;
+
   constructor(deps: OidcDeps) {
-    super(
-      {
-        ...deps,
-        // The character card is behind the sign-in card, not beside it.
-        card: (card, beforeShow) => {
-          const join = document.getElementById('join');
-          if (join) join.hidden = true;
-          deps.card(card, beforeShow);
-        },
+    const wrapped: OidcDeps = {
+      ...deps,
+      // The character card is behind the sign-in card, not beside it.
+      card: (card, beforeShow) => {
+        const join = document.getElementById('join');
+        if (join) join.hidden = true;
+        deps.card(card, beforeShow);
       },
-      oidcWay,
-    );
+    };
+    super(wrapped, oidcWay);
+    this.wrapped = wrapped;
+  }
+
+  /**
+   * As the shared start, then one more look: a tab opened by "Sign in (new tab)" during a call finds a fresh mark here and says "go
+   * back to your call" instead of the join card; the promise never resolves, so no join card, no socket and no sign-in mark in this
+   * tab. An older mark is removed and ignored. A signed-out answer never gets here, so the mark stays for the sign-in that is coming.
+   */
+  override async start(random?: () => number): Promise<Me> {
+    const me = await super.start(random);
+    if (!takeMark((this.wrapped.now ?? Date.now)())) return me;
+    this.wrapped.card(OIDC_CARDS['back-to-call']);
+    return new Promise<Me>(() => {});
   }
 }
 
