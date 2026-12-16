@@ -46,6 +46,8 @@ export class Studio {
   private opened = false;
   private helperAbort: AbortController | null = null;
   private helperMessage = '';
+  /** Counts the calls of `open()`: an answer that arrives after a newer one, or after a close, is dropped. */
+  private opening = 0;
 
   constructor(private deps: StudioDeps) {
     this.root.id = 'studio';
@@ -71,9 +73,12 @@ export class Studio {
    * that could be saved over the draft that is there; the next press tries again.
    */
   async open(seed?: Seed) {
+    const mine = ++this.opening;
     const fromDraft = !seed;
     if (!seed) {
       const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean; error?: string }>('/api/studio/draft');
+      // Slow to be answered: a newer open, closing the studio, or leaving build mode (the only way in) meanwhile means this answer is no longer wanted: nothing changes and nothing is said.
+      if (mine !== this.opening || !document.body.classList.contains('building')) return;
       if (r.status === 200 && typeof r.body.design === 'object') seed = { design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper };
       else if (r.status === 204) seed = { design: m.newDesign('floor') }; // only 204 says nothing is saved
       else if (r.status === 409 && r.body?.error === 'in-match') return this.deps.notice('Leave the match before you build.');
@@ -92,6 +97,7 @@ export class Studio {
   }
 
   close() {
+    this.opening++; // an open that is still waiting for its answer is cancelled too
     if (!this.opened) return;
     this.opened = false;
     this.root.hidden = true;

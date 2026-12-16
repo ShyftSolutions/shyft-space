@@ -423,14 +423,28 @@ describe('Builder when a request gets no answer', () => {
       expect(timers).toHaveLength(1);
     });
 
-    it('nothing is set when no save was waiting, and a real answer leaves it as before', async () => {
+    it.each([401, 422, 429, 500, 503])('an answer %i published nothing: the waiting save is set again, goes out, and "Saving…" goes', async (status) => {
+      const f = live({ world: { block: [] } });
+      const puts: unknown[] = [];
+      fetchBy({ 'POST /api/publish': answers(status, { error: 'x', problems: [] }), 'PUT /api/draft': answers(200, {}) }, puts);
+      await run(f, 'publish');
+      expect(timers).toHaveLength(1);
+      timers[0]!();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(puts).toEqual([{ baseRev: 1, layout: draft }]);
+      expect(f.saveText).toBe('Draft saved');
+    });
+
+    it('nothing is set when no save was waiting, when building was turned off (403), or when the publish went through', async () => {
       const f = live({ saveTimer: 0, dirty: false });
       fetchBy({ 'POST /api/publish': down });
       await run(f, 'publish');
-      expect(timers).toHaveLength(0);
       const g = live();
-      fetchBy({ 'POST /api/publish': answers(500) });
+      fetchBy({ 'POST /api/publish': answers(403, { error: 'building-off' }) });
       await run(g, 'publish');
+      const h = live();
+      fetchBy({ 'POST /api/publish': answers(200, { rev: 2 }) });
+      await run(h, 'publish');
       expect(timers).toHaveLength(0);
       expect(g.saveTimer).toBe(0);
     });

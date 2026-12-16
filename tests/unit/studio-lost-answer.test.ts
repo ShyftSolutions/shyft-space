@@ -18,6 +18,7 @@ interface Fake {
 type Method = (this: Fake, ...args: unknown[]) => Promise<void>;
 let proto: Record<string, Method>;
 let confirmed = true;
+let building = true;
 let timers: (() => void)[] = [];
 
 const down = () => Promise.reject(new TypeError('Failed to fetch'));
@@ -33,7 +34,7 @@ const fetchBy = (routes: Record<string, () => Promise<unknown>>, puts?: unknown[
 const make = (extra: Record<string, unknown> = {}): Fake => {
   const f: Fake = Object.create(proto);
   Object.assign(f, {
-    busy: false, notes: [], saveText: '', design: newDesign('floor'), itemId: undefined, fromHelper: false, selected: 0, timer: 0, opened: false,
+    busy: false, notes: [], saveText: '', design: newDesign('floor'), itemId: undefined, fromHelper: false, selected: 0, timer: 0, opened: false, opening: 0,
     savedHere: new Set<string>(), undoStack: [], redoStack: [], calls: [] as string[], puts: [] as unknown[],
     takenNames: () => [], render() { (f.calls as string[]).push('render'); }, panel: { focus() {} },
     deps: { notice: (t: string) => f.calls.push(`notice ${t}`), onItemChanged: (id: string | null) => f.calls.push(`changed ${id}`) },
@@ -48,9 +49,10 @@ const savable = (extra: Record<string, unknown> = {}) => make({ design: ready(),
 
 beforeEach(async () => {
   confirmed = true;
+  building = true;
   timers = [];
   vi.stubGlobal('window', Object.assign(Object.create(globalThis), { confirm: () => confirmed, setTimeout: (fn: () => void) => timers.push(fn) }));
-  vi.stubGlobal('document', { createElement: () => ({ append() {}, addEventListener() {} }), body: { append() {} } });
+  vi.stubGlobal('document', { createElement: () => ({ append() {}, addEventListener() {} }), body: { append() {}, classList: { contains: () => building } } });
   const { Studio } = await import('../../src/studio/studio');
   proto = Studio.prototype as unknown as Record<string, Method>;
 });
@@ -157,5 +159,52 @@ describe('Studio when a request gets no answer', () => {
     await run(f, 'deleteItem');
     expect(f.calls).toContain('notice Item deleted');
     expect(f.itemId).toBeUndefined();
+  });
+
+  describe('an open that is slow to be answered', () => {
+    const slow = () => {
+      let answer!: (design: unknown) => void;
+      const p = () => new Promise((r) => (answer = (design) => r({ status: 200, text: async () => JSON.stringify({ design }) })));
+      return { route: p, answer: (d: unknown) => answer(d) };
+    };
+
+    it('does not replace what the person did meanwhile: another open and an edit stay, and the old draft is never saved', async () => {
+      const f = make();
+      const puts: unknown[] = [];
+      const g = slow();
+      fetchBy({ 'GET /api/studio/draft': g.route, 'PUT /api/studio/draft': answers(200, {}) }, puts);
+      const first = run(f, 'open');
+      const mine = setName(newDesign('floor'), 'Mine');
+      await run(f, 'open', { design: mine, itemId: 'i1' });
+      (f as unknown as { change(d: Design): void }).change(addPart(f.design, 'box').design); // an edit
+      const edited = f.design;
+      f.calls.length = 0;
+      g.answer(newDesign('floor')); // the old draft arrives
+      await first;
+      expect(f.design).toBe(edited);
+      expect(f.itemId).toBe('i1');
+      expect((f.undoStack as unknown[]).length).toBe(1);
+      expect(f.calls).toEqual([]);
+      await run(f, 'flushDraft');
+      expect(puts).toHaveLength(1);
+      expect((puts[0] as { design: Design }).design).toEqual(edited); // only the edited design was ever saved
+    });
+
+    it('does not appear when build mode was closed meanwhile, or the studio was closed', async () => {
+      const g = slow();
+      for (const closeIt of [() => { building = false; }, (f: Fake) => run(f, 'close')]) {
+        building = true;
+        const f = make();
+        fetchBy({ 'GET /api/studio/draft': g.route });
+        const opening = run(f, 'open');
+        await closeIt(f);
+        g.answer(newDesign('floor'));
+        await opening;
+        expect(f.opened).toBe(false);
+        expect((f.root as { hidden: boolean }).hidden).toBe(true);
+        expect(f.calls).toEqual([]);
+        expect(timers).toHaveLength(0);
+      }
+    });
   });
 });

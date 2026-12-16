@@ -511,7 +511,7 @@ export class Builder {
       return false;
     }
     if (r.body.rev > this.baseRev && sameLayout(r.body.layout, lost)) {
-      this.lostPublish = null;
+      // Still remembered: it is settled only by a publish that gets through, so a refused one and an undo that brings the old base back are looked at again.
       this.moveBase(r.body.rev);
       if (sameLayout(this.layout, lost)) {
         // It landed and the draft is still what was sent: this press ends like a publish, without making a second revision.
@@ -571,6 +571,8 @@ export class Builder {
     // Forgotten only when the publish got through (200) or goes to the merge (409); no answer remembers it, and a refusal (401, 403, 422, 429, 5xx) published nothing and settles nothing.
     if (r.status === 0) this.lostPublish = sent;
     else if (r.status === 200 || r.status === 409) this.lostPublish = null;
+    // The publish took the place of the waiting save; unless it went through (200) or building is off (403), that save is set again. An edit made meanwhile has its own timer.
+    if (r.status !== 200 && r.status !== 403 && this.dirty && !this.saveTimer) this.scheduleSave();
     if (r.status === 200) this.finishPublish(r.body.rev, sent);
     else if (r.status === 409) {
       await this.beginMerge(r.body.currentRev);
@@ -585,7 +587,6 @@ export class Builder {
       // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
       // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
       this.tell(PUBLISH_NO_ANSWER);
-      if (this.dirty && !this.saveTimer) this.scheduleSave(); // the publish took the waiting save's place; an edit made meanwhile has its own timer already
     } else this.tell('Couldn’t publish. Try again.');
   }
 

@@ -18,7 +18,8 @@ let server: RunningServer;
 let clients: TestClient[] = [];
 let lose: 'no' | 'before' | 'after' = 'no';
 let officeDown = false; // the page cannot read the current office either
-let refuse: string | null = null; // the server answers this path with 401, as it does just after a restart
+let refuse: string | null = null; // the server answers this path with `refuseStatus`: 401 as just after a restart, 429 as for a publish too soon after another
+let refuseStatus = 401;
 const realFetch = globalThis.fetch;
 
 const join = async (name: string) => {
@@ -50,7 +51,7 @@ const makeBuilder = async (layout: Layout) => {
   Object.assign(b, {
     busy: false, baseRev: 1, layout, merge: null, clashes: [], resolve: {}, problems: [], saveTimer: 0, dirty: false, lostPublish: null, saveText: '', message: '', lastOwnRev: 0,
     world: { block: [] }, history: { push() {} }, emit() {}, checkBehind() {}, setLayout: (l: Layout) => (b.layout = l),
-    tell: (t: string) => said.push(t), host: { notice: (t: string) => said.push(t) }, exit: () => calls.push('exit'),
+    tell: (t: string) => said.push(t), host: { notice: (t: string) => said.push(t) }, exit: () => { calls.push('exit'); b.lostPublish = null; }, // the real exit forgets a lost publish
   });
   const press = () => (Builder.prototype as unknown as { publish: Publish }).publish.call(b);
   return { b, said, calls, press };
@@ -61,6 +62,7 @@ beforeEach(async () => {
   lose = 'no';
   officeDown = false;
   refuse = null;
+  refuseStatus = 401;
   vi.stubGlobal('window', globalThis);
   vi.stubGlobal('document', new Proxy({}, { get: () => () => ({}) }));
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
@@ -68,7 +70,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (path.startsWith('http')) return realFetch(path, init); // the test's own calls (Ben's) are never lost
     if (officeDown && path === '/api/layout') throw new TypeError('Failed to fetch');
-    if (refuse === path) return { status: 401, text: async () => '{"error":"no-session"}' } as Response;
+    if (refuse === path) return { status: refuseStatus, text: async () => '{"error":"refused"}' } as Response;
     const isPublish = path === '/api/publish';
     if (isPublish && lose === 'before') throw new TypeError('Failed to fetch');
     const res = await realFetch(`http://localhost:${server.port}${path}`, init);
@@ -294,5 +296,34 @@ describe('Publish pressed a second time after its answer was lost', () => {
     await press();
     expect(b.lostPublish).toBeNull(); // a publish that went through
     expect((await officeNow(ana)).rev).toBe(2);
+  });
+
+  it('A: a refused publish (429) and one more undo: the lost publish is still looked for, and the undone office goes live', async () => {
+    const ana = await join('Ana');
+    session.token = sessionOf(ana);
+    await loadLayout();
+    const both = edit(defaultLayout(), (c) => { setFloor(c, 20, 20, ','); setFloor(c, 21, 20, ','); });
+    const { b, said, press } = await makeBuilder(both);
+
+    lose = 'after';
+    await press(); // landed: rev 2 has both tiles
+    b.layout = edit(defaultLayout(), (c) => setFloor(c, 20, 20, ',')); // undo one change
+    lose = 'no';
+    refuse = '/api/publish';
+    refuseStatus = 429;
+    await press();
+    expect(said.at(-1)).toBe('Wait a moment before publishing again.');
+    expect(b.baseRev).toBe(2); // the press found the first one had landed
+    expect(b.lostPublish).not.toBeNull(); // but that is only settled by a publish that gets through
+
+    b.layout = defaultLayout(); // one more undo brings the old version back as the base
+    b.baseRev = 1;
+    refuse = null;
+    await press();
+    expect(said.at(-1)).toBe('Published. Everyone can see your changes.');
+    const now = await officeNow(ana);
+    expect(now.rev).toBe(3);
+    expect(now.layout.floor[20 * now.layout.w + 20]).not.toBe(',');
+    expect(now.layout.floor[20 * now.layout.w + 21]).not.toBe(',');
   });
 });
