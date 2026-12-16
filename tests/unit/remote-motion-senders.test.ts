@@ -75,6 +75,8 @@ interface After extends Seen {
   resumed: boolean;
   /** How far the shown place is from the real one (tiles) in the first frame 800 ms after `end`. */
   lost: number;
+  /** The same, in the first frame 700 ms after `end`. */
+  lost700: number;
 }
 
 /** Looks at the part of each walk from `from` to `to` (ms into it, on the walker's own clock). */
@@ -82,7 +84,7 @@ function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, se
   const late = rng(seed + 2000);
   const m = createMotion(), o = { x: 0, y: 0, a: 0, speed: 0 };
   let clock = 0, next = 0, shown = 0, tx = 0, prev = 0;
-  let n = 0, sum = 0, stood = 0, legs = 0, fastest = 0, backwards = 0, notFinite = 0, resumed = false, lost = 0, real = 0, seenTruth = 0, checked = false;
+  let n = 0, sum = 0, stood = 0, legs = 0, fastest = 0, backwards = 0, notFinite = 0, resumed = false, lost = 0, lost700 = 0, real = 0, seenTruth = 0, checked = false, checked700 = false;
   for (let f = 1; f * FRAME < TOTAL; f++) {
     const now = f * FRAME + late() * 3;
     for (; next < list.length && list[next].at <= now; next++) {
@@ -99,6 +101,7 @@ function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, se
     if (ratio < -1e-6) backwards++;
     if (extra.truth && extra.end !== undefined) {
       for (; seenTruth < extra.truth.length && extra.truth[seenTruth].at <= now; seenTruth++) real = extra.truth[seenTruth].x;
+      if (now >= extra.end + 700 && !checked700) { lost700 = Math.abs(real - shown); checked700 = true; }
       if (now >= extra.end + 800 && !checked) { lost = Math.abs(real - shown); checked = true; }
       if (now >= extra.end && now <= extra.end + DELAY_MS + 2 * FRAME && ratio >= 0.5) resumed = true;
     }
@@ -110,7 +113,7 @@ function watch(list: Report[], rule: 'new' | 'old', from: number, to: number, se
     if (rule === 'new' && o.speed <= MOVING_SPEED) legs++;
     fastest = Math.max(fastest, ratio);
   }
-  return { off: Math.sqrt(sum / n), standing: stood / n, legsStill: legs / n, fastest, backwards, notFinite, resumed, lost };
+  return { off: Math.sqrt(sum / n), standing: stood / n, legsStill: legs / n, fastest, backwards, notFinite, resumed, lost, lost700 };
 }
 
 const SEEDS = [9, 23, 42, 77];
@@ -191,8 +194,9 @@ describe('someone walking when the network stops for a moment, so that the repor
           before: watch(stalled(reports(steady(60, 1), OLD_SEND_GAP, 10, s), ms, apart), 'old', 150, 2900, s),
         };
       });
-      if (process.env.SHOW) for (const b of runs) console.log(`stall ${ms} apart ${apart} | new ${line(b.now)} resumed ${b.now.resumed} | old ${line(b.before)}`);
+      if (process.env.SHOW) for (const b of runs) console.log(`stall ${ms} apart ${apart} | new ${line(b.now)} resumed ${b.now.resumed} back700 ${b.now.lost700.toFixed(2)} | old ${line(b.before)}`);
       for (const { now } of runs) {
+        if (ms >= 600) expect(now.lost700).toBeLessThan(0.6); // back at their real place, not frozen for half a second
         expect(now.fastest).toBeLessThan(ms <= 400 ? 2.5 : 4.5);
         expect(now.backwards).toBe(0);
         expect(now.resumed).toBe(true);

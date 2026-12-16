@@ -162,7 +162,7 @@ function retime(m: Motion, t: number): void {
 /**
  * Adds a place received at time `t` (ms). A message at the same moment as the newest, or earlier, in the same place
  * replaces it (the newer angle and `moving` win); in another place it is a place of its own. A jump over SNAP_TILES
- * clears the ring. While someone keeps sending (gaps of at most HOLD_SPEED_MS) the sample's time is the arrival time
+ * clears the ring and the new place is timed at `t`. While someone keeps sending (gaps of at most HOLD_SPEED_MS) the sample's time is the arrival time
  * pulled towards their own rhythm of sending, so network jitter of a few tens of ms does not turn into a speed that
  * wobbles; after a longer gap the time is the arrival time itself. A place is never timed closer than half of their
  * rhythm after the one before, so a bunch that was held up is walked through, not jumped; but the newest is never timed
@@ -194,7 +194,11 @@ export function pushSample(m: Motion, t: number, x: number, y: number, a: number
   if (t > m.lastRecv) m.lastRecv = t;
   if (m.count > 0) {
     const last = slot(m, m.count - 1);
-    if (Math.hypot(x - m.x[last], y - m.y[last]) > SNAP_TILES) m.count = 0;
+    if (Math.hypot(x - m.x[last], y - m.y[last]) > SNAP_TILES) { // a teleport: shown at once, not after the time the place before it was due
+      m.count = 0;
+      at = t;
+      from = t;
+    }
   }
   if (m.count === RING_SIZE) {
     if (m.t[slot(m, 1)] > t) { // places not yet shown would be dropped: too old to replay

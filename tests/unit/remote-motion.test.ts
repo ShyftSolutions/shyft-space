@@ -385,6 +385,58 @@ describe('remote-motion: the ring', () => {
     expect(fastest * 1000).toBeLessThan(2.4 / 0.25 * 1.2); // 2.4 tiles in 250 ms, one even speed
   });
 
+  it('a bunch that holds a jump of more than 3 tiles: the place after the jump is timed at once and the person walks on', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 8; i++) pushSample(m, 3000, 5 + i * 0.2, 5, 0, true);
+    pushSample(m, 3000, 6.6 + 4, 5, 0, true); // a teleport
+    for (let i = 1; i <= 6; i++) pushSample(m, 3000, 10.6 + i * 0.2, 5, 0, true);
+    const newest = (m.head + m.count - 1) % RING_SIZE;
+    expect(m.t[newest]).toBeLessThanOrEqual(3000 + MAX_AHEAD_MS + 1e-9);
+    const o = out();
+    sampleAt(m, 3000, o);
+    const landed = o.x;
+    expect(landed).toBeCloseTo(10.6);
+    sampleAt(m, 3150, o);
+    expect(o.x).toBeGreaterThan(landed + 0.2); // not standing at the new place
+    sampleAt(m, 3000 + MAX_AHEAD_MS + 1, o);
+    expect(o.x).toBeCloseTo(11.8);
+  });
+
+  it('a bunch of uneven steps (running, then walking) is walked through at one even speed', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    let x = 5;
+    for (let i = 1; i <= 12; i++) {
+      x += i <= 6 ? 0.8 : 0.2;
+      pushSample(m, 3000 + i * 0.1, x, 5, 0, true);
+    }
+    const speeds: number[] = [];
+    for (let i = 2; i < m.count; i++) { // the places still ahead of the arrival of the last one
+      const s = (m.head + i) % RING_SIZE, p = (m.head + i - 1) % RING_SIZE;
+      expect(m.t[s]).toBeGreaterThan(3001.2);
+      speeds.push(Math.hypot(m.x[s] - m.x[p], m.y[s] - m.y[p]) / (m.t[s] - m.from[s]));
+    }
+    expect(speeds.length).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...speeds) / Math.min(...speeds)).toBeLessThan(1.25);
+  });
+
+  it('a place repeated a moment later inside a bunch that is re-timed keeps the times strictly increasing', () => {
+    const m = createMotion();
+    pushSample(m, 1000, 5, 5, 0, true);
+    for (let i = 1; i <= 8; i++) {
+      pushSample(m, 3000 + i * 0.4, 5 + i * 0.2, 5, 0, true);
+      if (i === 4) pushSample(m, 3000 + i * 0.4 + 0.2, 5 + i * 0.2, 5, 0, true); // the same place again 0.2 ms later
+    }
+    expect(m.count).toBe(10);
+    for (let i = 1; i < m.count; i++) {
+      const a = (m.head + i - 1) % RING_SIZE, b = (m.head + i) % RING_SIZE;
+      expect(m.t[b]).toBeGreaterThan(m.t[a]);
+    }
+    const newest = (m.head + m.count - 1) % RING_SIZE;
+    expect(m.t[newest]).toBeLessThanOrEqual(3004 + MAX_AHEAD_MS + 1e-9);
+  });
+
   it('lastSpeed is the speed over the newest segment as it is timed after a bunch was re-timed', () => {
     const m = createMotion();
     pushSample(m, 1000, 5, 5, 0, true);
