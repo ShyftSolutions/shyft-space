@@ -132,15 +132,19 @@ const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().sli
 
 /**
  * Reads untrusted JSON into a layout, or says what is wrong with it. Strings are trimmed and clamped, unknown
- * fields are dropped, and every limit from the data model is enforced. `knownKind` says which object kinds exist.
+ * fields are dropped, and every limit from the data model is enforced. `knownKind` says which object kinds exist. `v` is the
+ * version a copy is pinned to: its size and placement are those of that version.
  */
 export function parseLayout(
   raw: unknown,
   knownKind: (kind: string) => boolean,
-  footprintOf: (kind: string) => readonly [number, number] | undefined,
+  footprintOf: (kind: string, v?: number) => readonly [number, number] | undefined,
   /** Where an item goes (`floor`, `deskitem`, `wall`, `floorart`); anything unknown counts as `floor`. */
-  placementOf: (kind: string) => string | undefined = () => undefined,
-  /** `lenient` is for the server's own saved file: a finish or theme that no longer exists is dropped instead of refusing the layout. */
+  placementOf: (kind: string, v?: number) => string | undefined = () => undefined,
+  /**
+   * `lenient` is for the server's own saved file: a finish or theme that no longer exists is dropped, and an object that reaches
+   * outside from a corner inside is kept, instead of refusing the layout.
+   */
   opts: { lenient?: boolean } = {},
 ): ParseResult {
   const errors: string[] = [];
@@ -181,15 +185,16 @@ export function parseLayout(
         errors.push(`bad-object: ${id}`);
         continue;
       }
-      const placement = placementOf(kind) ?? 'floor';
+      const v = isInt(o.v) && o.v >= 1 ? o.v : undefined;
+      const placement = placementOf(kind, v) ?? 'floor';
       // Desk items stand on a desk and are not placed by x and y; wall decor needs only its tile in the grid.
-      const fp = placement === 'floor' || placement === 'floorart' ? rotFootprint(footprintOf(kind) ?? [1, 1], o.rot) : ([1, 1] as const);
-      if (placement !== 'deskitem' && (!inside(o.x, o.y) || !inside(o.x + fp[0] - 1, o.y + fp[1] - 1))) {
+      const fp = placement === 'floor' || placement === 'floorart' ? rotFootprint(footprintOf(kind, v) ?? [1, 1], o.rot) : ([1, 1] as const);
+      if (placement !== 'deskitem' && (!inside(o.x, o.y) || (!opts.lenient && !inside(o.x + fp[0] - 1, o.y + fp[1] - 1)))) {
         errors.push(`object-outside: ${id}`);
         continue;
       }
-      const placed: PlacedObject = { id, kind, x: o.x, y: o.y, rot: o.rot };
-      if (isInt(o.v) && o.v >= 1) placed.v = o.v;
+      const placed: PlacedObject = { id, kind, x: placement === 'deskitem' ? 0 : o.x, y: placement === 'deskitem' ? 0 : o.y, rot: o.rot };
+      if (v !== undefined) placed.v = v;
       if (typeof o.on === 'string' && ID_RE.test(o.on)) placed.on = o.on;
       const at = o.at as unknown[] | undefined;
       if (Array.isArray(at) && at.length === 2 && at.every((n) => typeof n === 'number' && Number.isFinite(n))) {

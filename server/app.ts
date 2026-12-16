@@ -535,7 +535,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   layouts.pruneDrafts();
   const pruner = setInterval(guarded('office draft pruning', () => layouts.pruneDrafts()), 24 * 60 * 60 * 1000);
   pruner.unref();
-  validateOffice();
+  try {
+    validateOffice();
+  } catch (err) {
+    console.warn('office check:', (err as Error).message); // a published office may break these rules (a pod with no desks); it still opens
+  }
   const store = opts.dataDir ? new StateStore(opts.dataDir) : null;
   const loaded = opts.dataDir ? loadState(opts.dataDir) : undefined;
   const office: OfficeState = new OfficeState(() => [...conns.values()].map((c) => c.p), {
@@ -951,6 +955,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   function applyPublish(layout: import('../shared/layout').Layout, by: import('./layout-store').Publisher) {
     const rev = layouts.publish(layout, by);
     items.prune(pinnedVersions(rev.layout)); // an older version nobody is pinned to any more is not kept
+    setStudioItems(items.records(), items.olderRecords()); // and no longer known: a layout pinned to it would not fit after a restart
     setWorld(compileWorld(rev.layout, currentCatalog()));
     // Desks that are gone lose their claim; each holder hears about it, now if online, otherwise on their next join.
     for (const { memberId, deskId } of office.reconcile().released) {

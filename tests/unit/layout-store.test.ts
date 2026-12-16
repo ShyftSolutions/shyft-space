@@ -2,9 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setStudioItems } from '../../shared/catalog';
 import { defaultLayout } from '../../shared/default-layout';
+import type { Kind } from '../../shared/items';
+import type { Layout } from '../../shared/layout';
+import { checkLayout } from '../../shared/layout-check';
+import { compileWorld } from '../../shared/world';
 import { DRAFT_MAX_AGE_MS, KEPT_HISTORY, LayoutStore } from '../../server/layout-store';
-import { emptyLayout, smallOffice } from './fixtures/layouts';
+import { itemDef, part } from './fixtures/items';
+import { emptyLayout, smallOffice, withObject } from './fixtures/layouts';
 
 let dir: string;
 beforeEach(() => {
@@ -61,6 +67,45 @@ describe('published layouts', () => {
     const again = LayoutStore.load(dir);
     expect(again.current.rev).toBe(2);
     expect(again.current.layout.objects.map((o) => o.id)).not.toContain('ghost');
+  });
+});
+
+describe('a copy pinned to an item version that is gone', () => {
+  afterEach(() => setStudioItems([]));
+  const studio = (kind: Kind, w: number, version: number) =>
+    setStudioItems([{ id: 'thing', def: itemDef(kind, { footprint: [w, 1], parts: [part({ w, d: 1, h: 0.05 })] }), by: 'Tester', version }]);
+  /** One copy with its corner at x, in an office 16 tiles wide. */
+  const office = (x: number) => withObject(emptyLayout(), { id: 'copy', kind: 'item:thing', x, y: 5, rot: 0, v: 1 });
+
+  it.each(['floor', 'floorart'] as const)('keeps the office, its history and a draft when the copy now reaches outside (%s)', (kind) => {
+    studio(kind, 1, 1);
+    const store = LayoutStore.load(dir);
+    store.publish(office(14), by);
+    store.publish({ ...office(14), theme: 'warm-studio' }, by);
+    store.saveDraft(MEMBER, 3, office(14));
+    studio(kind, 3, 2); // version 1 is not kept, so the copy is 3 wide and one tile of it is outside
+
+    const again = LayoutStore.load(dir);
+    const draft = again.getDraft(MEMBER);
+    expect(again.history().map((r) => r.rev)).toEqual([3, 2, 1]);
+    expect(draft).not.toBeNull();
+    const readable: Layout[] = [again.current.layout, again.revision(2)!.layout, draft!.layout];
+    for (const l of readable) {
+      expect(l.objects).toEqual(office(14).objects);
+      expect(() => checkLayout(l, undefined, compileWorld(l))).not.toThrow();
+    }
+    expect(fs.readdirSync(dir).sort()).toEqual(['drafts', 'layout.json']); // nothing set aside
+  });
+
+  it('still refuses a copy whose corner is outside', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    studio('floor', 1, 1);
+    const store = LayoutStore.load(dir);
+    store.publish(office(16), by);
+    store.saveDraft(MEMBER, 2, office(16));
+    expect(store.getDraft(MEMBER)).toBeNull();
+    expect(LayoutStore.load(dir).current.rev).toBe(1);
+    expect(fs.readdirSync(dir).some((n) => n.startsWith('layout.json.broken-'))).toBe(true);
   });
 });
 
