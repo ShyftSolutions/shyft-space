@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloneLayout } from '../../shared/layout';
+import { HISTORY_FAILED, historyNote } from '../../src/builder/panel';
 import { loadLayout } from '../../src/world-client';
 import { smallOffice } from './fixtures/layouts';
 
@@ -200,15 +201,48 @@ describe('Builder when a request gets no answer', () => {
     expect(f.calls).toContain('exit');
   });
 
-  it('history list: a lost answer is a failure, not an empty list', async () => {
+  it('history list: a lost first load is a failure in the list\'s place, not an empty list and not a second message', async () => {
     const f = make();
     fetchBy({ 'GET /api/layout/history': down });
     await run(f, 'loadHistory');
     expect(f.rows).toBeNull();
-    expect(f.said).toEqual(['Couldn’t load the list of versions. Open the tab again in a moment.']);
+    expect(f.rowsFailed).toBe(true);
+    expect(f.said).toEqual([]); // the list's place says it; the message would say it twice
+    expect(historyNote({ history: null, historyFailed: true })).toBe('Couldn’t load the list of versions. Open the tab again in a moment.');
     fetchBy({ 'GET /api/layout/history': answers(200, [{ rev: 2, by: { name: 'Ana' }, at: 5, objects: 3 }]) });
     await run(f, 'loadHistory');
     expect(f.rows).toEqual([{ rev: 2, by: 'Ana', at: 5, objects: 3 }]);
+    expect(f.rowsFailed).toBe(false);
+  });
+
+  it('history list: opening the tab again shows "Loading…" until the answer comes', async () => {
+    const f = make({ rowsFailed: true });
+    let answer!: () => void;
+    fetchBy({ 'GET /api/layout/history': () => new Promise((r) => (answer = () => r({ status: 200, text: async () => '[]' }))) });
+    const loading = run(f, 'loadHistory');
+    expect(f.rowsFailed).toBe(false);
+    expect(historyNote({ history: f.rows as null, historyFailed: f.rowsFailed as boolean })).toBe('Loading…');
+    answer();
+    await loading;
+    expect(f.rows).toEqual([]);
+  });
+
+  it('history list: an older list stays on screen and the message says what went wrong', async () => {
+    const old = [{ rev: 2, by: 'Ana', at: 5, objects: 3 }];
+    const f = make({ rows: old });
+    fetchBy({ 'GET /api/layout/history': down });
+    await run(f, 'loadHistory');
+    expect(f.rows).toBe(old);
+    expect(f.rowsFailed).toBe(false);
+    expect(f.said).toEqual([HISTORY_FAILED]);
+    expect(historyNote({ history: old as never, historyFailed: false })).toBeNull();
+  });
+
+  it('history list: a real failure answer still gives an empty list', async () => {
+    const f = make();
+    fetchBy({ 'GET /api/layout/history': answers(500) });
+    await run(f, 'loadHistory');
+    expect(f.rows).toEqual([]);
   });
 
   describe('publish with no answer and an autosave waiting', () => {

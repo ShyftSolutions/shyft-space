@@ -20,7 +20,7 @@ import { History } from './history';
 import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
-import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
+import { BuilderPanel, HISTORY_FAILED, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
 import * as tools from './tools';
 import { hudPanels } from '../hudPanels';
 
@@ -120,6 +120,8 @@ export class Builder {
   private decorNote = '';
   private busy = false;
   private rows: HistoryRow[] | null = null;
+  /** The first load of the history list got no answer: the list's place says so instead of "Loading…". */
+  private rowsFailed = false;
   private uploadErrors: string[] = [];
   private size = { w: 0, h: 0 };
   private readonly listeners: [EventTarget, string, (e: never) => void, AddEventListenerOptions?][] = [];
@@ -457,10 +459,15 @@ export class Builder {
   }
 
   private async loadHistory() {
+    this.rowsFailed = false; // opening the tab again shows "Loading…" until the answer comes
     const r = await api('/api/layout/history');
     if (r.status === 0) {
-      // No answer: an empty list would say nothing was published, so the list as it was stays and the person is told.
-      return this.tell('Couldn’t load the list of versions. Open the tab again in a moment.');
+      // No answer: an empty list would say nothing was published. With no list yet, the list's place says so; an older list stays, and the message says it.
+      if (this.rows === null) {
+        this.rowsFailed = true;
+        return this.emit();
+      }
+      return this.tell(HISTORY_FAILED);
     }
     this.rows = r.status === 200 ? r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects })) : [];
     this.emit();
@@ -955,6 +962,7 @@ export class Builder {
       clashes: this.clashes,
       resolve: this.resolve,
       history: this.rows,
+      historyFailed: this.rowsFailed,
       size: this.size,
       publishedRev: published?.rev ?? 0,
       busy: this.busy,
