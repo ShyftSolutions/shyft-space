@@ -138,8 +138,17 @@ export function takeMark(now: number = Date.now()): boolean {
   return Number.isFinite(at) && age >= 0 && age < MARK_FRESH_MS;
 }
 
-/** The notice's button: the mark first, then the sign-in in a new tab that has no link back to this one. */
+/**
+ * The notice's button: the mark first, then the sign-in in a new tab that has no link back to this one. The mark is about this tab's
+ * call: when this tab is closed or reloaded (`pagehide`, once) it takes its mark away, unless a newer one has replaced it, so the
+ * tab that signs in after a reload never says "go back to the tab with your call".
+ */
 export function signInInNewTab(now: () => number = Date.now): void {
-  leaveMark(now());
+  const t = now();
+  const left = String(t);
+  leaveMark(t);
+  window.addEventListener('pagehide', () => {
+    if (readLocal(MARK_KEY) === left) writeLocal(MARK_KEY, null);
+  }, { once: true });
   window.open(at('/auth/start'), '_blank', 'noopener');
 }

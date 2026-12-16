@@ -191,6 +191,17 @@ describe('the notice comes back when the tab is shown and the sign-in is still o
     expect(renewed).not.toHaveBeenCalled();
   });
 
+  it('the tab shown and the window focused together (two looks at once) ask one question, and bring the notice back once', async () => {
+    const ask = vi.fn(async () => ({ status: 401, body: SIGNED_OUT }));
+    const { ended } = watch(ask);
+    sawAnswer(401, SIGNED_OUT);
+    askAgain(); // visibilitychange
+    askAgain(); // focus, in the same moment
+    await settle();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ended).toHaveBeenCalledTimes(2); // the first raising, then once for the look
+  });
+
   it('a good answer is renewed, as before, and the next look asks nothing', async () => {
     const ask = vi.fn(async () => ({ status: 200, body: [] }));
     const { ended, renewed } = watch(ask);
@@ -269,7 +280,7 @@ describe('the notice comes back when the tab is shown and the sign-in is still o
 describe('signing in again in a new tab', () => {
   it('writes the mark first, then opens the sign-in without a link back to this tab', () => {
     const open = vi.fn(() => void order.push('open'));
-    vi.stubGlobal('window', { open });
+    vi.stubGlobal('window', { open, addEventListener: vi.fn() });
     const set = store.set.bind(store);
     store.set = (k, v) => (order.push(`mark ${k}`), set(k, v));
     signInInNewTab(() => 1234);
@@ -281,10 +292,28 @@ describe('signing in again in a new tab', () => {
   it('uses the office\'s own address under a prefix', () => {
     applyOfficeTag({ base: '/apps/o', portal: false, oidc: true });
     const open = vi.fn();
-    vi.stubGlobal('window', { open });
+    vi.stubGlobal('window', { open, addEventListener: vi.fn() });
     signInInNewTab();
     expect(open).toHaveBeenCalledWith('/apps/o/auth/start', '_blank', 'noopener');
     expect(store.has('/apps/o:shyft-office:signing-in-again')).toBe(true);
+  });
+});
+
+describe('the tab that left the mark takes it away when it is closed or reloaded', () => {
+  it('on pagehide, once, so a reload of the call tab never says "go back to the tab with your call"', () => {
+    const listeners: { type: string; fn: () => void; opts: unknown }[] = [];
+    vi.stubGlobal('window', {
+      open: vi.fn(),
+      addEventListener: (type: string, fn: () => void, opts: unknown) => void listeners.push({ type, fn, opts }),
+    });
+    signInInNewTab(() => 1000);
+    expect(store.has('shyft-office:signing-in-again')).toBe(true);
+    const gone = listeners.filter((l) => l.type === 'pagehide');
+    expect(gone).toHaveLength(1);
+    expect(gone[0]!.opts).toEqual({ once: true });
+    gone[0]!.fn(); // the call tab is reloaded
+    expect(store.has('shyft-office:signing-in-again')).toBe(false);
+    expect(takeMark(1000 + 1)).toBe(false);
   });
 });
 

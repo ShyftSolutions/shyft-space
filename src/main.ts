@@ -2337,6 +2337,8 @@ function watchSignInRunningOut() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') askAgain();
   });
+  // The sign-in tab may be its own window or on another screen, so this tab is never "shown" again: coming back to it is a focus.
+  window.addEventListener('focus', askAgain);
 }
 
 async function start() {
