@@ -161,7 +161,10 @@ describe('signing in', () => {
     const inside = await connectSignedIn(office.port, await signInAs(office.port, 'sam'), 'Sam');
     const alex = await signInAs(office.port, 'alex');
 
+    // Within five seconds of its last answer a provider that has gone is not asked again: start still leads to it.
     office.issuer.setDown(true);
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+
     clock += 6_000;
     const down = await start();
     expect(down.headers.get('location')).toBe('/');
@@ -174,6 +177,22 @@ describe('signing in', () => {
     expect((await start()).headers.get('location')).toContain('/authorize?');
     inside.close();
     later.close();
+  });
+
+  it('leads back to the office\'s own page when the provider takes the connection and says nothing, well before the library\'s own limit', async () => {
+    let clock = Date.now();
+    office = await startSignedInOffice({ now: () => clock, answerWaitMs: 200 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const start = () => fetch(`http://localhost:${office!.port}/auth/start`, { redirect: 'manual' });
+    expect((await start()).headers.get('location')).toContain('/authorize?');
+
+    office.issuer.setSilent(true);
+    clock += 6_000;
+    const t0 = Date.now();
+    const silent = await start();
+    expect(silent.headers.get('location')).toBe('/');
+    expect(setCookies(silent).get('shyft-office-note')?.value).toBe('unreachable');
+    expect(Date.now() - t0).toBeLessThan(2_000);
   });
 
   it('limits /auth/start and /auth/callback to 120 a minute per address', async () => {

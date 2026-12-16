@@ -141,7 +141,7 @@ export interface ServerOptions {
    * SIGN_IN: who people are comes from a signed cookie (`oidc`; README, Signing in) or from the token a company portal
    * sends with every request (`portal`; server/portal.ts). Unset = off, today's behaviour.
    */
-  signIn?: SignInConfig & { now?: () => number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
+  signIn?: SignInConfig & { now?: () => number; answerWaitMs?: number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
   /** Loads the sign-in module; tests replace it. Only called when `signIn` is set to `oidc`. */
   signInLoader?: () => Promise<typeof import('./oidc')>;
   /** The same for `portal`. */

@@ -46,6 +46,8 @@ export interface SignInOptions extends OidcConfig {
   allowedOrigins: readonly string[];
   /** Requests per minute per address on /auth/start and on /auth/callback. Default 120. */
   perMinute?: number;
+  /** How long someone who pressed Sign in waits for the provider to answer before the card says it is unavailable. Default 5 s; tests make it short. */
+  answerWaitMs?: number;
 }
 
 export interface SignInRuntime {
@@ -131,7 +133,7 @@ export function createSignIn(opts: SignInOptions): SignInRuntime {
     if (discovered && now() - answeredAt < ANSWERED_MS) return discovered;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('the provider did not answer in time')), ANSWER_WAIT_MS);
+      timer = setTimeout(() => reject(new Error('the provider did not answer in time')), opts.answerWaitMs ?? ANSWER_WAIT_MS);
     });
     try {
       return await Promise.race([ask(), late]);
