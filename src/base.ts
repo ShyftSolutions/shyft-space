@@ -3,10 +3,14 @@
 // name it keeps in this browser goes through `storageName()`, so two apps on one web address never read each other's notes.
 // With no tag (or no document, as in unit tests) both are the plain thing the page always used.
 
-/** What the tag says. `base` is '' or `/apps/<slug>` (no trailing slash); `portal` is true when the office runs behind a portal. */
+/**
+ * What the tag says. `base` is '' or `/apps/<slug>` (no trailing slash); `portal` is true when the office runs behind a portal;
+ * `oidc` is there (and true) only when people sign in at a provider.
+ */
 export interface OfficeTag {
   base: string;
   portal: boolean;
+  oidc?: true;
 }
 
 /** A prefix is a few plain path segments; anything else in the tag is ignored rather than trusted. */
@@ -17,18 +21,22 @@ export function readOfficeTag(doc: Pick<Document, 'querySelector'> | undefined):
   // A stand-in document in a test may have no querySelector: that is no tag too.
   const tag = typeof doc?.querySelector === 'function' ? doc.querySelector('meta[name="office"]') : null;
   const raw = tag?.getAttribute('data-base') ?? '';
-  return { base: SAFE_BASE.test(raw) ? raw : '', portal: tag?.getAttribute('data-sign-in') === 'portal' };
+  const way = tag?.getAttribute('data-sign-in');
+  return { base: SAFE_BASE.test(raw) ? raw : '', portal: way === 'portal', ...(way === 'oidc' ? { oidc: true as const } : {}) };
 }
 
 /** `/apps/<slug>` or ''. Read once when the page starts. */
 export let base = '';
 /** Whether the office runs behind a company portal (the tag says so). */
 export let portal = false;
+/** Whether people sign in at a provider (the tag says so). */
+export let oidc = false;
 
 /** Sets what the tag said. The page does this once at load; tests use it to stand in for a served page. */
 export function applyOfficeTag(tag: OfficeTag): void {
   base = tag.base;
   portal = tag.portal;
+  oidc = tag.oidc === true;
 }
 
 applyOfficeTag(readOfficeTag(typeof document === 'undefined' ? undefined : document));
