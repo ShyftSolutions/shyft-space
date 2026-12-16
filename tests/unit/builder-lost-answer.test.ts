@@ -191,7 +191,7 @@ describe('Builder when a request gets no answer', () => {
   });
 
   it('discard: the draft is kept and the person is told, because the server may still have it', async () => {
-    const f = make({ saveTimer: 7 });
+    const f = make({ saveTimer: 7, dirty: true });
     fetchBy({ 'DELETE /api/draft': down });
     await run(f, 'discard');
     expect(f.said).toEqual(['Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.']);
@@ -266,8 +266,75 @@ describe('Builder when a request gets no answer', () => {
     expect(f._active).toBe(false);
   });
 
+  describe('edits that are not on the server yet', () => {
+    const closing = () => ({ exit: proto.exit, detach() {}, host: { notice() {}, panel: { hidden: false }, renderer: {}, canvas: { style: {} }, onClose() {} } });
+    const editing = (extra: Record<string, unknown> = {}) => make({ scheduleSave: proto.scheduleSave, flushSave: proto.flushSave, _active: true, ...closing(), ...extra });
+    const edit = (f: Fake) => (f as unknown as { scheduleSave(): void }).scheduleSave();
+    const idle = () => new Promise((r) => setTimeout(r, 0));
+
+    it('a save that failed is tried again when build mode is closed: one request, with the edited layout', async () => {
+      const f = editing();
+      fetchBy({ 'PUT /api/draft': down });
+      edit(f);
+      timers[0]!(); // the autosave goes off and gets no answer
+      await idle();
+      expect(f.saveText).toBe('Couldn’t save your draft');
+      const puts: unknown[] = [];
+      fetchBy({ 'PUT /api/draft': answers(200, {}) }, puts);
+      (f as unknown as { exit(): void }).exit();
+      await idle();
+      expect(puts).toEqual([{ baseRev: 1, layout: draft }]);
+    });
+
+    it('nothing is sent when closing after a good save, or after a publish that went through', async () => {
+      const f = editing();
+      fetchBy({ 'PUT /api/draft': answers(200, {}) });
+      edit(f);
+      timers[0]!();
+      await idle();
+      expect(f.saveText).toBe('Draft saved');
+      const puts: unknown[] = [];
+      fetchBy({ 'PUT /api/draft': answers(200, {}) }, puts);
+      (f as unknown as { exit(): void }).exit();
+      await idle();
+      const g = editing();
+      edit(g);
+      fetchBy({ 'POST /api/publish': answers(200, { rev: 2 }), 'PUT /api/draft': answers(200, {}) }, puts);
+      await run(g, 'publish'); // a publish that goes through closes build mode itself
+      await idle();
+      expect(puts).toEqual([]);
+    });
+
+    it('an edit made while a save is on its way keeps the layout unsaved', async () => {
+      const f = editing();
+      let answer!: () => void;
+      fetchBy({ 'PUT /api/draft': () => new Promise((r) => (answer = () => r({ status: 200, text: async () => '{}' }))) });
+      edit(f);
+      const saving = (f as unknown as { flushSave(): Promise<void> }).flushSave();
+      f.layout = { ...draft, floor: ';' + draft.floor.slice(1) }; // the person edits meanwhile ...
+      edit(f); // ... which sets a timer of its own
+      answer();
+      await saving;
+      expect(f.saveText).toBe('Saving…');
+      const puts: unknown[] = [];
+      fetchBy({ 'PUT /api/draft': answers(200, {}) }, puts);
+      (f as unknown as { exit(): void }).exit();
+      await idle();
+      expect(puts).toHaveLength(1);
+    });
+
+    it('a save told to wait (429) is tried again by itself', async () => {
+      const f = editing();
+      fetchBy({ 'PUT /api/draft': answers(429) });
+      edit(f);
+      timers[0]!();
+      await idle();
+      expect(timers).toHaveLength(2); // the retry
+    });
+  });
+
   describe('publish with no answer and an autosave waiting', () => {
-    const live = (extra: Record<string, unknown> = {}) => make({ scheduleSave: proto.scheduleSave, flushSave: proto.flushSave, saveTimer: 9, saveText: 'Saving…', ...extra });
+    const live = (extra: Record<string, unknown> = {}) => make({ scheduleSave: proto.scheduleSave, flushSave: proto.flushSave, saveTimer: 9, dirty: true, saveText: 'Saving…', ...extra });
 
     it('the waiting autosave is set again, goes out with the edited layout, and "Saving…" goes', async () => {
       const f = live();
@@ -300,7 +367,7 @@ describe('Builder when a request gets no answer', () => {
     });
 
     it('nothing is set when no save was waiting, and a real answer leaves it as before', async () => {
-      const f = live({ saveTimer: 0 });
+      const f = live({ saveTimer: 0, dirty: false });
       fetchBy({ 'POST /api/publish': down });
       await run(f, 'publish');
       expect(timers).toHaveLength(0);

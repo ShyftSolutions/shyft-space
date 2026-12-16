@@ -92,6 +92,8 @@ export class Builder {
   private drag: Drag | null = null;
   private cam = { x: 0, y: 0 };
   private saveTimer = 0;
+  /** Edits the server does not have yet: set by every edit, cleared when a save or a publish of that same layout went through, or the draft was discarded. */
+  private dirty = false;
   private saveText = '';
   private behindText = '';
   private message = '';
@@ -274,6 +276,7 @@ export class Builder {
     this.merge = null;
     this.message = '';
     this.saveText = 'Draft';
+    this.dirty = false; // what was opened is what the server has
     this.tool = 'select';
     this.selected = null;
     const here = this.host.here();
@@ -288,7 +291,7 @@ export class Builder {
 
   exit() {
     if (!this._active) return;
-    if (this.saveTimer) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
+    if (this.dirty) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
     this._active = false;
     hudPanels.close('builder');
     this.detach();
@@ -393,6 +396,7 @@ export class Builder {
   }
 
   private scheduleSave() {
+    this.dirty = true;
     this.saveText = 'Saving…';
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void this.flushSave(), SAVE_DELAY_MS);
@@ -402,9 +406,14 @@ export class Builder {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     if (!this.layout) return;
-    const r = await api('/api/draft', 'PUT', { baseRev: this.baseRev, layout: this.layout });
-    if (r.status === 200) this.saveText = 'Draft saved';
-    else if (r.status === 429) {
+    const sent = this.layout;
+    const r = await api('/api/draft', 'PUT', { baseRev: this.baseRev, layout: sent });
+    if (r.status === 200) {
+      if (this.layout === sent) {
+        this.dirty = false;
+        this.saveText = 'Draft saved';
+      } // else an edit was made on the way: it is still unsaved, and its own save is coming
+    } else if (r.status === 429) {
       this.saveTimer = window.setTimeout(() => void this.flushSave(), 700);
       return;
     } else if (r.status === 403) {
@@ -416,15 +425,15 @@ export class Builder {
 
   private async discard() {
     if (this.busy || !window.confirm('Throw away your draft and start again from the office as it is?')) return;
-    const unsaved = this.saveTimer !== 0;
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     const gone = await api('/api/draft', 'DELETE');
     if (gone.status === 0) {
       // No answer: the draft may or may not be gone, so nothing is started over; the edits that were waiting to be saved still are.
-      if (unsaved) this.scheduleSave();
+      if (this.dirty && !this.saveTimer) this.scheduleSave();
       return this.tell('Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.');
     }
+    this.dirty = false;
     const p = published;
     if (!p) return this.exit();
     this.baseRev = p.rev;
@@ -496,7 +505,6 @@ export class Builder {
     if (this.problems.length) return;
     this.busy = true;
     this.emit();
-    const unsaved = this.saveTimer !== 0; // edits waiting to be saved: the publish sends them, but if it gets no answer they must still reach the draft
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     const sent = this.layout;
@@ -508,7 +516,10 @@ export class Builder {
     }
     if (r.status === 200) {
       // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
-      if (this.layout === sent) this.baseRev = r.body.rev;
+      if (this.layout === sent) {
+        this.baseRev = r.body.rev;
+        this.dirty = false; // the server dropped the draft with the publish
+      }
       this.lastOwnRev = r.body.rev;
       this.message = '';
       this.saveText = 'Published';
@@ -528,7 +539,7 @@ export class Builder {
       // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
       // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
       this.tell('No answer came back, so your changes may already be live. Press Publish again to be sure.');
-      if (unsaved && !this.saveTimer) this.scheduleSave(); // an edit made meanwhile has its own timer already
+      if (this.dirty && !this.saveTimer) this.scheduleSave(); // the publish took the waiting save's place; an edit made meanwhile has its own timer already
     } else this.tell('Couldn’t publish. Try again.');
   }
 
