@@ -195,7 +195,7 @@ describe('Builder when a request gets no answer', () => {
     const f = make({ saveTimer: 7, dirty: true });
     fetchBy({ 'DELETE /api/draft': down });
     await run(f, 'discard');
-    expect(f.said).toEqual(['Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.']);
+    expect(f.said).toEqual(['No answer came back, so your draft may still be there. Try again in a moment.']);
     expect(f.calls).toEqual(['scheduleSave']); // the edits that were waiting to be saved still will be
     fetchBy({ 'DELETE /api/draft': answers(200, {}) });
     await run(f, 'discard');

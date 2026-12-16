@@ -436,7 +436,7 @@ export class Builder {
     if (gone.status === 0) {
       // No answer: the draft may or may not be gone, so nothing is started over; the edits that were waiting to be saved still are.
       if (this.dirty && !this.saveTimer) this.scheduleSave();
-      return this.tell('Couldn’t reach the office, so your draft was not thrown away. Try again in a moment.');
+      return this.tell('No answer came back, so your draft may still be there. Try again in a moment.');
     }
     this.dirty = false;
     this.lostPublish = null;
