@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLayout, type Problem } from '../../shared/layout-check';
+import { checkLayout, MAX_SHARED_TILES, type Problem } from '../../shared/layout-check';
 import type { Layout, Rect } from '../../shared/layout';
 import { emptyLayout, withPod, withRoom } from './fixtures/layouts';
 
@@ -81,4 +81,31 @@ describe('overlapping rooms and pods', () => {
     expect(ms(layout(400))).toBeLessThan(2000);
     expect(ms(layout(2000))).toBeLessThan(2000);
   }, 60_000);
+
+  it('lists every overlap of an office full of office-sized rooms and pods, each with a tile to find it by, in an answer of bounded size', () => {
+    let l = emptyLayout(100, 100);
+    const full = (): Rect[] => [[0, 0, 99, 99]];
+    for (let i = 0; i < 50; i++) l = withRoom(l, { id: `r${i}`, name: `R${i}`, private: true, rects: full() });
+    for (let i = 0; i < 30; i++) l = withPod(l, { id: `p${i}`, name: `P${i}`, rects: full() });
+    const all = checkLayout(l);
+    const found = all.filter((p) => ['room-overlap', 'pod-overlap', 'pod-in-private-room'].includes(p.code));
+    expect(found).toHaveLength((50 * 49) / 2 + (30 * 29) / 2 + 50 * 30); // 3,160
+    expect(new Set(found.map((p) => p.message)).size).toBe(3160);
+    expect(found.every((p) => p.tiles.length >= 1)).toBe(true);
+    expect(found[0].tiles).toHaveLength(100 * 100); // below the limit: every tile, as ever
+    expect(found.at(-1)!.tiles).toHaveLength(1);
+    const named = all.reduce((n, p) => n + p.tiles.length, 0);
+    expect(named).toBeGreaterThanOrEqual(MAX_SHARED_TILES);
+    expect(named).toBeLessThanOrEqual(MAX_SHARED_TILES + all.length);
+  });
+
+  it('past the limit still says nothing about rooms that share no tile, and names a tile both have for those that do', () => {
+    let l = emptyLayout(100, 100);
+    // Six rooms over the whole office use the limit up (15 pairs of 10,000 tiles); the pods come after them.
+    for (let i = 0; i < 6; i++) l = withRoom(l, { id: `r${i}`, name: `R${i}`, private: false, rects: [[0, 0, 99, 99]] });
+    l = withPod(l, { id: 'a', name: 'A', rects: [[1, 1, 4, 4], [10, 10, 12, 12]] });
+    l = withPod(l, { id: 'b', name: 'B', rects: [[11, 11, 14, 14]] });
+    l = withPod(l, { id: 'c', name: 'C', rects: [[50, 50, 52, 52]] });
+    expect(overlaps(l).filter((p) => p.code === 'pod-overlap')).toEqual([{ code: 'pod-overlap', message: 'A and B overlap.', tiles: [[11, 11]] }]);
+  });
 });

@@ -27,6 +27,13 @@ export interface Problem {
   tiles: [number, number][];
 }
 
+/**
+ * How many shared tiles one answer names, over all its overlaps together: ten whole offices of the largest size. Past it
+ * every overlap is still listed, with one tile to find it by. Without it a small draft of office-sized rooms and pods on
+ * top of each other gets an answer of hundreds of megabytes.
+ */
+export const MAX_SHARED_TILES = 100_000;
+
 /** The tiles of one room or pod, laid out once so it can be compared with others without going through its rectangles again. */
 interface Cover {
   /** Per tile of the office: the first rectangle that covers it, or -1. */
@@ -71,6 +78,12 @@ function sharedTiles(a: Cover, b: Cover, tile: (k: number) => [number, number]):
   return both.map(tile);
 }
 
+/** One tile both cover, or none: the first one found. */
+function oneSharedTile(a: Cover, b: Cover, tile: (k: number) => [number, number]): [number, number][] {
+  const k = a.order.find((q) => b.first[q] >= 0);
+  return k === undefined ? [] : [tile(k)];
+}
+
 const overlap = (a: Rect, b: Rect) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 /** The same answer for rectangles that may reach outside the office (only in a layout that was never parsed). */
@@ -87,7 +100,10 @@ function sharedTilesAnywhere(a: Rect[], b: Rect[]): [number, number][] {
   return [...out.values()];
 }
 
-/** Finds the tiles two rooms or pods of one layout share; each one's tiles are worked out once, however often it is asked about. */
+/**
+ * Finds the tiles two rooms or pods of one layout share, at most MAX_SHARED_TILES over all its answers and then one each.
+ * Each room's or pod's tiles are worked out once, however often it is asked about.
+ */
 function overlapFinder(w: number, h: number): (a: Rect[], b: Rect[]) => [number, number][] {
   const covers = new Map<Rect[], Cover | null>();
   // One [x, y] per tile for all the answers: many big rooms on top of each other name the same tiles over and over.
@@ -102,9 +118,13 @@ function overlapFinder(w: number, h: number): (a: Rect[], b: Rect[]) => [number,
     }
     return c;
   };
+  let left = MAX_SHARED_TILES;
   return (a, b) => {
     const ca = cover(a), cb = cover(b);
-    return ca && cb ? sharedTiles(ca, cb, tile) : sharedTilesAnywhere(a, b);
+    if (ca && cb && left === 0) return oneSharedTile(ca, cb, tile);
+    const shared = (ca && cb ? sharedTiles(ca, cb, tile) : sharedTilesAnywhere(a, b)).slice(0, Math.max(1, left));
+    left = Math.max(0, left - shared.length);
+    return shared;
   };
 }
 
