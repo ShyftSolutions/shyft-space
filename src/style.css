@@ -971,6 +971,8 @@ body.building #pointingCue { display: none; }
 /* Above the map, the people list and the chat; the side panels (--z-side), the notices and the character screen stay above it. The bar, the view switch and the
    small map are never under it (src/pointing/layout.ts). The call panel keeps its own layer: the board is placed below it and never overlaps it. */
 #pointingBoard { z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+/* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable; the closed log is not raised, so it stays under the board. */
+:root:has(#pointingBoard:not([hidden])) #chat[data-open="true"] { z-index: var(--z-side); }
 #pointingBoard .pbHead { display: flex; align-items: center; gap: 12px; flex: none; }
 #pointingBoard .pbTitle { margin: 0; font: 800 16px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pointingBoard .pbState { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

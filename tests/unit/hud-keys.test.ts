@@ -255,6 +255,7 @@ describe('FC1.4: Esc with the board open closes the side panel before the board'
     expect(fn).not.toMatch(/adminPanel|statusPanel|\.click\(\)/);
   });
   it('the board\'s Esc runs it first and closes the board only when no panel closed', () => {
-    expect(main).toMatch(/!\(e\.key === 'Escape' && closeTopRightPanel\(\)\)\) pointingBoard\.escape\(\)/);
+    // An opened chat goes before both (src/pointing/cover.ts boardEscapeStep).
+    expect(main).toMatch(/step !== 'panel' \|\| !closeTopRightPanel\(\)\) pointingBoard\.escape\(\)/);
   });
 });
