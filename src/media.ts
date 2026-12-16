@@ -456,8 +456,9 @@ export class MeshTransport implements MediaTransport {
    */
   private voiceDiffers(peer: Peer): boolean {
     if (peer.twice === undefined || this.voiceTuningOff) return false;
-    if (!hasRed(peer.pc.remoteDescription?.sdp ?? '', peer.audioTx.mid)) return false;
-    return this.wantsTwice(peer) !== peer.twice;
+    // The cheap comparison first: nearly always it settles this, and `hasRed` reads the whole description text.
+    if (this.wantsTwice(peer) === peer.twice) return false;
+    return hasRed(peer.pc.remoteDescription?.sdp ?? '', peer.audioTx.mid);
   }
 
   /** A switch offer may go only on a call that is up and idle: connected, stable, nothing being made or applied or waiting. */

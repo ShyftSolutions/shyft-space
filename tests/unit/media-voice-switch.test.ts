@@ -154,6 +154,38 @@ describe('a pod neighbour', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // A page whose messages carry no tag (built before tags): the switch works on the offers it gets, whichever side it is.
+  it.each([
+    ['the side that offers first', '2'],
+    ['the side that waits', '1'],
+  ])('the other side sends no tags (%s): walking up and leaving each give one offer, both voices end right, nothing is rebuilt', async (_name, untagged) => {
+    const h = new Harness(['2', '1'], new Set([untagged]));
+    h.setLinks('2', ['1']);
+    h.setLinks('1', ['2']);
+    setKind(h, 'ambient');
+    expect(await h.until(() => h.settled('2', '1'), 3000)).not.toBeNull();
+    await h.advance(10_000);
+    const created = stats.created;
+
+    let since = h.log.length;
+    setKind(h, 'conversation');
+    await h.advance(30_000);
+    expect(h.log.slice(since).filter((m) => m.kind === 'offer')).toHaveLength(1);
+    expect(peerOf(h, '2', '1')?.twice).toBe(true);
+    expect(peerOf(h, '1', '2')?.twice).toBe(true);
+
+    since = h.log.length;
+    setKind(h, 'ambient');
+    await h.advance(30_000);
+    expect(h.log.slice(since).filter((m) => m.kind === 'offer')).toHaveLength(1);
+    expect(peerOf(h, '2', '1')?.twice).toBe(false);
+    expect(peerOf(h, '1', '2')?.twice).toBe(false);
+    expect(h.settled('2', '1')).toBe(true);
+    expect(stats.created).toBe(created);
+    expect(stats.firstOfferRollbacks).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('the offer goes after 2 s, not before', async () => {
     const { h, A } = await pair('ambient');
     const since = h.log.length;
