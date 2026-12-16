@@ -1715,17 +1715,16 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
 }
 
 function systemLine(text: string): HTMLElement {
-  const el = Object.assign(document.createElement('div'), { className: 'sys', textContent: text });
-  appendLine(el, 'system');
-  return el;
+  return appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
 }
 
-function appendLine(el: HTMLElement, kind: ChatLineKind) {
+function appendLine(el: HTMLElement, kind: ChatLineKind): HTMLElement {
   chatLog.append(el);
   const more = chatBadgeDelta(kind, chatOpen);
   if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
+  return el;
 }
 
 // -------------------------------------------------------------------- HUD
