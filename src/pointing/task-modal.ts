@@ -69,8 +69,10 @@ const META: [string, (t: ViewTask) => string][] = [
 
 export class TaskModal {
   readonly root = el('div', 'pbModal');
-  private box = el('div', 'pbModalBox');
+  private box = el('div', 'pbModalBox pbDetails');
+  private key = el('span', 'pbModalKey');
   private heading = el('h3', 'pbModalTitle');
+  private body = el('div', 'pbModalBody');
   private msg = el('p', 'pbModalMsg');
   private meta = el('dl', 'pbMeta');
   private description = el('p', 'pbDescription');
@@ -79,7 +81,7 @@ export class TaskModal {
   private moveHint = el('p', 'pbModalHint');
   private comments = el('ul', 'pbComments');
   private commentInput = el('textarea');
-  private sendBtn = el('button', undefined, 'Add comment');
+  private sendBtn = el('button', 'pbPrimary', 'Add comment');
   private del: Confirm;
   private task: string | null = null;
   private opener: HTMLElement | null = null;
@@ -98,7 +100,9 @@ export class TaskModal {
     this.box.setAttribute('aria-modal', 'true');
     this.box.addEventListener('keydown', (e) => trapTab(this.box, e)); // Tab never leaves the details for the page behind
     const head = el('div', 'pbModalHead');
-    head.append(this.heading, button('✕', () => this.close(), 'pbClose', 'Close the details (Esc)'));
+    const headText = el('div', 'pbModalHeadText'); // the key small over the title
+    headText.append(this.key, this.heading);
+    head.append(headText, button('✕', () => this.close(), 'pbClose', 'Close the details (Esc)'));
     this.msg.setAttribute('aria-live', 'polite');
     this.tags = new TagPicker({ act: (op) => deps.client.act(op) });
     this.commentInput.maxLength = LIMITS.comment;
@@ -117,7 +121,7 @@ export class TaskModal {
     this.sendBtn.onclick = () => this.send();
     this.del = new Confirm('Delete ticket', 'Delete this ticket and its comments for everyone?', 'Delete ticket', () => {
       if (this.task !== null) deps.client.act({ op: 'deleteTask', task: this.task });
-    });
+    }, { className: 'pbDelete' });
     const section = (title: string, ...kids: HTMLElement[]) => {
       const s = el('section', 'pbModalSection');
       s.append(el('h4', undefined, title), ...kids);
@@ -127,8 +131,12 @@ export class TaskModal {
     this.endedClose.hidden = true;
     this.commentSection = section('Comments', this.comments, this.commentInput, this.sendBtn, this.endedClose);
     // Everything but the head, the message and the comment box goes away when the session has ended.
-    this.parts = [this.meta, this.description, section('Tag', this.tags.root), section('Move to', this.moveRow, this.moveHint), this.del.root];
-    this.box.append(head, this.msg, ...this.parts, this.commentSection);
+    const tagSection = section('Tag', this.tags.root);
+    const moveSection = section('Move to', this.moveRow, this.moveHint);
+    this.parts = [this.meta, this.description, tagSection, moveSection, this.del.root];
+    // The head and the message stay put; the body scrolls. Delete is last and apart from the rest.
+    this.body.append(this.meta, this.description, tagSection, moveSection, this.commentSection, this.del.root);
+    this.box.append(head, this.msg, this.body);
     this.root.append(this.box);
   }
 
@@ -213,7 +221,8 @@ export class TaskModal {
     }
     const model = this.deps.model();
     const detail = this.deps.client.detail.get(task.id);
-    setText(this.heading, `${task.key} · ${task.title}`);
+    setText(this.key, task.key);
+    setText(this.heading, task.title);
     this.box.setAttribute('aria-label', `Details of ${task.key}`);
 
     const rows: [string, string][] = META.map(([k, f]): [string, string] => [k, f(task)]);
@@ -239,6 +248,7 @@ export class TaskModal {
         ...choices.map((c) => {
           const b = button(c.label, () => this.move(c.to), c.current ? 'on' : '', 'column' in c.to ? `Move to column ${c.label}` : c.label);
           b.disabled = c.disabled;
+          if (c.current) b.setAttribute('aria-current', 'true'); // the ticket is in this column
           return b;
         }),
       );

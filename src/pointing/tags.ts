@@ -43,7 +43,7 @@ export class TagPicker {
   private name = el('input');
   private swatches = new Map<TagColor, HTMLButtonElement>();
   private color: TagColor = TAG_COLORS[0];
-  private add = el('button', undefined, 'Add tag');
+  private add = el('button', 'pbTagAdd', 'Add tag');
   private task: string | null = null;
 
   constructor(private deps: TagPickerDeps) {

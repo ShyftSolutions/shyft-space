@@ -32,6 +32,7 @@
   --green: #40ba44;
   --red: #e5534b;
   --red-fill: #c13c35;
+  --red-soft: #ee6a62; /* quiet red text on --raise (5.3:1; --red is 4.4:1 there) */
   /* The ticket tag colours of the Pointing board (a tag's colour name is data; the shade is ours). Dark text sits on every one of them. */
   --tag-yellow: #e6bf45;
   --tag-green: #5fbf7f;
@@ -1062,7 +1063,7 @@ body.building #pointingCue { display: none; }
 #pointingBoard .tagc-orange { background: var(--tag-orange); }
 #pointingBoard .tagc-pink { background: var(--tag-pink); }
 #pointingBoard .tagc-cyan { background: var(--tag-cyan); }
-/* The ticket's details sit over the board; the board behind them is inert. */
+/* The ticket's details (and the import preview) sit over the board; the board behind them is inert. */
 #pointingBoard .pbModal { position: absolute; inset: 0; z-index: var(--z-side); display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0, 0, 0, 0.6); }
 #pointingBoard .pbModalBox { box-sizing: border-box; width: min(680px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); }
 #pointingBoard .pbModalBox:focus { outline: none; }
@@ -1073,30 +1074,58 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbModalHint { margin: 0; font-size: 12px; color: var(--muted); }
 #pointingBoard .pbModalSection { display: flex; flex-direction: column; gap: 6px; }
 #pointingBoard .pbModalSection h4 { margin: 0; font: 800 12px/1.2 var(--font); color: var(--muted); text-transform: uppercase; }
+#pointingBoard .pbModalBox > button, #pointingBoard .pbModalSection > button { align-self: flex-start; }
+/* The details: the head and the message stay in view, the body scrolls inside (the import preview keeps the plain box above). */
+#pointingBoard .pbDetails { overflow: hidden; gap: 0; padding: 0; }
+#pointingBoard .pbDetails .pbModalHead { flex: none; padding: 16px 16px 12px 20px; border-bottom: 1px solid var(--line); }
+#pointingBoard .pbModalHeadText { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#pointingBoard .pbModalKey { font: 700 12px/1.2 var(--font); color: var(--muted); overflow-wrap: anywhere; }
+#pointingBoard .pbDetails .pbModalTitle { font: 800 18px/1.3 var(--font); }
+#pointingBoard .pbDetails .pbModalHead .pbClose { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+#pointingBoard .pbDetails .pbModalMsg { flex: none; padding: 8px 20px 0; }
+#pointingBoard .pbModalBody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 20px; }
+#pointingBoard .pbModalBody > * { flex: none; }
+#pointingBoard .pbDetails .pbModalHint { font-size: 13px; }
+#pointingBoard .pbDetails .pbModalSection { gap: 8px; }
+#pointingBoard .pbDetails .pbModalSection h4 { font: 700 11px/1.2 var(--font); letter-spacing: 0.06em; }
 #pointingBoard .pbMeta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
 #pointingBoard .pbMeta dt { color: var(--muted); }
 #pointingBoard .pbMeta dd { margin: 0; overflow-wrap: anywhere; }
-#pointingBoard .pbDescription { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
-#pointingBoard .pbDescription.muted { color: var(--muted); }
-#pointingBoard .pbMoveRow, #pointingBoard .pbTagList { display: flex; flex-wrap: wrap; gap: 6px; }
-#pointingBoard .pbMoveRow button { font-size: 12px; padding: 3px 10px; }
+#pointingBoard .pbDescription { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+#pointingBoard .pbDescription.muted { color: var(--muted); font-size: 13px; }
+#pointingBoard .pbMoveRow, #pointingBoard .pbTagList { display: flex; flex-wrap: wrap; gap: 8px; }
+#pointingBoard .pbMoveRow button { font-size: 13px; padding: 5px 14px; min-height: 32px; }
+/* A button in the details has a shape at rest (a lighter fill than the box and a border), also when it is off (the board-wide 0.45 fade is undone here, so the shape stays). The rest rule has zero specificity, so the tag colours, the swatches, the primary and the red buttons keep their own. */
+:where(#pointingBoard .pbModalBox) button { background: var(--raise2); border: 1px solid rgba(255, 255, 255, 0.16); }
+:where(#pointingBoard .pbModalBox) button:hover:not(:disabled) { background-image: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)); border-color: rgba(255, 255, 255, 0.28); }
+#pointingBoard .pbModalBox button:disabled { opacity: 1; color: var(--muted); cursor: default; }
+/* The column the ticket is in: the accent ring and colour (kept at full strength although the button is off), and aria-current for a screen reader. */
+#pointingBoard .pbMoveRow button.on { color: var(--accent-soft); border-color: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+#pointingBoard .pbMoveRow button.on:disabled { opacity: 1; color: var(--accent-soft); }
+#pointingBoard .pbTags { display: flex; flex-direction: column; gap: 14px; }
+#pointingBoard .pbTagList { padding: 3px; margin: -3px; } /* room for the picked tag's ring */
 #pointingBoard .pbTagItem { display: inline-flex; align-items: center; gap: 4px; }
-#pointingBoard .pbTagPick { font-size: 12px; padding: 2px 10px; border-radius: var(--radius-pill); color: var(--ink); opacity: 0.55; }
+#pointingBoard .pbTagPick { font-size: 12px; padding: 2px 12px; border-color: transparent; border-radius: var(--radius-pill); color: var(--ink); opacity: 0.8; }
 #pointingBoard .pbTagPick[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--text); }
-#pointingBoard .pbTagForm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#pointingBoard .pbTagForm input { width: 150px; }
-#pointingBoard .pbTagForm button[type="submit"] { font-size: 12px; padding: 3px 10px; }
-#pointingBoard .pbSwatches { display: inline-flex; gap: 4px; }
-#pointingBoard .pbSwatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+#pointingBoard .pbTagForm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#pointingBoard .pbTagForm input { flex: 1 1 140px; max-width: 220px; min-width: 0; }
+#pointingBoard .pbTagAdd { font-size: 13px; padding: 5px 14px; }
+#pointingBoard .pbSwatches { display: inline-flex; gap: 6px; }
+#pointingBoard .pbSwatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 #pointingBoard .pbSwatch[aria-pressed="true"] { border-color: var(--text); }
-#pointingBoard .pbComments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
-#pointingBoard .pbComment { padding: 4px 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); font-size: 13px; }
+#pointingBoard .pbComments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+#pointingBoard .pbComment { padding: 6px 10px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); font-size: 13px; }
 #pointingBoard .pbCommentWho { font-size: 11px; color: var(--muted); }
 #pointingBoard .pbCommentWho b { color: var(--text); }
 #pointingBoard .pbCommentText { white-space: pre-wrap; overflow-wrap: anywhere; }
-#pointingBoard .pbModalBox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 8px; }
+#pointingBoard .pbModalBox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
 #pointingBoard .pbModalBox textarea:focus { border-color: var(--accent-soft); }
-#pointingBoard .pbModalBox > button, #pointingBoard .pbModalSection > button { align-self: flex-start; }
+#pointingBoard .pbModalSection > .pbPrimary { align-self: flex-end; padding: 6px 16px; }
+#pointingBoard .pbModalSection > .pbPrimary:disabled { opacity: 0.5; color: #fff; }
+/* Delete ticket: last, apart from the rest, a quiet red; its confirm step (the question, the red button, Cancel) stays in the same place. */
+#pointingBoard .pbModalBody > .pbConfirm { align-self: stretch; padding-top: 16px; border-top: 1px solid var(--line); }
+#pointingBoard .pbDelete { align-self: flex-start; background: transparent; border-color: rgba(229, 83, 75, 0.55); color: var(--red-soft); }
+#pointingBoard .pbDelete:hover:not(:disabled) { background-image: linear-gradient(rgba(229, 83, 75, 0.14), rgba(229, 83, 75, 0.14)); border-color: var(--red-soft); }
 #callPanel .stageFold { flex-basis: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; font: 800 12px/1.4 var(--font); }
 /* Import preview (the host's CSV) */
 #pointingBoard .pbImport { width: min(720px, 100%); }
