@@ -105,7 +105,7 @@ export function podAt(x: number, y: number): DeskPod | null {
   return DESK_PODS.find((p) => p.rects.some((r) => inRect(tx, ty, r))) ?? null;
 }
 
-/** Throws a descriptive error if the office data is inconsistent. Run at server start. */
+/** Throws a descriptive error if the office data is inconsistent. Run at server start, which logs it and goes on. */
 export function validateOffice(pods: DeskPod[] = DESK_PODS, areas: Area[] = AREAS, desks: Desk[] = DESKS) {
   for (const p of pods) {
     if (p.name.length > DESK_NAME_MAX) throw new Error(`Desk pod ${p.id}: name is longer than ${DESK_NAME_MAX} characters`);

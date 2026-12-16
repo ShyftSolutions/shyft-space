@@ -159,7 +159,7 @@ function requireBuilder(ctx: ApiContext, who: ApiCaller) {
 
 /** A layout made consistent: what lost its item, desk or wall is gone, and what is over the limits. */
 const tidy = (layout: Layout, catalog: Catalog): Layout =>
-  normalizeLayout(layout, catalog, { hasVersion: (kind, v) => itemAt(kind, v, catalog)?.version === v }).layout;
+  normalizeLayout(layout, catalog, { hasVersion: (kind, v) => catalog.get(kind)?.version !== v && itemAt(kind, v, catalog)?.version === v }).layout;
 
 const counts = (r: Revision) => ({ objects: r.layout.objects.length, rooms: r.layout.rooms.length, pods: r.layout.pods.length });
 
