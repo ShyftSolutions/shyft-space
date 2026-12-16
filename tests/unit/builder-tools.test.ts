@@ -250,9 +250,47 @@ describe('an edit never leaves an item on a desk that is gone', () => {
     expect(problems(r.layout)).toEqual([]);
     const lampKind = l.objects.find((o) => o.id === lamp)!;
     const name = currentCatalog().get(lampKind.kind)!.name;
-    expect(r.cut).toContain(`${name} at ${lampKind.x},${lampKind.y}`);
+    expect(lampKind.on).toBe(desk.id);
+    expect(r.cut).toContain(`${name} on the desk at ${desk.x},${desk.y}`);
     expect(r.cut.some((c) => c.startsWith('Desk at'))).toBe(true);
-    expect(new Set(r.cut).size).toBe(r.cut.length);
+    // One entry for every object that went (the lamp included, once), and only the lamp is named by its desk.
+    expect(r.cut.filter((c) => c.includes(' on the '))).toHaveLength(1);
+    expect(r.cut.filter((c) => !c.endsWith('(part of it)'))).toHaveLength(l.objects.length - r.layout.objects.length);
+  });
+
+  describe('the question before shrinking names a desk item by its desk', () => {
+    const lampKind = [...currentCatalog().values()].find((i) => i.kind === 'deskitem')!;
+    const desk = (id: string, x: number, y: number) => ({ id, kind: 'desk', x, y, rot: 0 as const });
+    /** An office with a desk (3 wide) at each place, and a lamp on each desk at the given point, as placed in the builder. */
+    const office = (desks: [string, number, number][], lamps: [number, number][]) => {
+      let l = emptyLayout(30, 20);
+      for (const [id, x, y] of desks) l = withObject(l, desk(id, x, y));
+      for (const [wx, wy] of lamps) {
+        const r = placeDeskItem(l, lampKind.id, wx, wy, 0);
+        if (!r.ok) throw new Error(r.error);
+        l = r.layout;
+      }
+      return l;
+    };
+
+    it('two lamps on one desk give two entries, each with the desk\u2019s own place and none at 0,0', () => {
+      const l = office([['d1', 20, 5]], [[20.5, 5.5], [21.5, 5.5]]);
+      expect(l.objects.filter((o) => o.on === 'd1')).toHaveLength(2);
+      const r = resize(l, 20, 20);
+      const lamps = r.cut.filter((c) => !c.startsWith('Desk at'));
+      expect(lamps).toEqual([`${lampKind.name} on the desk at 20,5`, `${lampKind.name} on the desk at 20,5`]);
+      expect(r.cut.filter((c) => c.startsWith('Desk at'))).toEqual(['Desk at 20,5']);
+      expect(r.cut.some((c) => c.includes('0,0'))).toBe(false);
+      expect(r.cut).toHaveLength(3);
+    });
+
+    it('lamps on two desks name each its own desk', () => {
+      const l = office([['d1', 20, 5], ['d2', 20, 12]], [[20.5, 5.5], [20.5, 12.5]]);
+      const r = resize(l, 20, 20);
+      expect(r.cut.filter((c) => c.includes(' on the ')).sort()).toEqual([`${lampKind.name} on the desk at 20,12`, `${lampKind.name} on the desk at 20,5`].sort());
+      expect(r.cut.some((c) => c.includes('0,0'))).toBe(false);
+      expect(r.cut).toHaveLength(4);
+    });
   });
 
   it('making the office bigger keeps the lamp and cuts nothing', () => {

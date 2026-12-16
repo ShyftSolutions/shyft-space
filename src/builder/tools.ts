@@ -437,8 +437,16 @@ export function resize(l: Layout, w: number, h: number, catalog: Catalog = curre
   const layout = tidy(compactPaints(c), catalog);
   const kept = new Set(layout.objects.map((o) => o.id));
   for (const o of c.objects) {
-    const text = `${catalog.get(o.kind)?.name ?? o.kind} at ${o.x},${o.y}`;
-    if (!kept.has(o.id) && !cut.includes(text)) cut.push(text);
+    if (kept.has(o.id)) continue;
+    const name = catalog.get(o.kind)?.name ?? o.kind;
+    // A desk item is stored at 0,0, so it is named by its desk (looked up before the cut), or two lamps on two desks would read as one.
+    const host = o.on ? l.objects.find((q) => q.id === o.on) : undefined;
+    if (!host) {
+      cut.push(`${name} at ${o.x},${o.y}`);
+      continue;
+    }
+    const hostName = catalog.get(host.kind)?.name ?? host.kind;
+    cut.push(`${name} on the ${host.kind.startsWith('item:') ? hostName : hostName.toLowerCase()} at ${host.x},${host.y}`);
   }
   return { layout, cut };
 }
