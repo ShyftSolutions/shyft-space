@@ -340,7 +340,9 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
   with Shyft", that goes to the company sign-in page. Back from there they go on to the join card; the big character card
   never shows first. The same card, with its own words, comes back when a sign-in was cancelled or did not work ("Try
   again"), after signing out, and when the provider cannot be reached (pressing Sign in then leads back to the card with
-  "Sign-in is unavailable, try again in a minute", not to a bare page). After a restart or a lost connection the page
+  "Sign-in is unavailable, try again in a minute", not to a bare page). Someone the provider itself refuses, for example
+  because they are not in the group that may use the office, sees the provider's own page and does not come back to the
+  card by themselves. After a restart or a lost connection the page
   reconnects; the card shows only when the office says the person is no longer signed in.
 - **Who you are.** Your member id is your company account's id, so your desk and your look follow you to any browser.
   The name others see starts as your account name; you can change it on the join card. A page can no longer choose its
@@ -362,10 +364,11 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
   switched on still count for whoever signs in first on that device.)
 - **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (the notice
   above shows instead, and the page asks once the call ends: quietly back in if the person signed in again, else the
-  card). Until then someone whose account is disabled stays until their page reconnects. To remove
-  someone now, disable their account at the provider, then restart the office: every page must sign in again (a release
-  does the same). Signed-out sign-ins are remembered in memory only, so after a restart a copied cookie works again until
-  its 12 hours end.
+  card). Disabling an account at the provider stops new sign-ins only: a page that is open stays in, and it can reconnect,
+  also after a restart or a release, until 12 hours after the person signed in. To remove someone now, disable their
+  account at the provider, change `SESSION_SECRET`, then restart the office: every page must sign in again, which the
+  others can and the removed person cannot. Signed-out sign-ins are remembered in memory only, so after a restart a copied
+  cookie works again until its 12 hours end.
 - **Limits.** The sign-in routes allow 120 requests a minute per address.
 - **Starting fresh.** Ids change when sign-in is switched on, so desks claimed before belong to the old browser ids. Use a
   fresh data volume when you switch it on.

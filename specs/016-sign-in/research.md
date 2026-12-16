@@ -58,4 +58,4 @@ Differences on purpose: no guests while sign-in is on (ruling), admin stays a ke
 | Provider down at office start | Discovery is lazy and retried; the office starts |
 | A failed exchange hard to diagnose | The line carries the library's fixed code and the provider's plain error word, never a message or description |
 | The image never loaded the library | `npm run docker:smoke` starts it with sign-in on |
-| Removed colleague stays in | Disable the account and restart the office; the one-day rule bounds the rest |
+| Removed colleague stays in | Disable the account, change `SESSION_SECRET` and restart the office (a restart alone keeps every sign-in); the one-day rule bounds the rest |
