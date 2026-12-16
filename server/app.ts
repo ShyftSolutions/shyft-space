@@ -216,6 +216,8 @@ const PER_SECOND = {
   /** Every message type without a line of its own. */
   other: { count: 20 },
 } satisfies Record<string, Limit>;
+/** The answer to a chat line from a connection whose place is not known yet (see `Conn.arrived`). */
+const NOT_ARRIVED = 'Still connecting. Send that again in a moment.';
 /** Most chat lines from one connection in a minute. */
 const CHAT_PER_MINUTE: Limit = { count: 60 };
 
@@ -292,6 +294,13 @@ interface Conn {
   allowance: Allowance;
   /** Whether the connection has made its first real move: that one is a placement (a reconnect keeps its spot). */
   placed: boolean;
+  /**
+   * Whether the server knows where this person is: it has accepted a first place from this connection, or put them
+   * somewhere itself for a match. Until then they stand where the server put a newcomer, which need not be where their
+   * page shows them, so they are in no call and their chat lines are refused: a line typed inside a private room must not
+   * be read from the spawn point by the whole office.
+   */
+  arrived: boolean;
   /** Places the server has just sent this person to (desk walk, ring): the browser's move there is a placement. */
   sentTo: { x: number; y: number; until: number }[];
   /** The status the member set (or Available). Automatic rules never change it; `p.status` is what everyone sees. */
@@ -601,13 +610,19 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     stopping: () => draining,
   };
   const shares = new ShareRegistry();
-  const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {
+  const links = new LinkEngine(() => [...conns.values()].filter((c) => c.arrived).map((c) => c.p), sendTo, {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
     coalesceMs: opts.linkCoalesceMs ?? 50,
     dwellMs: opts.linkDwellMs ?? LINK_DWELL_MS,
     now: opts.linkNow,
   });
+  /** The person's place is known from now on (`Conn.arrived`): they can be linked, and are always told their first links. */
+  const arrive = (c: Conn) => {
+    if (c.arrived) return;
+    c.arrived = true;
+    links.welcome(c.p.id);
+  };
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
     const p = byId.get(id)?.p;
@@ -694,6 +709,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     teleport: (id, x, y, a, back) => {
       const c = byId.get(id);
       if (!c) return;
+      arrive(c);
       c.p.x = x;
       c.p.y = y;
       c.p.a = a;
@@ -1007,6 +1023,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         moveFrom: { x: p.x, y: p.y, at: Date.now() },
         allowance: freshAllowance(p.x, p.y, Date.now()),
         placed: false,
+        arrived: false,
         sentTo: [],
         chosen: { kind: 'available' },
         autoMeeting: true,
@@ -1121,6 +1138,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const before = areaAt(me.x, me.y)?.id ?? null;
       const deskBefore = deskAt(me.x, me.y)?.id ?? null;
       if (moved) conn.placed = true;
+      // A message that names no place leaves the person where the server had them: it does not say where they are.
+      if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) arrive(conn);
       if (allowance) {
         conn.allowance = allowance;
         conn.sentTo = conn.sentTo.filter((s) => Math.hypot(nx - s.x, ny - s.y) > 0.01);
@@ -1298,6 +1317,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!perMinute.take(`chat:${me.memberId}`, CHAT_PER_MINUTE)) return;
       const text = String(msg.text ?? '').trim().slice(0, 300);
       if (!text) return;
+      // Refused, not kept for later: the page chose who should read it before it knew of any conversation.
+      if (!conn.arrived) return void send(ws, { t: 'notify', kind: 'error', text: NOT_ARRIVED });
       // Chat follows where the sender stands, not who they are talking to: someone alone in a
       // meeting room still chats inside the room and never to the office. Nothing is stored, so
       // people who join later never see earlier messages.

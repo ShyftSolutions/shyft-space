@@ -143,6 +143,23 @@ export async function connectClient(
   return client;
 }
 
+/** The answer to a knock that makes no sense; `handled` uses it as a receipt. */
+const NO_KNOCK = 'You cannot knock there.';
+
+/**
+ * Resolves once the server has handled everything `c` sent before, and everything the server had sent `c` until then has
+ * arrived: for tests that nothing came, without waiting for a time. Each connection's messages are handled and delivered in
+ * order, so after `await handled(a); await handled(b)`, b has whatever a's earlier messages made the server send b.
+ */
+export async function handled(c: TestClient): Promise<void> {
+  c.send({ t: 'knock', areaId: '' });
+  await c.next('notify', (m) => m.text === NO_KNOCK);
+}
+
+/** The error sentences this client was sent, without the receipts of `handled`. */
+export const errorsOf = (c: TestClient): string[] =>
+  c.all('notify').filter((m) => m.kind === 'error' && m.text !== NO_KNOCK).map((m) => m.text ?? '');
+
 /** Writes a valid 64x64 avatar sheet (and an optional sidecar) into `dir`. */
 export function writeTestSheet(dir: string, id: string, layer = 'full') {
   const png = new PNG({ width: 64, height: 64 });
