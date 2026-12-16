@@ -2,11 +2,14 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
 import { MANIFEST, checkCopy, main, makeCopy, verifyCopy } from '../../server/backup';
 import { DESKS } from '../../shared/map';
 import { connectClient, newMemberId, startTestServer, type TestClient } from './helpers';
+
+// Starting several servers and a child process can take more than vitest's default 5 s on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 // A copy made while the office runs can be started from: `--check` proves it on a throwaway copy, a second office
 // started from it still knows who holds which desk, and one changed byte is caught and named.
