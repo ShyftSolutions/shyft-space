@@ -479,15 +479,16 @@ export class Builder {
   private async loadHistory() {
     this.rowsFailed = false; // opening the tab again shows "Loading…" until the answer comes
     const r = await api('/api/layout/history');
-    if (r.status === 0) {
-      // No answer: an empty list would say nothing was published. With no list yet, the list's place says so; an older list stays, and the message says it.
+    if (r.status !== 200) {
+      // Any answer but a list (none, or a refusal after a restart) is a failure: an empty list would say nothing was published.
+      // With no list yet, the list's place says so; an older list stays, and the message says it.
       if (this.rows === null) {
         this.rowsFailed = true;
         return this.emit();
       }
       return this.tell(HISTORY_FAILED);
     }
-    this.rows = r.status === 200 ? r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects })) : [];
+    this.rows = r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects }));
     this.emit();
   }
 

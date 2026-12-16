@@ -239,11 +239,17 @@ describe('Builder when a request gets no answer', () => {
     expect(historyNote({ history: old as never, historyFailed: false })).toBeNull();
   });
 
-  it('history list: a real failure answer still gives an empty list', async () => {
+  it.each([401, 500, 503])('history list: an answer %i is a failure too, never an empty list', async (status) => {
     const f = make();
-    fetchBy({ 'GET /api/layout/history': answers(500) });
+    fetchBy({ 'GET /api/layout/history': answers(status) });
     await run(f, 'loadHistory');
-    expect(f.rows).toEqual([]);
+    expect(f.rows).toBeNull();
+    expect(f.rowsFailed).toBe(true);
+    const old = [{ rev: 2, by: 'Ana', at: 5, objects: 3 }];
+    const g = make({ rows: old });
+    await run(g, 'loadHistory');
+    expect(g.rows).toBe(old);
+    expect(g.said).toEqual([HISTORY_FAILED]);
   });
 
   it.each([401, 404, 500, 503])('enter: an answer %i is not "no draft": build mode does not open on the plain office', async (status) => {
