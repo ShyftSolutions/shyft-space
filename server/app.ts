@@ -1109,10 +1109,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's are
       // ignored. Behind a portal the name is always the account's.
       const identity = socketIds.get(ws);
-      const typed = String(msg.name ?? '').trim().slice(0, 24);
       const p: PlayerState = {
         id: String(nextId++),
-        name: identity ? (!portal && typed) || cleanName(identity.name) : cleanName(msg.name),
+        name: cleanName(portal ? '' : msg.name, identity && cleanName(identity.name)),
         look,
         // Members without a valid id are guests for this session and cannot claim desks.
         memberId: identity ? identity.memberId : isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
