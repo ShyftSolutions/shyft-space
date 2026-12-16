@@ -1,7 +1,6 @@
 import './style.css';
 import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
 import { walkRules, type WalkContext } from '../shared/path';
-import { gainFor } from '../shared/proximity';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
   AvatarChoice, ChatScope, ClientMsg, ConversationInfo, ItemInfo, Link, PlayerState, PlayerStatus, ServerMsg, ViewMode,
@@ -32,6 +31,7 @@ import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, wh
 import { Raycaster, type Fx3D } from './render3d';
 import { defaultZoom, rescale, stepZoom } from './scale';
 import { handleSocialNotify, initStatus, refreshStatusUi, statusPrefs } from './status';
+import { applyVoiceVolumes } from './voice-volume';
 import { MOVING_SPEED, SEND_GAP_MS, createMotion, pushSample, sampleAt, shownTime, steadyClock, type MotionOut } from './remote-motion';
 import type { Player } from './types';
 import { statusBadge } from './status-badge';
@@ -1467,6 +1467,7 @@ function onMessage(msg: ServerMsg) {
       p.ty = msg.y;
       p.ta = msg.a;
       pushSample((p.samples ??= createMotion()), performance.now(), msg.x, msg.y, msg.a, msg.moving);
+      if (links.some((l) => l.peer === msg.id)) updateVoiceVolumes();
       if (p.mode !== msg.mode) {
         p.mode = msg.mode;
         renderPeople();
@@ -1488,6 +1489,7 @@ function onMessage(msg: ServerMsg) {
       if (conversation && !wasTalking) void warnIfDevicesBlocked();
       convFull = !!msg.full;
       media.setLinks(links, me.id);
+      updateVoiceVolumes();
       media.setVideoAllowed(!conversation?.video || conversation.video.includes(me.id));
       updateChatScope();
       syncInk();
@@ -1605,6 +1607,7 @@ function onMessage(msg: ServerMsg) {
       stopWalk('correct');
       me.x = msg.x;
       me.y = msg.y;
+      updateVoiceVolumes();
       blocked(msg.reason, msg.areaId, msg.deskId);
       sendState(true);
       break;
@@ -1613,6 +1616,7 @@ function onMessage(msg: ServerMsg) {
       stopWalk('teleport');
       me.x = msg.x;
       me.y = msg.y;
+      updateVoiceVolumes();
       if (msg.reason === 'arena') {
         if (msg.back) {
           // Back from a match: the way we stood before, in the view we were in.
@@ -1996,10 +2000,19 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
 
 // ------------------------------------------------------------- game loop
 
+/**
+ * Sets how loud each linked person is. Also called when links, their places or mine change, because a hidden tab or
+ * build mode draws no frames and a call must not stay silent (or too loud) until the next one.
+ */
+function updateVoiceVolumes() {
+  applyVoiceVolumes(links, me, others, (peer, gain) => media.setGain(peer, gain));
+}
+
 function update(dt: number) {
   if (builder.active) {
     builder.update(dt, keys);
     updateOthers(dt);
+    updateVoiceVolumes();
     return;
   }
   const run = held('ShiftLeft', 'ShiftRight') ? RUN_MULT : 1;
@@ -2060,10 +2073,7 @@ function update(dt: number) {
 
   updateOthers(dt);
 
-  for (const l of links) {
-    const p = others.get(l.peer);
-    if (p) media.setGain(l.peer, gainFor(l.kind, l.context, Math.hypot(p.x - me.x, p.y - me.y)));
-  }
+  updateVoiceVolumes();
 
   sendState();
 }
