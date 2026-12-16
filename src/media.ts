@@ -3,8 +3,9 @@ import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
 import { CallTimings, formatMicGrant, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
 import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type AcceptVerdict, type CallSignal, type IncomingSignal } from './call-retry';
-import { sendsCamera, sendsScreen } from './send-rules';
+import { sendsCamera, sendsScreen, voiceTwice } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
+import { tuneVoice } from './voice-sdp';
 
 /**
  * Everything about live audio/video between linked people. The rest of the client only
@@ -96,7 +97,7 @@ interface Peer {
   legacy: boolean;
   /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
   answering: boolean;
-  /** The answer to my own offer is being applied (the signaling state is still `have-local-offer`). */
+  /** The answer to my own offer is being applied, a second try included (the signaling state is still `have-local-offer`). */
   answerPending: boolean;
   /** Restarts and rebuilds tried for this link so far; carried over a rebuild, reset when the call connects. */
   attempt: number;
@@ -125,6 +126,8 @@ interface Peer {
   waiting: Waiting[];
   /** A message is being applied, so the next one waits. */
   stepping: boolean;
+  /** Whether my voice was last asked to go twice, whether or not the other side can take it so; unset until it was asked. */
+  twice?: boolean;
   audioTx: RTCRtpTransceiver;
   videoTx: RTCRtpTransceiver;
   /** Screen slots, added after voice and camera on both sides. A share is a `replaceTrack` on them, never a renegotiation. */
@@ -254,6 +257,8 @@ export class MeshTransport implements MediaTransport {
   /** Connections the watchdog wants rebuilt, released a few a second so a big room does not re-offer to everyone at once. */
   private rebuilds = new RebuildQueue();
   private drainTimer?: number;
+  /** This browser refused a description with my voice settings in it but took the original: from then on none is changed. */
+  private voiceTuningOff = false;
   /** Connect steps per linked person. Kept here, not on `Peer`, so a rebuilt connection does not lose them. */
   private timings = new CallTimings();
   /** The one timer that brings the "Connecting…" text up, and the time (on `performance.now()`) it is set for. */
@@ -379,7 +384,7 @@ export class MeshTransport implements MediaTransport {
         const isAnswer = description.type === 'answer';
         if (isAnswer) peer.answerPending = true;
         try {
-          await pc.setRemoteDescription(description);
+          await this.applyDescription(peer, description);
         } finally {
           if (isAnswer) peer.answerPending = false;
         }
@@ -399,6 +404,34 @@ export class MeshTransport implements MediaTransport {
       // A connection that was replaced meanwhile fails its pending steps; that is not worth a warning.
       if (this.peers.get(peer.id) === peer) console.warn('call setup failed with', peer.id, err);
     }
+  }
+
+  /**
+   * Gives the browser a received description, changed so that my voice costs almost nothing in silence and goes twice in a
+   * small group (`tuneVoice`). Before my slot has a number (a first offer) there is nothing to change. If the browser refuses
+   * the changed text, the original is applied instead, so the call connects as it would without any of this.
+   */
+  private async applyDescription(peer: Peer, description: RTCSessionDescriptionInit) {
+    const pc = peer.pc;
+    const mid = peer.audioTx.mid;
+    if (this.voiceTuningOff || mid === null) return pc.setRemoteDescription(description);
+    const people = 1 + [...this.kinds.values()].filter((k) => k === 'conversation').length;
+    const twice = voiceTwice(this.kinds.get(peer.id), people);
+    const sdp = description.sdp && tuneVoice(description.sdp, mid, { twice });
+    if (sdp === description.sdp) {
+      await pc.setRemoteDescription(description);
+    } else {
+      try {
+        await pc.setRemoteDescription({ ...description, sdp });
+      } catch (err) {
+        if (this.peers.get(peer.id) !== peer) throw err;
+        await pc.setRemoteDescription(description);
+        // Only now is it known that the change was the problem: an ordinary failure fails the original too.
+        this.voiceTuningOff = true;
+        return;
+      }
+    }
+    peer.twice = twice;
   }
 
   async setLocal(state: { mic: boolean; cam: boolean }) {

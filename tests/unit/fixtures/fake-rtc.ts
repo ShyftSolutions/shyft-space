@@ -29,6 +29,9 @@
  *   order they were made. `onnegotiationneeded` waits until the chain is empty. `FakePc.hold` makes one take longer, or for ever.
  * - Slots have a `mid` once an offer named them (ours get the numbers after the ones in use). A rolled back offer takes the
  *   mids it gave away again.
+ * - With `FakePc.text` set (`realText`), a real browser's description follows the fake line, with as many sections as the call
+ *   has slots, so code that edits a description has something to edit. `FakePc.refuse` makes a browser say no to a description
+ *   once it gets to it: the call fails and the state stays what it was.
  * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
  *
  * - Media mode (`installFakeRtc({ media: true })`, off by default): remote tracks start muted, as in a browser, the voice slot
@@ -43,6 +46,7 @@
 import { vi } from 'vitest';
 import type { Link } from '../../../shared/protocol';
 import { MeshTransport } from '../../../src/media';
+import { eightAnswerFromA, eightOfferFromB, fourAnswerFromB, fourOfferFromA } from './voice-sdp';
 
 export interface Desc {
   type: 'offer' | 'answer';
@@ -58,9 +62,15 @@ export interface RtcStats {
 }
 
 function parseSdp(sdp: string): { pc: number; creds: number } {
-  const m = /^fake:(\d+):(\d+)$/.exec(sdp);
+  const m = /^fake:(\d+):(\d+)(?:\r\n|$)/.exec(sdp);
   if (!m) throw new Error(`bad fake sdp ${sdp}`);
   return { pc: Number(m[1]), creds: Number(m[2]) };
+}
+
+/** What Chromium writes for this kind of description with this many sections; for `FakePc.text`. */
+export function realText(type: Desc['type'], sections: number): string {
+  if (sections <= 4) return type === 'offer' ? fourOfferFromA : fourAnswerFromB;
+  return type === 'offer' ? eightOfferFromB : eightAnswerFromA;
 }
 
 function invalidState(msg: string): Error {
@@ -206,6 +216,10 @@ export class FakePc {
   static net = new FakeNet();
   /** A call waits for this promise (if any) when its turn comes; one that never settles is a call the browser never finishes. */
   static hold: ((pc: FakePc, call: PcCall) => Promise<void> | undefined) | null = null;
+  /** The text that follows the fake line of every description made, if any. */
+  static text: ((type: Desc['type'], sections: number) => string) | null = null;
+  /** Remote descriptions the browser says no to. */
+  static refuse: ((d: Desc, pc: FakePc) => boolean) | null = null;
   /** Media mode (see `installFakeRtc`). */
   static media = false;
   /** Media mode: how long after a connection is `connected` its muted remote tracks unmute. */
@@ -345,14 +359,14 @@ export class FakePc {
       }
       this.offeredSlots = this.transceivers.filter((t) => t.mid === null);
       for (const t of this.offeredSlots) t.mid = String(this.sections++);
-      this.localDescription = { type: 'offer', sdp: this.sdp() };
+      this.localDescription = { type: 'offer', sdp: this.sdp('offer') };
       this.signalingState = 'have-local-offer';
     } else if (this.signalingState === 'have-remote-offer') {
       if (this.remoteRestarted) {
         this.creds++;
         this.remoteRestarted = false;
       }
-      this.localDescription = { type: 'answer', sdp: this.sdp() };
+      this.localDescription = { type: 'answer', sdp: this.sdp('answer') };
       this.signalingState = 'stable';
       if (!this.ownSlotsNegotiated) this.needsNegotiation = true;
     } else {
@@ -376,6 +390,11 @@ export class FakePc {
     await Promise.resolve();
     if (d.type === 'answer' && FakePc.answerDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.answerDelayMs));
     if (this.closed) throw invalidState('closed');
+    if (FakePc.refuse?.(d, this)) {
+      const e = new Error('description refused');
+      e.name = 'OperationError';
+      throw e;
+    }
     const parsed = parseSdp(d.sdp);
     if (d.type === 'offer') {
       if (this.signalingState === 'have-local-offer') this.rollBack();
@@ -489,8 +508,9 @@ export class FakePc {
     return new Promise((resolve) => setTimeout(() => resolve(report()), FakePc.voiceStatsDelayMs));
   }
 
-  private sdp() {
-    return `fake:${this.id}:${this.creds}`;
+  private sdp(type: Desc['type']) {
+    const line = `fake:${this.id}:${this.creds}`;
+    return FakePc.text ? `${line}\r\n${FakePc.text(type, this.sections)}` : line;
   }
 
   private settled() {
@@ -575,6 +595,8 @@ const fakeDevices = {
 export function installFakeRtc(opts: { media?: boolean } = {}): { net: FakeNet; stats: RtcStats } {
   FakePc.net = new FakeNet();
   FakePc.hold = null;
+  FakePc.text = null;
+  FakePc.refuse = null;
   FakePc.answerDelayMs = 0;
   FakePc.media = opts.media === true;
   FakePc.mediaDelayMs = 0;
