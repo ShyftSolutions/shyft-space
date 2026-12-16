@@ -791,6 +791,11 @@ function toggleBuild() {
     notice('Not during a match', { key: 'arena-build', ttlMs: 2000 });
     return;
   }
+  // The board is not closed for the person: a ticket or an import may be open in it.
+  if (!builder.active && pointingBoard.isOpen) {
+    notice('Close the Pointing board first', { key: 'hud-hold', ttlMs: 3000 });
+    return;
+  }
   if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
   keys.clear();
   pitch = 0;
