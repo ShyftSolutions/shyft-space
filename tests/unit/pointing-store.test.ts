@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PointingStore } from '../../server/pointing-store';
-import { createSession, TIMINGS, type PointingSession } from '../../shared/pointing';
+import { applyOp, createSession, TIMINGS, type PointingSession, type SessionOp } from '../../shared/pointing';
 
 const H = 3600_000;
 const NOW = 1_800_000_000_000;
@@ -47,6 +47,57 @@ describe('PointingStore.load', () => {
     expect(fs.readdirSync(dir).sort()).toEqual(
       [`${uuid(1)}.unreadable-${NOW}.json`, `${uuid(2)}.unreadable-${NOW}.json`, `${uuid(3)}.json`].sort(),
     );
+  });
+
+  // A damaged inside: one file per case, beside a good one. `full` has one of everything, as the rules themselves make it.
+  const full = (n: number): PointingSession => {
+    let s = session(n);
+    s.participants.push({ pid: 'p2', member: 'eph-1', name: 'Gus', guest: true, joinedAt: NOW - H, skipped: false });
+    const ops: SessionOp[] = [
+      { op: 'addTask', key: 'A-1', title: 'One' },
+      { op: 'addTask', key: 'A-2', title: 'Two', description: 'more' },
+      { op: 'newTag', name: 'Mine', color: 'pink' },
+      { op: 'start' },
+    ];
+    for (const op of ops) s = applyOp(s, { member: 'ana', isAdmin: false }, op, NOW - H).s;
+    for (const t of s.tasks) s = applyOp(s, { member: 'eph-1', isAdmin: false }, { op: 'comment', task: t.id, text: 'hm' }, NOW - H).s;
+    return s;
+  };
+  const nameless = ({ name: _, ...rest }: PointingSession['participants'][number]) => rest;
+  const idless = ({ id: _, ...rest }: PointingSession['tasks'][number]) => rest;
+  it.each<[string, (s: PointingSession) => object]>([
+    ['nobody in participants', (s) => ({ participants: [...s.participants, null] })],
+    ['a participant without a name', (s) => ({ participants: s.participants.map(nameless) })],
+    ['null in tasks', (s) => ({ tasks: [...s.tasks, null] })],
+    ['a task without an id', (s) => ({ tasks: s.tasks.map(idless) })],
+    ['null in comments', (s) => ({ comments: [...s.comments, null] })],
+    ['null in columns', (s) => ({ columns: [...s.columns, null] })],
+    ['null in tags', (s) => ({ tags: [...s.tags, null] })],
+    ['text where a task should be', (s) => ({ tasks: [...s.tasks, 'A-3'] })],
+  ])('moves a file with %s aside, keeps what was in it, and loads the rest', (_what, damage) => {
+    const bad = JSON.stringify({ ...full(1), ...damage(full(1)) });
+    write(`${uuid(1)}.json`, bad);
+    write(`${uuid(2)}.json`, full(2));
+    const { sessions } = PointingStore.load(dir, NOW);
+    expect(sessions.map((s) => s.id)).toEqual([uuid(2)]);
+    expect(fs.readdirSync(dir).sort()).toEqual([`${uuid(1)}.unreadable-${NOW}.json`, `${uuid(2)}.json`].sort());
+    expect(fs.readFileSync(file(`${uuid(1)}.unreadable-${NOW}.json`), 'utf8')).toBe(bad);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(`Ignoring unreadable pointing session ${uuid(1)}.json`));
+  });
+
+  it('loads a session with one of everything, with and without the fields that were added later or may be missing', () => {
+    const s = full(1);
+    expect([s.tasks.length, s.columns.length, s.tags.length, s.comments.length, s.participants.length]).toEqual([2, 1, 4, 2, 2]);
+    const ended = { ...full(2), endedAt: NOW - 1000 };
+    ended.participants = ended.participants.map((p) => ({ ...p, turnMs: 5 }));
+    write(`${uuid(1)}.json`, s);
+    write(`${uuid(2)}.json`, ended);
+    const { sessions } = PointingStore.load(dir, NOW);
+    expect(sessions.map((x) => x.id).sort()).toEqual([uuid(1), uuid(2)]);
+    const live = sessions.find((x) => x.id === uuid(1))!;
+    expect({ tasks: live.tasks, columns: live.columns, tags: live.tags, comments: live.comments }).toEqual({ tasks: s.tasks, columns: s.columns, tags: s.tags, comments: s.comments });
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it('deletes aside files by the time in their name, not the file time', () => {
