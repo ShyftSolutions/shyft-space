@@ -57,10 +57,28 @@ export function stagePlan(input: StageInput, prevIds: Iterable<string> = []): St
   };
 }
 
+/**
+ * Whether a share cannot reach this page: the conversation is a chain of people, and pictures only flow between two who are linked
+ * themselves, so someone at the far end is told of a share nobody sends them. In a room or a desk space everyone is linked.
+ */
+export function shareTooFar(sharer: string, selfId: string, links: readonly { peer: string }[]): boolean {
+  return sharer !== selfId && !links.some((l) => l.peer === sharer);
+}
+
+/** The line over the large picture. `frameAgo`: milliseconds since its last frame, null before the first one. '' = the picture is live. */
+export function stageStatus(c: Pick<StageItem, 'name' | 'tooFar'>, frameAgo: number | null): string {
+  if (c.tooFar) return `Move closer to ${c.name} to see their screen`;
+  if (frameAgo === null) return `Connecting to ${c.name}'s screen…`;
+  return frameAgo > PAUSED_AFTER_MS ? `${c.name}'s screen is paused` : '';
+}
+
+/** What a small picture says under it. */
+export const thumbText = (i: Pick<StageItem, 'name' | 'tooFar'>): string => (i.tooFar ? `${i.name} · move closer` : i.name);
+
 /** The line a folded stage shows: who is sharing (`others` = how many more shares are running). */
-export function foldText(large: Pick<StageItem, 'name' | 'self'>, others = 0): string {
+export function foldText(large: Pick<StageItem, 'name' | 'self'> & { tooFar?: boolean }, others = 0): string {
   const first = large.self ? 'You are' : `${large.name} is`;
-  if (!others) return `${first} sharing`;
+  if (!others) return large.tooFar ? `${first} sharing, move closer to see it` : `${first} sharing`;
   return `${large.self ? 'You' : large.name} and ${others} more are sharing`;
 }
 
@@ -83,6 +101,8 @@ export interface StageItem {
   drawing: boolean;
   /** It is your own share, shown in the app so you can draw on it. */
   self: boolean;
+  /** The sharer is not linked to this page, so no picture can come (`shareTooFar`). */
+  tooFar: boolean;
 }
 
 export interface StageView {
@@ -415,8 +435,8 @@ export class ShareStage {
         t = { el, video };
         this.thumbs.set(item.shareId, t);
       }
-      (t.el.querySelector('.thumbName') as HTMLElement).textContent = item.name;
-      t.el.title = `Watch ${item.name}'s screen`;
+      (t.el.querySelector('.thumbName') as HTMLElement).textContent = thumbText(item);
+      t.el.title = item.tooFar ? `Move closer to ${item.name} to see their screen` : `Watch ${item.name}'s screen`;
       const track = item.stream?.getVideoTracks()[0];
       if ((t.video.srcObject as MediaStream | null)?.getVideoTracks()[0] !== track) t.video.srcObject = item.stream && track ? item.stream : null;
     }
@@ -551,10 +571,7 @@ export class ShareStage {
   private updateStatus() {
     const c = this.current;
     if (!c) return;
-    const now = performance.now();
-    if (!this.lastFrameAt) this.status.textContent = `Connecting to ${c.name}'s screen…`;
-    else if (now - this.lastFrameAt > PAUSED_AFTER_MS) this.status.textContent = `${c.name}'s screen is paused`;
-    else this.status.textContent = '';
+    this.status.textContent = stageStatus(c, this.lastFrameAt ? performance.now() - this.lastFrameAt : null);
     this.status.hidden = !this.status.textContent;
   }
 

@@ -20,7 +20,7 @@ import { presenceLine } from './presence-lines';
 import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
-import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
+import { ShareStage, shareFullControl, shareTooFar, stagePlan, type StageItem } from './shareStage';
 import {
   areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, dropRings, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
@@ -1415,7 +1415,7 @@ function refreshShare() {
     return {
       shareId: sh.shareId, sharer: sh.sharer, name: self ? 'You' : others.get(sh.sharer)?.name ?? 'Someone',
       stream: self ? media.localScreen() : screens.get(sh.sharer) ?? null,
-      audio: sh.audio && !self, w: sh.w, h: sh.h, drawing: sh.drawing, self,
+      audio: sh.audio && !self, w: sh.w, h: sh.h, drawing: sh.drawing, self, tooFar: shareTooFar(sh.sharer, me.id, links),
     };
   };
   shareStage.render({
