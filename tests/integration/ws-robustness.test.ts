@@ -24,7 +24,7 @@ type FieldOf<T> = T extends unknown ? keyof T : never;
 const TYPES: Record<ClientMsg['t'], true> = {
   join: true, state: true, chat: true, media: true, rtc: true, status: true, statusPrefs: true, avatar: true,
   desk: true, deskInvite: true, walkToDesk: true, knock: true, admit: true, ring: true, ringReply: true, wave: true,
-  jump: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
+  jump: true, cart: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
   jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true, pointing: true,
 };
 const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {

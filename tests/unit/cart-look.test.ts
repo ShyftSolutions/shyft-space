@@ -1,0 +1,149 @@
+// How go-carts look (src/cart.ts): the picture of someone in one, the cockpit, tyre marks and dust.
+import { describe, expect, it } from 'vitest';
+import type { Dir, Texture } from '../../src/art';
+import { CART_H, CART_HEADROOM, CART_W, cartDust, cartTexture, cockpitTexture, cockpitTop, markStrength, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
+import type { Player } from '../../src/types';
+
+const HEAD = 0xff0000aa, BODY = 0xff00aa00, LEGS = 0xffaa0000;
+function figure(): Texture {
+  const data = new Uint32Array(32 * 32);
+  for (let y = 1; y <= 30; y++) for (let x = 10; x <= 21; x++) data[y * 32 + x] = y > 23 ? LEGS : y > 15 ? BODY : HEAD;
+  return { w: 32, h: 32, data };
+}
+const packed = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return ((255 << 24) | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0;
+};
+const count = (t: Texture, c: number) => t.data.reduce((n, v) => n + +(v === c), 0);
+const SHIRT = '#3366cc', SKIN = '#f0c8a0';
+
+describe('the picture of someone in a go-cart', () => {
+  it('shows the whole head, and a cart in the shirt colour, from all four sides', () => {
+    const seen = new Set<string>();
+    for (const dir of ['down', 'up', 'left', 'right'] as Dir[]) {
+      const t = cartTexture(figure(), dir, 0, SHIRT, SKIN);
+      expect([t.w, t.h]).toEqual([CART_W, CART_H]);
+      expect(count(t, HEAD)).toBeGreaterThan(130); // of 180: the wheel or a hand may be in front of the chin
+      expect(count(t, packed(SHIRT))).toBeGreaterThan(40);
+      expect(t.data.subarray(0, CART_HEADROOM * CART_W).some((c) => c !== 0)).toBe(false); // where the name tag goes by
+      expect(t.data.subarray((CART_H - 1) * CART_W).some((c) => c !== 0)).toBe(true); // the wheels stand on the last row
+      seen.add(t.data.join());
+    }
+    expect(seen.size).toBe(4);
+  });
+  it('has a number 1 that reads the right way round on both sides', () => {
+    const ink = packed('#1b1a22');
+    /** The 8 x 7 number plate on the cart's side, as rows of # (ink) and . */
+    const plate = (dir: Dir, x0: number) => {
+      const t = cartTexture(figure(), dir, 0, SHIRT, SKIN);
+      return Array.from({ length: 7 }, (_, y) => Array.from({ length: 8 }, (_, x) => (t.data[(32 + y) * t.w + x0 + x] === ink ? '#' : '.')).join(''));
+    };
+    const one = ['........', '...##...', '..###...', '...##...', '...##...', '...##...', '........'];
+    expect(plate('right', 18)).toEqual(one);
+    expect(plate('left', CART_W - 18 - 8)).toEqual(one);
+  });
+  it('turns its wheels', () => {
+    for (const dir of ['down', 'up', 'left', 'right'] as Dir[]) {
+      expect(new Set([0, 1, 2].map((phase) => cartTexture(figure(), dir, phase, SHIRT, SKIN).data.join())).size).toBe(3);
+    }
+  });
+  it('falls back to a colour of its own for a shirt it cannot read', () => {
+    expect(cartTexture(figure(), 'down', 0, 'url(x)', '').data.some((c) => c !== 0)).toBe(true);
+  });
+});
+
+describe('your own cockpit', () => {
+  it('has the cart in your colour and a steering wheel that turns', () => {
+    expect(count(cockpitTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(1000);
+    expect(steeringTexture(0, SHIRT, SKIN).data).not.toEqual(steeringTexture(0.5, SHIRT, SKIN).data);
+    expect(count(steeringTexture(0.5, SHIRT, SKIN), packed(SKIN))).toBeGreaterThan(60); // both hands
+  });
+});
+
+describe('tyre marks and dust', () => {
+  const person = (cart?: true) => ({ id: 'a', x: 5, y: 5, a: 0, cart }) as unknown as Player;
+  let now = 10_000;
+  /** Drives `seconds` at 6 tiles a second eastwards while pointing at `a`. */
+  const go = (p: Player, a: number, seconds: number, still = false) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      now += 1000 / 60;
+      p.x += 6 / 60;
+      p.a = a;
+      stepCarts([p], now, still);
+    }
+  };
+  const clear = () => stepCarts([], (now += 10_000), false);
+
+  it('come in a drift, not when going straight or on foot, and fade away', () => {
+    clear();
+    const p = person(true);
+    go(p, 0, 1);
+    expect(tyreMarks()).toHaveLength(0);
+    go(p, 0.8, 0.5);
+    const made = tyreMarks().length;
+    expect(made).toBeGreaterThan(10);
+    expect(cartDust().length).toBeGreaterThan(3);
+    const m = tyreMarks()[0];
+    expect(markStrength(m, m.at)).toBe(1);
+    expect(markStrength(m, m.at + 4000)).toBeLessThan(0.5);
+    clear();
+    expect(tyreMarks()).toHaveLength(0);
+    expect(cartDust()).toHaveLength(0);
+    go(person(), 0.8, 0.5);
+    expect(tyreMarks()).toHaveLength(0);
+  });
+  it('are not drawn between two places the server put someone', () => {
+    clear();
+    const p = person(true);
+    go(p, 0, 0.2);
+    p.x += 12;
+    stepCarts([p], (now += 16), false);
+    expect(tyreMarks()).toHaveLength(0);
+  });
+  it('a small puff comes with the cart and goes with it', () => {
+    clear();
+    const p = person();
+    stepCarts([p], (now += 16), false);
+    p.cart = true;
+    stepCarts([p], (now += 16), false);
+    expect(cartDust().length).toBeGreaterThan(5);
+  });
+  it('with less motion there is no dust, no puff and no mark', () => {
+    clear();
+    const p = person();
+    stepCarts([p], (now += 16), true);
+    p.cart = true;
+    go(p, 0.8, 1, true);
+    expect(tyreMarks()).toHaveLength(0);
+    expect(cartDust()).toHaveLength(0);
+  });
+  it('never pile up: a crowd drifting for long keeps to a fixed number', () => {
+    clear();
+    const crowd = Array.from({ length: 25 }, () => person(true));
+    for (let i = 0; i < 240; i++) {
+      now += 1000 / 60;
+      for (const p of crowd) Object.assign(p, { x: p.x + 0.1, a: 0.8 });
+      stepCarts(crowd, now, false);
+    }
+    expect(tyreMarks().length).toBeLessThanOrEqual(600);
+    expect(cartDust().length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe('where your own cockpit sits', () => {
+  const h = 720, size = h / 180;
+  const level = cockpitTop(h, 0);
+  it('rises when you look down, as before', () => {
+    expect(cockpitTop(h, -40)).toBeLessThan(level);
+    expect(cockpitTop(h, -1000)).toBe(Math.round(h - 92 * size));
+  });
+  it('drops at most 4 rows when you look up, at 10, 25 and 60 degrees', () => {
+    for (const deg of [10, 25, 60]) {
+      const look = Math.tan((deg * Math.PI) / 180) * h * 0.9; // the horizon well below the middle
+      const top = cockpitTop(h, look);
+      expect(top, `${deg} degrees`).toBeGreaterThanOrEqual(level);
+      expect(top - level, `${deg} degrees`).toBeLessThanOrEqual(4 * size);
+      expect(top).toBeLessThan(h);
+    }
+  });
+});
