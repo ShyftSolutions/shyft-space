@@ -25,6 +25,7 @@ import { ObjectsStore } from './objects';
 import { Helper, type Drafter } from './helper';
 import { ItemsStore } from './items';
 import { pinnedVersions } from '../shared/items-edit';
+import { CART_PER_SECOND } from '../shared/cart';
 import { JUMP_COOLDOWN_MS } from '../shared/jump';
 import { LinkEngine } from './links';
 import { MatchEngine } from './arena';
@@ -221,6 +222,8 @@ const PER_SECOND = {
   /** Office Arena controls and purchases; a shot is limited by its gear's fire rate instead. */
   arena: { count: 10 },
   fire: { count: 30 },
+  /** Getting into a go-cart or putting it away: each tells everyone. */
+  cart: { count: CART_PER_SECOND },
   /** Status preferences. */
   statusPrefs: { count: 4 },
   /** Adopting, changing or placing a pet or plant: each is a broadcast and a save. */
@@ -269,6 +272,7 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
   admin: 'other',
   knock: 'other',
   jump: null,
+  cart: 'other', // and CART_PER_SECOND in its handler, which answers with how things stand
   deskLook: 'other',
   statusPrefs: null,
   avatar: null,
@@ -653,6 +657,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const ws of conns.keys()) {
       if (ws !== except && ws.readyState === WebSocket.OPEN) ws.send(data);
     }
+  }
+
+  function setCart(c: Conn, on: boolean) {
+    if (on) c.p.cart = true;
+    else delete c.p.cart;
   }
 
   const dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-data-'));
@@ -1360,6 +1369,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       // Only for show, but still limited: one jump at a time per person, told to everyone who is sent their moves.
       if (!jumpCooldown.ready(me.id)) return;
       broadcast({ t: 'jump', id: me.id }, ws);
+    } else if (msg.t === 'cart') {
+      // Only for show: no place, speed or door rule reads it.
+      if (typeof msg.on !== 'boolean') return;
+      if (msg.on === !!me.cart) return;
+      if ((msg.on && arena.isPlayer(me.id)) || !within('cart', me.id)) {
+        send(ws, { t: 'cart', id: me.id, on: !!me.cart }); // the browser already shows the change: tell it how things stand
+        return;
+      }
+      setCart(conn, msg.on);
+      broadcast({ t: 'cart', id: me.id, on: msg.on }, ws);
     } else if (msg.t === 'desk') {
       const fail = (error: string) => send(ws, { t: 'notify', kind: 'error', text: error });
       if (msg.op === 'claim') {
@@ -1659,6 +1678,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (shares.stop(me.id)) {
           send(ws, { t: 'shareState', on: false, reason: 'arena' });
           links.update();
+        }
+        // Nobody plays in a go-cart: it goes before the match is told of them.
+        if (me.cart) {
+          setCart(conn, false);
+          broadcast({ t: 'cart', id: me.id, on: false });
         }
         const wasPlayer = arena.isPlayer(me.id);
         const error = msg.op === 'start' ? arena.start(me.id) : arena.join(me.id);
