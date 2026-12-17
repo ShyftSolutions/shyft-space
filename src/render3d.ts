@@ -26,6 +26,7 @@ import { hysteresisDir } from './remote-motion';
 import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
 import { petTexture } from './pets-art';
+import { bodyTexture, eyeDrop, inFront } from './seating';
 
 const FACE_INDEX = { n: 0, e: 1, s: 2, w: 3 } as const;
 const PLANE = 0.66; // camera plane half-width -> ~67 degree field of view
@@ -44,6 +45,8 @@ interface Sprite {
   y: number;
   art: SpriteArt;
   player?: Player;
+  /** How much nearer than its place a picture counts (someone seated, over their own chair). */
+  near?: number;
   companion?: Companion;
 }
 
@@ -212,7 +215,7 @@ export class Raycaster {
   /** Renders the view from `me` and returns where to draw name tags (framebuffer coords). */
   render(me: Player, others: Player[], now = 0, pitch = 0): Label[] {
     const { w, h, pix, depth } = this;
-    const eye = EYE_Z + hopHeight(me.jumpAt, now);
+    const eye = EYE_Z + hopHeight(me.jumpAt, now) - eyeDrop(me);
     depth.fill(Infinity);
     const K = w / (2 * PLANE); // projection scale: pixels per world unit at distance 1
     const horizon = horizonRow(h, K, pitch); // the row where floor meets ceiling; the middle of the picture when level
@@ -313,9 +316,10 @@ export class Raycaster {
     // People: flat pictures that face the camera, painted far to near and hidden by anything solid in front of them.
     const sprites: (Sprite & { d: number })[] = [];
     for (const p of others) {
-      const dir = facingDir(p, px, py);
-      const art = { tex: p.avatar.tex[dir][walkFrame(p)], w: AVATAR_SIZE, h: AVATAR_SIZE };
-      sprites.push({ x: p.x, y: p.y, art, player: p, d: (p.x - px) ** 2 + (p.y - py) ** 2 });
+      const at = p.sit ?? p; // someone at a chair is drawn on it
+      const dir = facingDir(at, px, py);
+      const art = { tex: bodyTexture(p, dir, walkFrame(p)), w: AVATAR_SIZE, h: AVATAR_SIZE };
+      sprites.push({ x: at.x, y: at.y, art, player: p, near: inFront(p, dir), d: (at.x - px) ** 2 + (at.y - py) ** 2 });
     }
     for (const c of this.companions) {
       const tex = c.pet ? petTexture(c.pet.kind, c.pet.color, facingDir({ x: c.x, y: c.y, a: c.pet.a }, px, py), c.pet.pose, c.pet.step) : c.tex;
@@ -330,7 +334,7 @@ export class Raycaster {
     // Soft ovals on the floor under people and pets (not plants), before any picture so none is darkened by one.
     const floorView: FloorView = { px, py, dirX, dirY, planeX, planeY, K, horizon, eye };
     for (const s of sprites) {
-      if (s.companion && !('pet' in s.companion.target)) continue;
+      if (s.player?.sit?.seated || (s.companion && !('pet' in s.companion.target))) continue;
       const k = ovalShrink(hopHeight(s.player?.jumpAt, now));
       drawFloorOval(pix, depth, w, h, floorView, s.x, s.y, (s.art.w / 2) * k, (s.art.w / 4) * k);
     }
@@ -342,13 +346,13 @@ export class Raycaster {
       const screenX = (w / 2) * (1 + tX / tY);
       const unit = K / tY;
       const sw = s.art.w * unit, sh = s.art.h * unit;
-      const bottom = horizon + unit * (eye - hopHeight(s.player?.jumpAt, now)); // feet on the floor, or in the air mid-jump
+      const bottom = horizon + unit * (eye - hopHeight(s.player?.jumpAt, now) - (s.player?.sit?.z ?? 0)); // feet on the floor, or in the air mid-jump
       const top = bottom - sh;
       const left = screenX - sw / 2;
       // Feet on the floor: the empty rows under a frame's feet go below the floor line (people by their standing frame, so a step does not bob; pets measured; plants none).
-      const sink = s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
+      const sink = s.player?.sit?.seated ? 0 : s.player ? personSinkRows(s.player.avatar.tex[facingDir(s.player, px, py)][0]) : s.companion && 'pet' in s.companion.target ? emptyBottomRows(s.art.tex) : 0;
       const clear = fog(tY), away = fadeShare(clear);
-      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY, s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, away), sink);
+      drawBillboard(pix, depth, w, h, left, bottom, sw, sh, tY - (s.near ?? 0), s.art.tex, clear * room(s.x, s.y), !!s.player && dims(s.player.status), (c, f) => lit(c, f, away), sink);
       if (s.companion) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round(bottom - sh / 4)));
@@ -359,7 +363,7 @@ export class Raycaster {
       if (s.player) {
         const cx = Math.round(screenX);
         const mid = Math.min(h - 1, Math.max(0, Math.round((top + bottom) / 2)));
-        if (cx >= 0 && cx < w && tY < depth[mid * w + cx] + 0.3 && tY < 18) labels.push({ x: screenX, y: top, player: s.player });
+        if (cx >= 0 && cx < w && tY < depth[mid * w + cx] + (s.player.sit ? 0.6 : 0.3) && tY < 18) labels.push({ x: screenX, y: top, player: s.player });
       }
     }
 
