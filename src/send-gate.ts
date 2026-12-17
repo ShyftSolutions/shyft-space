@@ -43,8 +43,11 @@ export class SendGate {
 export interface AfterWelcomeSteps {
   /** Loads items and the published office; may throw. */
   load: () => Promise<void>;
-  /** Runs once the load is over, also when it threw (the first position is the office's spawn point). */
-  settle: () => void;
+  /**
+   * Runs once the load is over, also when it threw (the first position is the office's spawn point). False when there is
+   * still no first office and the next connection's load has to bring it: then no place may go out yet.
+   */
+  settle: () => unknown;
   /** Sends the place (through the gate). */
   sendPlace: () => void;
   /** Called with what the load threw; the page logs it and carries on. */
@@ -62,9 +65,10 @@ export async function afterWelcomeFlow(gate: SendGate, token: number, steps: Aft
   } catch (err) {
     steps.onError(err);
   } finally {
-    steps.settle();
-    gate.officeLoaded();
-    if (gate.isCurrent(token)) steps.sendPlace();
+    if (steps.settle() !== false) {
+      gate.officeLoaded();
+      if (gate.isCurrent(token)) steps.sendPlace();
+    }
   }
 }
 

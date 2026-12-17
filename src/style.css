@@ -526,6 +526,16 @@ body.building #buildBtn { display: none; }
   pointer-events: auto;
 }
 
+#officeCover {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-join);
+  display: grid;
+  place-items: center;
+  background: var(--world);
+  color: var(--text);
+}
+#officeCover[hidden] { display: none; }
 #join {
   position: fixed;
   inset: 0;
