@@ -60,6 +60,7 @@ import { ArenaBoard } from './arena/board';
 import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
+import { freesMouse, type MyPhase } from './arena/mouse';
 import { QuakeAvailability } from './quake/files';
 import { officeKeysQuiet } from './quake/keys';
 import { QuakeView } from './quake/view';
@@ -358,6 +359,8 @@ function applyBar(force = false) {
   updateHints();
   scheduleHudLayout();
 }
+/** The phase of our match at the last update (null outside one): the mouse is freed when it changes, not on every shot. */
+let arenaPhase: MyPhase = null;
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
   const locked = arena.inMatch();
@@ -370,7 +373,9 @@ function refreshArenaLocks() {
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
   characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
-  if (locked) document.exitPointerLock?.();
+  const phase = locked ? arena.phase : null;
+  if (freesMouse(arenaPhase, phase)) document.exitPointerLock?.();
+  arenaPhase = phase;
   arenaPanel.update();
   updateHints();
   refreshShare();
@@ -554,6 +559,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB' && !e.repeat) {
       e.preventDefault();
       arenaShop.toggle();
+      if (arenaShop.isOpen) document.exitPointerLock(); // the shop has buttons, so free the mouse
       return;
     }
     if (e.code === 'KeyK') {
