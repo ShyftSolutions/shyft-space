@@ -11,6 +11,9 @@ export const CART_CHANGE_MS = 300;
 const isShift = (code: string) => code === 'ShiftLeft' || code === 'ShiftRight';
 const isDriveKey = (code: string) => /^(Key[WASDQE]|Arrow(Up|Down|Left|Right))$/.test(code);
 
+/** Holding Shift gets you into a go-cart, never out of it: in one, only a tap puts it away (people hold Shift to go faster). */
+export const holdTogglesCart = (inCart: boolean) => !inCart;
+
 /**
  * Shift on its own gets you into a go-cart and out of it: when it is let go, or after a moment of holding it. Another key in between
  * (`?`, Shift+Tab, a screenshot's Cmd+Shift+4) means Shift was for that key; the driving keys may be held.

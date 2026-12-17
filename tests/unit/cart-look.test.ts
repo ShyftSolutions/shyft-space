@@ -1,7 +1,7 @@
 // How go-carts look (src/cart.ts): the picture of someone in one, the cockpit, tyre marks and dust.
 import { describe, expect, it } from 'vitest';
 import type { Dir, Texture } from '../../src/art';
-import { CART_H, CART_HEADROOM, CART_W, cartDust, cartTexture, cockpitTexture, markStrength, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
+import { CART_H, CART_HEADROOM, CART_W, cartDust, cartTexture, cockpitTexture, cockpitTop, markStrength, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
 import type { Player } from '../../src/types';
 
 const HEAD = 0xff0000aa, BODY = 0xff00aa00, LEGS = 0xffaa0000;
@@ -127,5 +127,23 @@ describe('tyre marks and dust', () => {
     }
     expect(tyreMarks().length).toBeLessThanOrEqual(600);
     expect(cartDust().length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe('where your own cockpit sits', () => {
+  const h = 720, size = h / 180;
+  const level = cockpitTop(h, 0);
+  it('rises when you look down, as before', () => {
+    expect(cockpitTop(h, -40)).toBeLessThan(level);
+    expect(cockpitTop(h, -1000)).toBe(Math.round(h - 92 * size));
+  });
+  it('drops at most 4 rows when you look up, at 10, 25 and 60 degrees', () => {
+    for (const deg of [10, 25, 60]) {
+      const look = Math.tan((deg * Math.PI) / 180) * h * 0.9; // the horizon well below the middle
+      const top = cockpitTop(h, look);
+      expect(top, `${deg} degrees`).toBeGreaterThanOrEqual(level);
+      expect(top - level, `${deg} degrees`).toBeLessThanOrEqual(4 * size);
+      expect(top).toBeLessThan(h);
+    }
   });
 });

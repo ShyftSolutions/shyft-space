@@ -10,7 +10,7 @@ import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { stepCarts } from './cart';
-import { CartDriver, ShiftTap, cartKeys } from './cart-drive';
+import { CartDriver, ShiftTap, cartKeys, holdTogglesCart } from './cart-drive';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
@@ -2272,7 +2272,7 @@ function driveCart(dt: number) {
 }
 
 function update(dt: number) {
-  if (shiftTap.heldLongEnough(performance.now()) && cartKeyFree()) toggleCart();
+  if (shiftTap.heldLongEnough(performance.now()) && cartKeyFree() && holdTogglesCart(!!me.cart)) toggleCart();
   if (me.cart && arena.inMatch()) { // the server has put it away as well
     stopCart();
     me.cart = undefined;

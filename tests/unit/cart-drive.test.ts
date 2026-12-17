@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CartWorld } from '../../shared/cart';
 import { CART_PER_SECOND } from '../../shared/cart';
-import { CART_CHANGE_MS, CartDriver, SHIFT_HOLD_MS, ShiftTap, cartKeys } from '../../src/cart-drive';
+import { CART_CHANGE_MS, CartDriver, SHIFT_HOLD_MS, ShiftTap, cartKeys, holdTogglesCart } from '../../src/cart-drive';
 
 /** Plays keys against the rule the way src/main.ts does: every key down is told first, then Shift starts a tap if no modifier is held. */
 function play(steps: [at: number, what: 'down' | 'up', code: string, modifier?: boolean][], until = 1000): number[] {
@@ -28,6 +28,16 @@ describe('Shift and the go-cart', () => {
   });
   it('comes once when Shift is held, after a moment, and not again on letting go', () => {
     expect(play([[0, 'down', 'ShiftRight'], [700, 'up', 'ShiftRight']])).toEqual([SHIFT_HOLD_MS]);
+  });
+  it('a held Shift never puts your own cart away, a tap does', () => {
+    expect(holdTogglesCart(false)).toBe(true);
+    expect(holdTogglesCart(true)).toBe(false);
+    const tap = new ShiftTap();
+    tap.press(0);
+    expect(tap.heldLongEnough(SHIFT_HOLD_MS)).toBe(true); // the hold is used up, so letting go is not a tap
+    expect(tap.release()).toBe(false);
+    tap.press(1000);
+    expect(tap.release()).toBe(true);
   });
   it('comes while driving keys are held or pressed', () => {
     expect(play([[0, 'down', 'KeyW'], [50, 'down', 'ShiftLeft'], [80, 'down', 'ArrowLeft'], [120, 'up', 'ShiftLeft']])).toEqual([120]);

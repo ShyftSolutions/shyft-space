@@ -285,8 +285,8 @@ export function cockpitTexture(shirt: string): Texture {
   p.rect(METAL, 70, 1, 60, 4); // the bumper
   p.rect(METAL_DARK, 70, 4, 60, 1);
   p.outlined();
-  p.block(SEAT, 70, 52, 60, COCKPIT_H - 52); // the dash under the wheel
-  p.rect(SEAT_LIGHT, 72, 53, 56, 1);
+  p.block(SEAT, 70, 42, 60, COCKPIT_H - 42); // the dash under the wheel
+  p.rect(SEAT_LIGHT, 72, 43, 56, 1);
   return { w: p.w, h: p.h, data: p.data };
 }
 
@@ -323,6 +323,15 @@ function cockpitPart(key: string, make: () => Texture): HTMLCanvasElement {
   return c;
 }
 
+/** The cockpit lowers by at most this many picture rows (of 180) when you look up, so it never leaves the view. */
+const COCKPIT_DROP_MAX = 4;
+
+/** Where the cockpit's top edge is (px) in a picture `h` high; `look` is how far the horizon is below the middle (positive: looking up). Pure. */
+export function cockpitTop(h: number, look: number): number {
+  const size = h / 180;
+  return Math.round(h - COCKPIT_ROWS * size + Math.max(-(COCKPIT_H - COCKPIT_ROWS) * size, Math.min(COCKPIT_DROP_MAX * size, look)));
+}
+
 /** Draws your own cart over the first-person picture (`w` x `h`); `look` is how far the horizon is below the middle. */
 export function drawCockpit(ctx: CanvasRenderingContext2D, w: number, h: number, look: number, p: Player) {
   const { shirt, skin } = p.look;
@@ -330,11 +339,10 @@ export function drawCockpit(ctx: CanvasRenderingContext2D, w: number, h: number,
   const step = Math.round(Math.max(-1, Math.min(1, tracks.get(p)?.steer ?? 0)) * STEER_STEPS);
   const nose = cockpitPart(`nose${shirt}`, () => cockpitTexture(shirt));
   const wheel = cockpitPart(`wheel${step}${shirt}${skin}`, () => steeringTexture((step / STEER_STEPS) * STEER_MAX, shirt, skin));
-  const top = Math.round(h - COCKPIT_ROWS * size + Math.max(-(COCKPIT_H - COCKPIT_ROWS) * size, look));
-  if (top >= h) return;
+  const top = cockpitTop(h, look);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(nose, Math.round((w - COCKPIT_W * size) / 2), top, COCKPIT_W * size, COCKPIT_H * size);
-  ctx.drawImage(wheel, Math.round((w - WHEEL_SIZE * size) / 2), Math.round(top + 16 * size), WHEEL_SIZE * size, WHEEL_SIZE * size);
+  ctx.drawImage(wheel, Math.round((w - WHEEL_SIZE * size) / 2), Math.round(top + 6 * size), WHEEL_SIZE * size, WHEEL_SIZE * size);
 }
 
 // ------------------------------------------------------------------ wheels, tyre marks and dust
