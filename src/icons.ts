@@ -27,6 +27,11 @@ const ICONS = {
   admin: `<svg ${ATTRS}><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>`,
   leave: `<svg ${ATTRS}><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>`,
   info: `<svg ${ATTRS}><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>`,
+  // The people list's row buttons.
+  wave: `<svg ${ATTRS}><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V11M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.5 6.5-6 6.5-2.6 0-4.2-1.2-5.5-3.5l-1.6-2.8a1.5 1.5 0 0 1 2.5-1.6L8 14"/></svg>`,
+  bell: `<svg ${ATTRS}><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></svg>`,
+  walk: `<svg ${ATTRS}><path d="M4 12h14M13 6l6 6-6 6"/></svg>`,
+  stop: `<svg ${ATTRS}><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
   lock: `<svg ${ATTRS}><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`,
 } as const;
 

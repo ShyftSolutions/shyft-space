@@ -46,6 +46,7 @@ import { applyVoiceVolumes } from './voice-volume';
 import { MOVING_SPEED, SEND_GAP_MS, createMotion, pushSample, sampleAt, shownTime, steadyClock, type MotionOut } from './remote-motion';
 import type { Player } from './types';
 import { statusBadge } from './status-badge';
+import { createPeopleList, faceKey } from './people-list';
 import { updateCustomObjects } from './custom-objects';
 import { deskCueText, deskPresenceNow, roomViewNow } from './desk-presence';
 import { icon, type IconName } from './icons';
@@ -1922,69 +1923,48 @@ function appendLine(el: HTMLElement, kind: ChatLineKind): HTMLElement {
 
 let lastPeopleKey = '';
 
+const peopleList = createPeopleList($('people'), {
+  wave: (id) => {
+    const p = others.get(id);
+    if (!p) return;
+    net.send({ t: 'wave', to: id });
+    notice(`Waved at ${p.name}`, { key: `waved:${id}`, ttlMs: 1800 });
+  },
+  ring: (id) => {
+    const p = others.get(id);
+    if (!p) return;
+    net.send({ t: 'ring', to: id });
+    notice(`Ringing ${p.name}…`, { key: `ringing:${id}`, ttlMs: 2500 });
+  },
+  goTo: (id) => {
+    const p = others.get(id);
+    if (p) startWalk(p);
+  },
+  stop: () => {
+    const p = walker.targetId ? others.get(walker.targetId) : undefined;
+    stopWalk('stop');
+    notice(`Stopped walking to ${p?.name ?? 'them'}`, { key: 'walk', ttlMs: 2000 });
+  },
+});
+
 function renderPeople() {
   const list = [me, ...others.values()];
   const near = new Set(
     list.filter((p) => p !== me && Math.hypot(p.x - me.x, p.y - me.y) < NEARBY_RADIUS).map((p) => p.id),
   );
-  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}${arena.teamOf(p.id) ? 'm' : ''}`).join('|') + online + (walker.targetId ?? '') + arena.inMatch() + builder.active;
+  const key = list.map((p) => `${p.id}${p.name}${p.mode}${near.has(p.id)}${faceKey(p.avatar.frames.down[0])}${p.status.kind}${p.status.preset ?? ''}${p.status.emoji ?? ''}${p.status.until === undefined ? '' : Math.ceil((p.status.until - Date.now()) / 60_000)}${p.status.text ?? ''}${arena.teamOf(p.id) ? 'm' : ''}`).join('|') + online + (walker.targetId ?? '') + arena.inMatch() + builder.active;
   if (key === lastPeopleKey) return;
   lastPeopleKey = key;
-
-  const el = $('people');
-  el.replaceChildren();
-  const head = document.createElement('div');
-  head.className = 'head';
-  head.textContent = online ? `${list.length} in the office` : 'Offline · solo mode';
-  el.append(head);
-  for (const p of list) {
-    const row = document.createElement('div');
-    row.className = 'person' + (near.has(p.id) ? ' near' : '');
-    const dot = Object.assign(document.createElement('i'), {});
-    dot.style.background = p.look.shirt;
-    const state = statusBadge(p.status);
-    const label = Object.assign(document.createElement('span'), { className: 'pname', textContent: p === me ? `${p.name} (you)` : p.name, title: p.name });
-    // Who it is, as one piece: the buttons stay on its line, or go under it together when there is no room for both.
-    const info = Object.assign(document.createElement('span'), { className: 'info' });
-    info.append(dot, state, label);
-    if (p.mode === '3d') info.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: '1P' }));
-    const what = [p.status.text, timeLeftText(p.status, Date.now())].filter(Boolean).join(' · ');
-    if (what) info.append(Object.assign(document.createElement('span'), { className: 'what', textContent: what, title: what }));
-    row.append(info);
-    if (p !== me && online) {
-      const acts = document.createElement('span');
-      acts.className = 'acts';
-      const act = (text: string, title: string, onClick: () => void) => {
-        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title });
-        b.onclick = onClick;
-        acts.append(b);
-        return b;
-      };
-      act('Wave', `Wave at ${p.name}`, () => {
-        net.send({ t: 'wave', to: p.id });
-        notice(`Waved at ${p.name}`, { key: `waved:${p.id}`, ttlMs: 1800 });
-      });
-      act('Ring', `Ring ${p.name}: they can come to you`, () => {
-        net.send({ t: 'ring', to: p.id });
-        notice(`Ringing ${p.name}…`, { key: `ringing:${p.id}`, ttlMs: 2500 });
-      });
-      // Not in a match (nobody can walk then), and not while building.
-      if (!arena.inMatch() && !arena.teamOf(p.id) && !builder.active) {
-        const stopping = walker.targetId === p.id;
-        const text = stopping ? 'Stop' : 'Go to';
-        const title = stopping ? `Stop walking to ${p.name}` : `Go to ${p.name}`;
-        const b = act(text, title, () => {
-          if (stopping) {
-            stopWalk('stop');
-            notice(`Stopped walking to ${p.name}`, { key: 'walk', ttlMs: 2000 });
-          } else startWalk(p);
-        });
-        b.setAttribute('aria-label', title);
-      }
-      row.append(acts);
-    }
-    el.append(row);
-  }
+  peopleList.render(
+    list.map((p) => ({ id: p.id, name: p.name, isMe: p === me, mode: p.mode, near: near.has(p.id), status: p.status, face: p.avatar.frames.down[0] })),
+    {
+      online,
+      now: Date.now(),
+      walkingTo: walker.targetId ?? null,
+      // Not in a match (nobody can walk then), not to someone in one, and not while building.
+      canGoTo: (id) => !arena.inMatch() && !arena.teamOf(id) && !builder.active,
+    },
+  );
 }
 
 // Measuring the overlay forces a layout, so it runs only when what it depends on changed (see createMeasureGate): the area name,
