@@ -2,7 +2,7 @@
 // the member's draft on the server, and saves it as an item. It draws nothing itself (see panel.ts).
 import { describeItemError, type ItemDefinition, type Kind, type Part } from '../../shared/items';
 import { isMine, madeBy, studioDefinitions } from '../items-client';
-import { api } from '../world-client';
+import { api, type ApiResult } from '../world-client';
 import * as m from './model';
 import { StudioPanel, type StudioState } from './panel';
 import { helperCooling, helperStatus, noteRead, requestDraft } from './helper-ui';
@@ -46,6 +46,8 @@ export class Studio {
   private opened = false;
   private helperAbort: AbortController | null = null;
   private helperMessage = '';
+  /** Counts the calls of `open()`: an answer that arrives after a newer one, or after a close, is dropped. */
+  private opening = 0;
 
   constructor(private deps: StudioDeps) {
     this.root.id = 'studio';
@@ -65,25 +67,38 @@ export class Studio {
     return this.opened;
   }
 
-  /** Opens the studio on `seed`, or on the member's saved draft, or on a fresh design. */
+  /**
+   * Opens the studio on `seed` (nothing is asked of the server), or on the member's saved draft, or on a fresh design. When the saved
+   * design cannot be read (no answer, or a refusal such as 401 just after a restart) it does not open at all, so nothing is shown
+   * that could be saved over the draft that is there; the next press tries again.
+   */
   async open(seed?: Seed) {
+    const mine = ++this.opening;
+    const fromDraft = !seed;
+    if (!seed) {
+      const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean; error?: string }>('/api/studio/draft');
+      // Slow to be answered: a newer open, closing the studio, or leaving build mode (the only way in) meanwhile means this answer is no longer wanted: nothing changes and nothing is said.
+      if (mine !== this.opening || !document.body.classList.contains('building')) return;
+      if (r.status === 200 && typeof r.body.design === 'object') seed = { design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper };
+      else if (r.status === 204) seed = { design: m.newDesign('floor') }; // only 204 says nothing is saved
+      else if (r.status === 409 && r.body?.error === 'in-match') return this.deps.notice('Leave the match before you build.');
+      else if (r.status === 403) return this.deps.notice(r.body?.error === 'building-off' ? 'An admin has turned building off.' : 'Only members can build.');
+      else return this.deps.notice('Couldn’t reach the office. Try again in a moment.');
+    }
     this.opened = true;
     this.root.hidden = false;
     this.notes = [];
     this.undoStack = [];
     this.redoStack = [];
-    if (seed) this.load(seed);
-    else {
-      const r = await api<{ design: m.Design; itemId?: string; fromHelper?: boolean }>('/api/studio/draft');
-      if (r.status === 200 && typeof r.body.design === 'object') this.load({ design: r.body.design, itemId: r.body.itemId, fromHelper: r.body.fromHelper });
-      else this.load({ design: m.newDesign('floor') });
-    }
-    this.saveText = seed ? '' : this.saveText;
+    this.load(seed);
+    this.saveText = fromDraft ? this.saveText : '';
     this.render();
     this.panel.focus();
   }
 
   close() {
+    this.opening++; // an open that is still waiting for its answer is cancelled too
+    if (!this.opened) return;
     this.opened = false;
     this.root.hidden = true;
     clearTimeout(this.timer);
@@ -241,10 +256,14 @@ export class Studio {
     // A copy is a new card in the catalog: it gets its own name, so there are never two of the same.
     const copy = asCopy && this.itemId !== undefined;
     const sent: m.Design = copy ? m.setName(this.design, m.copyName(this.design.name, this.takenNames())) : this.design;
-    const r = await api<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>('/api/items', 'POST', {
-      def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
-    });
-    this.busy = false;
+    let r: ApiResult<{ item: { id: string; version: number }; pinned: number; error?: string; errors?: string[] }>;
+    try {
+      r = await api('/api/items', 'POST', {
+        def: sent as ItemDefinition, ...(this.itemId ? { id: this.itemId } : {}), ...(asCopy ? { asCopy: true } : {}),
+      });
+    } finally {
+      this.busy = false;
+    }
     if (r.status === 200 || r.status === 201) {
       this.itemId = r.body.item.id;
       this.savedHere.add(r.body.item.id);
@@ -255,6 +274,9 @@ export class Studio {
       this.notes = r.body.pinned ? [`${r.body.pinned} placed ${r.body.pinned === 1 ? 'copy was' : 'copies were'} kept at the old size because the new one doesn’t fit where ${r.body.pinned === 1 ? 'it stands' : 'they stand'}.`] : [];
       this.deps.notice(r.status === 201 ? 'Item saved' : 'Item changed');
       this.deps.onItemChanged(`item:${r.body.item.id}`);
+    } else if (r.status === 0) {
+      // The item may have been saved before the answer was lost; a second Save of a new design could make a double.
+      this.notes = ['No answer came back, so it may already be saved. Look for it in the list before saving again.'];
     } else if (r.body?.error === 'not-yours') {
       // Only the maker can change it: what is here becomes a new item of the member's own, named as a copy.
       this.itemId = undefined;
@@ -323,6 +345,10 @@ export class Studio {
       this.notes = ['Only the person who made an item, or an admin, can delete it.'];
       return this.render();
     }
+    if (first.status === 0) {
+      this.notes = ['Couldn’t reach the office, so that item was not deleted. Try again in a moment.'];
+      return this.render();
+    }
     if (first.status !== 200) return;
     const placed = first.body.placed ?? 0;
     if (!window.confirm(placed ? `${placed} ${placed === 1 ? 'copy is' : 'copies are'} placed in the office and will be removed. Delete this item?` : 'Delete this item?')) return;
@@ -332,7 +358,7 @@ export class Studio {
       this.itemId = undefined;
       this.deps.notice('Item deleted');
       this.deps.onItemChanged(null);
-    }
+    } else if (done.status === 0) this.notes = ['No answer came back, so it may already be deleted. Look in the list before trying again.'];
     this.render();
   }
 

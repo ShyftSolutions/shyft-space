@@ -11,21 +11,32 @@ export interface ApiResult<T = any> {
   body: T;
 }
 
-/** Calls the builder HTTP API as this connection. */
+/**
+ * Calls the builder HTTP API as this connection. When no answer comes (the connection dropped, the server restarted, or the
+ * answer broke off halfway) it gives status 0 and an empty body (`null`, as for an answer with no text) and never throws, so a
+ * caller treats it like any other failure. Whether the server did the work before the answer was lost is not known.
+ */
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<ApiResult<T>> {
-  const res = await fetch(path, {
-    method,
-    headers: { 'x-shyft-session': session.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
+  let status: number;
+  let text: string;
+  try {
+    const res = await fetch(path, {
+      method,
+      headers: { 'x-shyft-session': session.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    status = res.status;
+    text = await res.text();
+  } catch {
+    return { status: 0, body: null as T }; // `null` is the empty body for any T, as for an answer with no text
+  }
   let parsed: unknown = null;
   try {
     parsed = text ? JSON.parse(text) : null;
   } catch {
     parsed = text;
   }
-  return { status: res.status, body: parsed as T };
+  return { status, body: parsed as T };
 }
 
 export interface Published {
