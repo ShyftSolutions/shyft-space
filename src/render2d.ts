@@ -20,6 +20,7 @@ import { TALK_RANGE } from '../shared/proximity';
 import type { PlayerStatus } from '../shared/protocol';
 import { placeMapLabel, type Box } from './hudLayout';
 import { RING_RADIUS, easeToward, hearingState } from './hearing';
+import { bodyCanvas, drawnAt } from './seating';
 
 export const UI_FONT = '"Inter", system-ui, sans-serif';
 
@@ -657,10 +658,11 @@ export class Renderer2D {
     };
     for (const p of sorted) {
       petsUpTo(p.y);
-      const fx = ox + p.x * s, fy = oy + p.y * s;
+      const at = drawnAt(p);
+      const fx = ox + at.x * s, fy = oy + at.y * s;
       // Mid-jump the body rises up the screen and its shadow on the floor shrinks.
       const lift = hopHeight(p.jumpAt, clock) * s;
-      const shrink = 1 - lift / (s * 1.4);
+      const shrink = (1 - lift / (s * 1.4)) * (1 - (p.sit?.k ?? 0)); // a chair has its own shadow
       const ring = this.arena?.ring(p.id);
       if (ring) {
         ctx.strokeStyle = ring;
@@ -674,7 +676,7 @@ export class Renderer2D {
       ctx.ellipse(fx, fy, 10 * k * shrink, 4 * k * shrink, 0, 0, Math.PI * 2);
       ctx.fill();
       // A frame is TILE px square with the feet two art pixels below the position, centred.
-      const img = p.avatar.frames[dirFromAngle(p.a)][walkFrame(p)];
+      const img = bodyCanvas(p, dirFromAngle((p.sit ?? p).a), walkFrame(p));
       // Someone away is drawn faded, so the room reads as "not here" at a glance.
       if (dims(p.status)) ctx.globalAlpha = DIM_ALPHA;
       ctx.drawImage(img, Math.round(fx - (TILE / 2) * k), Math.round(fy - lift - (TILE - 2) * k), TILE * k, TILE * k);
@@ -736,7 +738,8 @@ export class Renderer2D {
     }
 
     for (const p of sorted) {
-      const fx = ox + p.x * s, fy = oy + p.y * s - hopHeight(p.jumpAt, clock) * s;
+      const at = drawnAt(p);
+      const fx = ox + at.x * s, fy = oy + at.y * s - hopHeight(p.jumpAt, clock) * s;
       const top = drawNameTag(ctx, p.name, fx / dpr, (fy - (TILE - 2) * k) / dpr - 2, 18, p.status);
       if (p.bubble && p.bubble.until > now) drawBubble(ctx, p.bubble.text, fx / dpr, top);
       const why = p === me ? null : whyNotText(me, p);

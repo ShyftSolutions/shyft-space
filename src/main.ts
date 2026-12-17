@@ -47,6 +47,7 @@ import { updateCustomObjects } from './custom-objects';
 import { deskCueText, deskPresenceNow, roomViewNow } from './desk-presence';
 import { icon, type IconName } from './icons';
 import { canJump } from '../shared/jump';
+import { stepSeating } from './seating';
 import { panelPlan } from '../shared/desk-presence';
 import { syncItems, onItemsChanged } from './items-client';
 import { Studio } from './studio/studio';
@@ -2307,9 +2308,12 @@ function arenaFx3d(): Fx3D | null {
 
 const openDeskLook = () => deskLookPanel.show();
 
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
 function render(now: number) {
   const w = canvas.width, h = canvas.height;
   const people = [me, ...others.values()];
+  stepSeating(people, getWorld(), now, { never: (id) => arena.teamOf(id) !== null, still: lessMotion.matches });
   arena.prune();
   arenaHud.update(now);
   arenaBoard.update(now);

@@ -2,6 +2,7 @@ import type { AvatarChoice, Look, PlayerStatus, ViewMode } from '../shared/proto
 import { STATUS_PRESETS, statusId } from '../shared/status';
 import type { Avatar, Dir } from './art';
 import type { Motion } from './remote-motion';
+import type { Sit } from './seating';
 
 export interface Player {
   id: string;
@@ -32,6 +33,8 @@ export interface Player {
   face3d?: Dir;
   /** Client-only: this person's recent places with arrival times; others are drawn from it (`updateOthers`). */
   samples?: Motion;
+  /** Client-only: how this person is drawn while at a chair (src/seating.ts); absent for someone standing. */
+  sit?: Sit;
 }
 
 /** Someone who is not connected has no status, so their dot is grey. */
