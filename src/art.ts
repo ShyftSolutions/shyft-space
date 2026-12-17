@@ -1,8 +1,10 @@
 // All art is generated in code: no image assets to load or license.
 import type { AvatarChoice, Layer, Look, SpriteIndex } from '../shared/protocol';
 import { COLS, LAYER_ORDER, ROW_DIRS } from '../shared/sprites';
+import { at } from './base';
 import { PALETTE, light, mix, shade, type Palette } from './palette';
 import { TILE } from './scale';
+import { pictureFailed } from './signed-out-answers';
 import { rect, round } from './wardrobe/draw';
 import { paintCharacter } from './wardrobe/paint';
 
@@ -172,9 +174,10 @@ function loadImage(url: string): Promise<HTMLImageElement> {
       img.onload = () => resolve(img);
       img.onerror = () => {
         imageCache.delete(url);
+        pictureFailed(); // may be a sign-in that has run out
         reject(new Error(`could not load ${url}`));
       };
-      img.src = url;
+      img.src = at(url);
     });
     imageCache.set(url, p);
   }

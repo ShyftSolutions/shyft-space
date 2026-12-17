@@ -27,8 +27,9 @@ function relay(config: Config): string {
 }
 
 /** The line the server prints once it listens: where, which build, and how it is set up, with yes/no for secrets. */
-export function formatStartLine(config: Config, run: { port: number; version: string; helper: boolean }): string {
+export function formatStartLine(config: Config, run: { port: number; version: string; helper: boolean; /** Sign-in settings SIGN_IN=off leaves unused (names). */ ignored?: readonly string[] }): string {
   const url = config.publicUrl ?? `http://localhost:${run.port}`;
+  const ignored = run.ignored?.length ? ` (SIGN_IN=off, ignoring ${run.ignored.join(', ')})` : '';
   return oneLine(
     [
       `Shyft Office server on ${url}`,
@@ -38,6 +39,7 @@ export function formatStartLine(config: Config, run: { port: number; version: st
       `trust proxy ${onOff(config.trustProxy !== null)}`,
       `names in logs ${onOff(config.logNames)}`,
       `admin token ${yesNo(Boolean(config.adminToken))}`,
+      `sign-in ${config.signIn?.mode === 'portal' ? 'portal' : onOff(Boolean(config.signIn))}${ignored}`,
       `TURN relay ${relay(config)}`,
       `item helper ${yesNo(run.helper)}`,
       `allowed origins ${config.allowedOrigins.length}`,

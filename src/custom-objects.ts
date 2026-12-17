@@ -4,6 +4,8 @@ import { currentCatalog, setCustomObjects } from '../shared/catalog';
 import { customObjects } from '../shared/catalog';
 import { viewRect, type CustomObject, type View } from '../shared/objects';
 import { makeCanvas, toTexture, type Texture } from './art';
+import { at } from './base';
+import { pictureFailed } from './signed-out-answers';
 
 interface Loaded {
   object: CustomObject;
@@ -36,7 +38,8 @@ export function updateCustomObjects(list: readonly CustomObject[], onReady: () =
       for (const k of [...textures.keys()]) if (k.startsWith(`${o.id}/`)) textures.delete(k);
       onReady();
     };
-    img.src = o.url;
+    img.onerror = () => pictureFailed(); // may be a sign-in that has run out
+    img.src = at(o.url);
   }
 }
 

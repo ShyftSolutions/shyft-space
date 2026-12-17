@@ -5,7 +5,9 @@ import {
 } from '../shared/wardrobe';
 import { markOn } from './a11y';
 import { drawCharacter, loadAvatar, makeAvatar, type Avatar, type Dir } from './art';
+import { at, oidc, portal } from './base';
 import { session } from './session';
+import { sawAnswer } from './signed-out-answers';
 import { readLocal, writeLocal } from './storage';
 
 const STORAGE_KEY = 'shyft-office:profile';
@@ -38,26 +40,67 @@ export function newMemberUuid(): string {
  */
 export function getMemberId(): string {
   if (memberId) return memberId;
+  // Behind a portal, or where people sign in at a provider, the id comes from the account (useMemberId); nothing is stored.
+  if (portal || oidc) return (memberId = newMemberUuid());
   memberId = readLocal(MEMBER_KEY) || newMemberUuid();
   writeLocal(MEMBER_KEY, memberId);
   return memberId;
 }
 
-function loadProfile(): Partial<Profile> | null {
+/** Behind a portal or a provider: the id the account gave, used for this visit only and not stored. */
+export function useMemberId(id: string): void {
+  memberId = id;
+}
+
+/**
+ * The profile saved on this device. Where people sign in at a provider it belongs to the account that saved it (`account`, kept
+ * beside it and never handed on): another account's is ignored whole, name and look; one saved before sign-in came has none and
+ * counts for whoever comes first. Everywhere else it is read as it always was.
+ */
+export function loadProfile(): Partial<Profile> | null {
+  let raw: (Partial<Profile> & { account?: unknown }) | null;
   try {
-    return JSON.parse(readLocal(STORAGE_KEY) ?? 'null');
+    raw = JSON.parse(readLocal(STORAGE_KEY) ?? 'null');
   } catch {
     return null; // a damaged entry: start fresh
   }
+  if (!oidc || raw === null || typeof raw !== 'object') return raw;
+  const { account, ...rest } = raw;
+  return account === undefined || account === getMemberId() ? rest : null;
 }
 
-/** In a private window the profile just isn't remembered. */
-const saveProfile = (p: Profile) => writeLocal(STORAGE_KEY, JSON.stringify(p));
+/** In a private window the profile just isn't remembered. Where people sign in at a provider, the account is kept beside it. */
+export const saveProfile = (p: Profile) => writeLocal(STORAGE_KEY, JSON.stringify(oidc ? { ...p, account: getMemberId() } : p));
+
+/** A name of at most 24 UTF-16 units, cut only between whole characters (as the server's `cleanName` does). */
+function cut24(name: string): string {
+  let out = '';
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)) {
+    if (out.length + segment.length > 24) break;
+    out += segment;
+  }
+  return out;
+}
+
+/** The name the character card starts with: this device's saved name, else the account's (where there is one), else empty. */
+export function firstName(saved: string | undefined, account: string | undefined): string {
+  return saved || (account ? cut24(account) : '') || '';
+}
+
+/** The name that is entered: what was typed, else the account's, else Guest. */
+export function enteredName(typed: string, account: string | undefined): string {
+  return typed.trim().slice(0, 24) || (account ? cut24(account) : '') || 'Guest';
+}
 
 async function fetchSprites(): Promise<SpriteIndex> {
   try {
-    const res = await fetch('/sprites/index.json');
-    return res.ok ? await res.json() : [];
+    const res = await fetch(at('/sprites/index.json'));
+    if (!res.ok) {
+      sawAnswer(res.status, await res.json().catch(() => undefined));
+      return [];
+    }
+    sawAnswer(res.status, undefined);
+    return await res.json();
   } catch {
     return []; // no server yet (or solo mode): only the built-in characters
   }
@@ -66,7 +109,8 @@ async function fetchSprites(): Promise<SpriteIndex> {
 /** The character the server saved for this member, so it follows them to any device (none for a new member or offline). */
 async function fetchSavedCharacter(): Promise<AvatarChoice | null> {
   try {
-    const res = await fetch('/api/character', { headers: { 'X-Shyft-Member': getMemberId() } });
+    // With a sign-in the server knows who is asking and ignores this header, so it is not sent.
+    const res = await fetch(at('/api/character'), portal || oidc ? undefined : { headers: { 'X-Shyft-Member': getMemberId() } });
     return res.ok ? ((await res.json()) as { avatar?: AvatarChoice }).avatar ?? null : null;
   } catch {
     return null;
@@ -85,17 +129,38 @@ function stillValid(choice: AvatarChoice | undefined, sprites: SpriteIndex): cho
 }
 
 /** Shows the character creator and resolves once the user enters the office. */
-export async function showJoinScreen(): Promise<Profile> {
-  const profile = await runPicker({ initial: loadProfile(), joining: true });
+export async function showJoinScreen(opts: { fixedName?: string; accountName?: string } = {}): Promise<Profile> {
+  const profile = await runPicker({ initial: loadProfile(), joining: true, fixedName: opts.fixedName, accountName: opts.accountName });
   return profile!; // joining cannot be cancelled
 }
 
-/** The same creator, opened inside the office. Resolves with the new look, or null if cancelled. */
-export function changeCharacter(current: Profile): Promise<Profile | null> {
-  return runPicker({ initial: current, joining: false });
+/**
+ * The same creator, opened inside the office. Resolves with the new look, or null if cancelled. With `onSignOut` the screen also has
+ * a Sign out button (only where people sign in at a provider; the join card never has one).
+ */
+export function changeCharacter(current: Profile, onSignOut?: () => Promise<boolean>): Promise<Profile | null> {
+  return runPicker({ initial: current, joining: false, onSignOut });
 }
 
-async function runPicker(opts: { initial: Partial<Profile> | null; joining: boolean }): Promise<Profile | null> {
+/**
+ * Adds the Sign out button as the last element of the form, and returns what takes it away again. Nothing is added without a
+ * callback or on the join card. A press asks once and the button is off while it runs; it is on again if the sign-out did not work.
+ */
+export function addSignOut(form: HTMLElement, joining: boolean, onSignOut: (() => Promise<boolean>) | undefined): () => void {
+  if (joining || !onSignOut) return () => {};
+  const button = Object.assign(document.createElement('button'), { type: 'button', id: 'signOut', textContent: 'Sign out' });
+  button.onclick = () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    onSignOut().then((ok) => void (ok || (button.disabled = false)), () => void (button.disabled = false)); // on success the card takes over
+  };
+  form.append(button);
+  return () => button.remove();
+}
+
+async function runPicker(opts: {
+  initial: Partial<Profile> | null; joining: boolean; fixedName?: string; accountName?: string; onSignOut?: () => Promise<boolean>;
+}): Promise<Profile | null> {
   const sprites = await fetchSprites();
   session.sprites = sprites;
 
@@ -112,7 +177,14 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   overlay.hidden = false;
   const nameInput = document.getElementById('name') as HTMLInputElement;
   // Inside the office the name is not editable here: only the look changes.
-  nameInput.parentElement!.hidden = !opts.joining;
+  // Behind a portal the account gives the name: it shows as text, not as a field.
+  const fixed = opts.joining ? opts.fixedName : undefined;
+  nameInput.parentElement!.hidden = !opts.joining || fixed !== undefined;
+  document.getElementById('joinWho')?.remove();
+  if (fixed !== undefined) {
+    const who = Object.assign(document.createElement('p'), { id: 'joinWho', className: 'hint', textContent: `Signed in as ${fixed}` });
+    nameInput.parentElement!.after(who);
+  }
   overlay.querySelector('h1')!.textContent = opts.joining ? 'Shyft Office' : 'Your character';
   overlay.querySelector('button.primary')!.textContent = opts.joining ? 'Enter office' : 'Save character';
   const cancel = document.getElementById('joinCancel') as HTMLButtonElement;
@@ -120,7 +192,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
   for (const id of ['cats', 'options', 'colors', 'sheets', 'layers']) document.getElementById(id)!.replaceChildren();
   const preview = document.getElementById('preview') as HTMLCanvasElement;
   const pctx = preview.getContext('2d')!;
-  nameInput.value = saved?.name ?? '';
+  nameInput.value = opts.joining ? firstName(saved?.name, opts.accountName) : saved?.name ?? '';
 
   // ---- the avatar being previewed
   let custom: Avatar | null = null;
@@ -391,17 +463,21 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
     raf = requestAnimationFrame(draw);
   };
   raf = requestAnimationFrame(draw);
-  if (opts.joining) nameInput.focus();
+  if (opts.joining && fixed === undefined) nameInput.focus();
 
+  const form = document.getElementById('joinForm') as HTMLFormElement;
+  document.getElementById('signOut')?.remove(); // never two, whatever closed the screen last
+  const removeSignOut = addSignOut(form, opts.joining, opts.onSignOut);
   return new Promise((resolve) => {
     cancel.onclick = () => {
       cancelAnimationFrame(raf);
+      removeSignOut();
       overlay.hidden = true;
       resolve(null);
     };
-    (document.getElementById('joinForm') as HTMLFormElement).onsubmit = (e) => {
+    form.onsubmit = (e) => {
       e.preventDefault();
-      const name = opts.joining ? nameInput.value.trim().slice(0, 24) || 'Guest' : saved?.name ?? 'Guest';
+      const name = opts.joining ? fixed ?? enteredName(nameInput.value, opts.accountName) : saved?.name ?? 'Guest';
       const profile: Profile = {
         name,
         look: { ...look },
@@ -409,6 +485,7 @@ async function runPicker(opts: { initial: Partial<Profile> | null; joining: bool
       };
       saveProfile(profile);
       cancelAnimationFrame(raf);
+      removeSignOut();
       overlay.hidden = true;
       resolve(profile);
     };

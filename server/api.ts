@@ -33,6 +33,10 @@ export interface ApiCaller {
 }
 
 export interface ApiContext {
+  /** With sign-in on: the member id of the request's signed-in account (undefined when none). Unset when sign-in is off. */
+  signedInMember?(req: http.IncomingMessage): string | undefined;
+  /** Whether a session token works only for the account that is signed in on the request (behind a portal). */
+  sessionOfSignedIn?: boolean;
   layouts: LayoutStore;
   objects: ObjectsStore;
   items: ItemsStore;
@@ -170,7 +174,8 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
     // returns only the look saved for the id asked about, which is what others see in the office anyway.
     if (req.method === 'GET' && url.pathname === '/api/character') {
       const id = req.headers['x-shyft-member'];
-      const memberId = typeof id === 'string' ? id.toLowerCase() : '';
+      // With sign-in on, only the signed-in account's own look; the header is ignored.
+      const memberId = ctx.signedInMember ? (ctx.signedInMember(req) ?? '') : typeof id === 'string' ? id.toLowerCase() : '';
       // Limited per member id, not per address: behind an HTTPS tunnel every member arrives from the same address. A looser
       // per-address limit still bounds someone cycling through made-up ids.
       if (!perMinute('character', ctx, `id:${memberId}`, 10) || !perMinute('character', ctx, `ip:${ctx.clientAddress(req)}`, ctx.characterIpPerMinute)) {
@@ -183,6 +188,8 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
     const token = req.headers['x-shyft-session'];
     const who = ctx.caller(typeof token === 'string' ? token : undefined);
     if (!who) throw new HttpError(401, { error: 'no-session' });
+    // Someone else's session token is no use. Its own error word: the page must not read this as being signed out.
+    if (ctx.sessionOfSignedIn && ctx.signedInMember?.(req) !== who.memberId) throw new HttpError(403, { error: 'not-your-session' });
     const route = `${req.method} ${url.pathname}`;
     const catalog = ctx.catalog();
 

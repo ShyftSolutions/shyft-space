@@ -2,8 +2,9 @@
 //
 // Builds the image from the Dockerfile for this machine's own platform (or, with SMOKE_IMAGE, takes one you built), runs
 // it and checks it end to end: /health and /ready, two people who see each other, a desk claim that survives
-// `docker stop` (close code 1012, exit 0) and `docker start`, a start under a read-only root, a bad setting that stops
-// with one line, the user id and the files in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
+// `docker stop` (close code 1012, exit 0) and `docker start`, a start under a read-only root, sign-in on (both ways: with
+// made-up settings, the portal's key set at an address nobody listens on), a bad setting that stops with one line, a
+// sign-in setting without SIGN_IN that stops with one line, the user id and the files in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
 //
 // Where the container is reached (it is never published on every interface):
 //   SMOKE_NET=<docker network>  the container joins that network with no published port and the script talks to
@@ -368,6 +369,68 @@ async function run() {
     const s = await stopContainer(ro);
     must(s.exit === '0', `exit code was ${s.exit}`);
     return `exit 0, ${s.seconds} s`;
+  });
+
+  // Since the sign-in library loads only with sign-in on, this is the step that proves the image can load it.
+  // Discovery waits for the first sign-in, so the issuer (a loopback port where nothing listens) is never asked.
+  const signed = `${base}-signin`;
+  await step('sign-in on (SIGN_IN=oidc): the start line says sign-in on, /api/me answers 401 signed out', async () => {
+    await startContainer(signed, [
+      '-e', 'SIGN_IN=oidc',
+      '-e', 'OIDC_ISSUER_URL=http://127.0.0.1:9/',
+      '-e', 'OIDC_CLIENT_ID=office',
+      '-e', 'OIDC_CLIENT_SECRET=smoke-client-secret',
+      '-e', `SESSION_SECRET=${crypto.randomBytes(16).toString('hex')}`,
+      '-e', `PUBLIC_URL=http://127.0.0.1:${hostPort()}/`,
+    ]);
+    await waitHealthy(signed);
+    const logs = await docker(['logs', ours(signed)]);
+    const start = `${logs.out}${logs.err}`.split('\n').find((l) => l.startsWith('Shyft Office server on')) ?? '';
+    must(start.includes('sign-in on'), `the start line does not say sign-in on: ${start || 'no start line'}`);
+    const r = await fetch(`${httpBase(signed)}/api/me`, { signal: AbortSignal.timeout(3000) });
+    const body = await r.text();
+    must(r.status === 401, `/api/me answered ${r.status}`);
+    must(body === JSON.stringify({ signIn: 'on', signedIn: false }), `/api/me said ${body}`);
+    const s = await stopContainer(signed);
+    must(s.exit === '0', `exit code was ${s.exit}`);
+    return `401 ${body}, exit 0`;
+  });
+
+  // Behind a portal the image must load the token check (jose) and answer at once: the open paths (/health, and the
+  // role list the portal reads) and a refusal for everything else. Without a token nothing is fetched from the key
+  // set, so the unreachable address is never asked.
+  const portal = `${base}-portal`;
+  await step('portal mode (SIGN_IN=portal): the start line says sign-in portal, /health answers 200, / without a token answers 401', async () => {
+    await startContainer(portal, [
+      '-e', 'SIGN_IN=portal',
+      '-e', 'SHYFT_PORTAL_ISSUER=https://portal.example',
+      '-e', 'SHYFT_PORTAL_JWKS_URL=http://127.0.0.1:9/.well-known/jwks.json',
+      '-e', 'SHYFT_APP_AUD=office',
+    ]);
+    await waitHealthy(portal);
+    const logs = await docker(['logs', ours(portal)]);
+    const start = `${logs.out}${logs.err}`.split('\n').find((l) => l.startsWith('Shyft Office server on')) ?? '';
+    must(start.includes('sign-in portal'), `the start line does not say sign-in portal: ${start || 'no start line'}`);
+    const page = await status(`${httpBase(portal)}/`);
+    must(page === 401, `/ without a token answered ${page}`);
+    const roles = await fetch(`${httpBase(portal)}/.well-known/app-roles`, { signal: AbortSignal.timeout(3000) });
+    must(roles.status === 200, `/.well-known/app-roles answered ${roles.status}`);
+    const s = await stopContainer(portal);
+    must(s.exit === '0', `exit code was ${s.exit}`);
+    return '/health 200, / 401, app-roles 200, exit 0';
+  });
+
+  // A sign-in setting without SIGN_IN would leave the office open while it looks protected: it must not start.
+  const half = `${base}-half`;
+  await step('OIDC_CLIENT_ID without SIGN_IN: exit 1 and one line that names it', async () => {
+    containers.push(ours(half));
+    const r = await docker(['run', '--name', half, '-e', 'DATA_DIR=/data', '-v', `${volume}:/data`, '-e', 'OIDC_CLIENT_ID=office', image]);
+    must(r.code === 1, `exit code was ${r.code}: ${firstLine(r.err)}`);
+    const logs = await docker(['logs', ours(half)]);
+    must(logs.code === 0, `docker logs failed: ${firstLine(logs.err)}`);
+    const lines = `${logs.out}${logs.err}`.trim().split('\n').filter(Boolean);
+    must(lines.length === 1 && lines[0].includes('OIDC_CLIENT_ID') && lines[0].includes('SIGN_IN'), `output was ${lines.length} lines: ${lines[0] ?? ''}`);
+    return lines[0];
   });
 
   const bad = `${base}-bad`;
