@@ -483,6 +483,8 @@ export function drawDust2D(ctx: CanvasRenderingContext2D, ox: number, oy: number
 
 /** First person: a bit of dust as a small picture that thins out, one for each part of its life. */
 const DUST_STAGES = 4;
+/** In which order pixels go as it thins out: evenly spread, without stripes. */
+const THIN = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const dustPictures: Texture[] = [];
 export function dustTexture(t: number): Texture {
   const stage = Math.min(DUST_STAGES - 1, Math.floor(t * DUST_STAGES));
@@ -490,7 +492,7 @@ export function dustTexture(t: number): Texture {
     const p = new Pixels(12, 12), light = pack(rgb('#efe9dc')), shade = pack(rgb('#cfc7b6'));
     p.oval(shade, 6, 6, 5.5, 5.5);
     p.oval(light, 5.5, 5, 4, 4);
-    for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) if ((x * 5 + y * 3) % 8 < stage * 2) p.data[y * 12 + x] = 0;
+    for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) if (THIN[(y % 4) * 4 + (x % 4)] < stage * 4) p.data[y * 12 + x] = 0;
     return { w: 12, h: 12, data: p.data };
   })());
 }
