@@ -31,6 +31,17 @@ describe('the picture of someone in a go-cart', () => {
     }
     expect(seen.size).toBe(4);
   });
+  it('has a number 1 that reads the right way round on both sides', () => {
+    const ink = packed('#1b1a22');
+    /** The 8 x 7 number plate on the cart's side, as rows of # (ink) and . */
+    const plate = (dir: Dir, x0: number) => {
+      const t = cartTexture(figure(), dir, 0, SHIRT, SKIN);
+      return Array.from({ length: 7 }, (_, y) => Array.from({ length: 8 }, (_, x) => (t.data[(32 + y) * t.w + x0 + x] === ink ? '#' : '.')).join(''));
+    };
+    const one = ['........', '...##...', '..###...', '...##...', '...##...', '...##...', '........'];
+    expect(plate('right', 18)).toEqual(one);
+    expect(plate('left', CART_W - 18 - 8)).toEqual(one);
+  });
   it('turns its wheels', () => {
     for (const dir of ['down', 'up', 'left', 'right'] as Dir[]) {
       expect(new Set([0, 1, 2].map((phase) => cartTexture(figure(), dir, phase, SHIRT, SKIN).data.join())).size).toBe(3);

@@ -19,6 +19,7 @@ import {
   chatEnter, chatTarget, conversationStarted, draftTyped, linkState, switchPressed, switchView, type ChatPlace, type ChatTo,
 } from './chat-target';
 import { presenceLine } from './presence-lines';
+import { OfficeCover } from './office-cover';
 import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
@@ -62,7 +63,7 @@ import { ArenaBoard } from './arena/board';
 import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
-import { freesMouse, type MyPhase } from './arena/mouse';
+import { MatchMouse, type MouseMove } from './arena/mouse';
 import { QuakeAvailability } from './quake/files';
 import { officeKeysQuiet } from './quake/keys';
 import { QuakeView } from './quake/view';
@@ -298,13 +299,14 @@ const arena = new ArenaClient({
 const arenaHud = new ArenaHud($('arenaHud'), arena, nameOfPlayer);
 initHudZones({ view: () => mode, mapSize: () => ({ w: MAP_W, h: MAP_H }) });
 const arenaBoard = new ArenaBoard($('arenaBoard'), arena, nameOfPlayer);
-const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m));
+const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m), () => moveMouse(matchMouse.onShopClose()));
 const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
   send: (m) => {
     // Remember how we were standing, so leaving puts us back the same way.
     if (m.t === 'arena' && (m.op === 'start' || m.op === 'join')) {
       arena.returnPose = { a: me.a, mode };
     }
+    if (m.t === 'arena' && m.op === 'begin') matchMouse.onBegin();
     net.send(m);
   },
   nameOf: nameOfPlayer,
@@ -362,8 +364,19 @@ function applyBar(force = false) {
   updateHints();
   scheduleHudLayout();
 }
-/** The phase of our match at the last update (null outside one): the mouse is freed when it changes, not on every shot. */
-let arenaPhase: MyPhase = null;
+/** Looks around with the mouse. The browser may say no (after Esc it wants a click first): then the "Click to look around" hint stays. */
+function captureMouse() {
+  canvas.requestPointerLock()?.catch(() => {}); // older browsers return nothing
+}
+const matchMouse = new MatchMouse();
+/** Does what the match decided about the mouse. It is taken back only when nothing on the page is waiting for it; the Arena panel and the keys card may stay open. */
+function moveMouse(move: MouseMove) {
+  if (move === 'free') document.exitPointerLock?.();
+  if (move !== 'take' || mode !== '3d' || document.pointerLockElement) return;
+  const side = hudPanels.sideOwner();
+  const busy = (side !== null && side !== 'arena' && side !== 'keys') || hudPanels.anyCentre() || isPeopleOpen() || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
+  if (!busy) captureMouse();
+}
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
   const locked = arena.inMatch();
@@ -376,9 +389,7 @@ function refreshArenaLocks() {
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
   characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
-  const phase = locked ? arena.phase : null;
-  if (freesMouse(arenaPhase, phase)) document.exitPointerLock?.();
-  arenaPhase = phase;
+  moveMouse(matchMouse.onPhase(locked ? arena.phase : null));
   arenaPanel.update();
   updateHints();
   refreshShare();
@@ -484,7 +495,7 @@ function closeTopRightPanel(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return; // the studio and the Quake layer handle their own keys
-  if (!me || !$('join').hidden) return; // still joining, or choosing a character
+  if (!me || !$('join').hidden || officeCover.up) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
     if (e.key === 'Escape') closeChat();
     return;
@@ -562,7 +573,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB' && !e.repeat) {
       e.preventDefault();
       arenaShop.toggle();
-      if (arenaShop.isOpen) document.exitPointerLock(); // the shop has buttons, so free the mouse
+      if (arenaShop.isOpen) moveMouse(matchMouse.onShopOpen(document.pointerLockElement === canvas)); // the shop has buttons
       return;
     }
     if (e.code === 'KeyK') {
@@ -705,8 +716,10 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('click', (e) => {
   if (builder.active) return;
   if (mode === '3d') {
-    if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
-    else if (arena.spectating()) arena.nextSpectate();
+    if (document.pointerLockElement !== canvas) {
+      captureMouse();
+      arena.fire(me.a); // in a round this click is a shot too; anywhere else it does nothing more
+    } else if (arena.spectating()) arena.nextSpectate();
     else if (!arena.inMatch() && clickCompanion3d()) return;
     else if (!arena.inMatch() && clickPlayerCard3d()) return;
     else arena.fire(me.a);
@@ -841,7 +854,10 @@ invertBox.addEventListener('change', () => {
 });
 $('invertLookLabel').addEventListener('click', (e) => e.stopPropagation()); // ticking it must not capture the mouse
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) dropHudFocus(); // a locked mouse: nothing visible takes keys
+  if (document.pointerLockElement === canvas) {
+    matchMouse.onHeld();
+    dropHudFocus(); // a locked mouse: nothing visible takes keys
+  }
   document.body.toggleAttribute('data-locked', document.pointerLockElement === canvas); // and the bar shows no tip
   updateHints();
 });
@@ -1825,20 +1841,40 @@ function onMessage(msg: ServerMsg) {
 
 let spawned = false;
 
+/** The notice about a first office that is late or did not load. */
+const OFFICE_LOAD_KEY = 'office-load';
+const officeCover = new OfficeCover(
+  (up) => {
+    $('officeCover').hidden = !up;
+    $('hud').inert = up;
+  },
+  () => notice('The office is taking long to load. Until it is here you see a basic one.', { key: OFFICE_LOAD_KEY, ttlMs: 60_000 }),
+);
+
 /** Loads the published office before our first position goes out, so we start at its spawn point, not an old one. */
 async function afterWelcome(token: number, rev: number | undefined, items: ItemInfo[]) {
   // The place goes out in a `finally` (see send-gate.ts): a load that throws must not leave a hidden tab, where no frame
   // runs, without calls. On a failed first load we carry on from the built-in spawn point.
+  let loaded = false;
   await afterWelcomeFlow(sendGate, token, {
     load: async () => {
       await syncItems(items); // before the office loads: it may place them
-      if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
+      loaded = rev === undefined || rev === session.layoutRev || !!(await loadLayout());
     },
     settle: () => {
-      if (!spawned) {
-        me.x = SPAWN.x;
-        me.y = SPAWN.y;
-        spawned = true;
+      if (spawned) return;
+      if (!loaded && !sendGate.isCurrent(token)) return false; // the connection went with the load: the next one brings the office
+      me.x = SPAWN.x;
+      me.y = SPAWN.y;
+      spawned = true;
+      if (loaded) dropNotice(OFFICE_LOAD_KEY);
+      else notice('The office could not be loaded, so you see a basic one. Reload the page to try again.', { key: OFFICE_LOAD_KEY, ttlMs: 60_000 });
+      try {
+        if (officeCover.up) render(performance.now()); // painted before the cover goes; a hidden tab has no frames to wait for
+      } catch (err) {
+        console.error('first picture of the office failed', err);
+      } finally {
+        officeCover.lift();
       }
     },
     sendPlace: () => sendState(true),
@@ -2193,7 +2229,7 @@ const shiftTap = new ShiftTap();
 
 /** Whether Shift is for the go-cart now: the keys are the game's, and nothing open or in focus wants them. */
 function cartKeyFree(): boolean {
-  if (!me || !$('join').hidden || builder.active || arena.inMatch() || pointingBoard.isOpen || shareStage.penOn || pets.menuFor || hudPanels.anyCentre()) return false;
+  if (!me || !$('join').hidden || officeCover.up || builder.active || arena.inMatch() || pointingBoard.isOpen || shareStage.penOn || pets.menuFor || hudPanels.anyCentre()) return false;
   if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return false;
   const el = document.activeElement;
   if (!(el instanceof HTMLElement) || el === document.body || el === canvas) return true;
@@ -2577,8 +2613,6 @@ async function start() {
   resize();
   window.addEventListener('resize', resize);
   watchPixelRatio();
-  // Paint the office behind the join card.
-  renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
   // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
   // Where people sign in at a provider, the same question comes first, and a signed-out person meets one small card, never the join card.
@@ -2595,6 +2629,7 @@ async function start() {
     mic: false, cam: false, status: { kind: 'available' },
   };
   $('hud').hidden = false;
+  officeCover.raise();
   setMode('2d');
   systemLine(`Welcome, ${me.name}! Walk up to someone to start a conversation, or into a meeting room for a private one.`);
 
@@ -2683,6 +2718,10 @@ async function start() {
     const sinceLast = now - last;
     const dt = Math.min(0.05, sinceLast / 1000);
     last = now;
+    if (officeCover.up) {
+      requestAnimationFrame(frame); // nothing moves or is drawn in an office that is not the one being entered
+      return;
+    }
     const t0 = perf ? performance.now() : 0;
     update(dt);
     if (!quakeView.isOpen) render(now); // under the Quake layer nothing shows; update() goes on, so the call, hearing and people do too

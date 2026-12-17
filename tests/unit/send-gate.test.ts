@@ -54,6 +54,22 @@ describe('SendGate', () => {
     expect(p.settled).toHaveLength(1);
   });
 
+  it('a first load that went down with its connection settles nothing: the next connection brings the office, then the place goes out', async () => {
+    const gate = new SendGate(), sent: string[] = [];
+    const flow = (name: string, token: number, load: () => Promise<void>, office: () => boolean) =>
+      afterWelcomeFlow(gate, token, { load, settle: office, sendPlace: () => sent.push(name), onError: () => {} });
+    const first = later();
+    const one = flow('c1', gate.welcome(), () => first.promise, () => false);
+    gate.lose(); // the connection goes while the office loads
+    first.fail(new Error('network'));
+    await one;
+    const token = gate.welcome();
+    expect(gate.open).toBe(false); // welcomed again, but there is still no office to stand in
+    await flow('c2', token, async () => {}, () => true);
+    expect(gate.open).toBe(true);
+    expect(sent).toEqual(['c2']);
+  });
+
   it('a hidden tab (no frame ever runs) still sends its place, once, from the welcome flow', async () => {
     const p = page();
     await p.welcome('c1', async () => {});

@@ -402,7 +402,11 @@ export interface Arena2D {
 
 export class Renderer2D {
   arena: Arena2D | null = null;
-  map = buildMapCanvas();
+  /** The painted office. It is painted when it is first looked at, so an office that never shows costs nothing. */
+  get map(): HTMLCanvasElement {
+    return (this.painted ??= buildMapCanvas(this.built));
+  }
+  private painted: HTMLCanvasElement | null = null;
   /** The world the map canvas shows. */
   private built: World = getWorld();
   /** Drawn over the map and under the people; set while building. */
@@ -509,13 +513,13 @@ export class Renderer2D {
   /** Shows `world` on the map, repainting only what changed since the last one. */
   setWorld(world: World) {
     if (world === this.built) return;
-    if (!updateMapCanvas(this.map, this.built, world)) this.map = buildMapCanvas(world);
+    if (this.painted && !updateMapCanvas(this.painted, this.built, world)) this.painted = null;
     this.built = world;
   }
 
   /** Paints the whole map again from the world already shown. */
   repaint() {
-    this.map = buildMapCanvas(this.built);
+    this.painted = null;
   }
 
   /** The world being shown. */
