@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerStatus } from '../../shared/protocol';
 import { ICON_NAMES } from '../../src/icons';
-import { faceKey, personActions, personRowText, type PersonInput } from '../../src/people-list';
+import { faceKey, personActions, personRowText, releaseAfterMouse, type PersonInput } from '../../src/people-list';
 
 const NOW = 1_000_000;
 const person = (over: Partial<PersonInput> = {}): PersonInput => ({
@@ -70,5 +70,18 @@ describe('faceKey', () => {
     expect(faceKey(a)).toBe(faceKey(a));
     expect(faceKey(a)).not.toBe(faceKey(b));
     expect(faceKey(undefined)).toBe(0);
+  });
+});
+
+describe('releaseAfterMouse', () => {
+  it('lets go of the focus after a mouse click, so Enter goes back to the chat and a redraw gives nothing back', () => {
+    let blurred = 0;
+    releaseAfterMouse({ detail: 1 }, { blur: () => blurred++ });
+    expect(blurred).toBe(1);
+  });
+  it('keeps the focus after a key press (Enter or Space on the button has detail 0)', () => {
+    let blurred = 0;
+    releaseAfterMouse({ detail: 0 }, { blur: () => blurred++ });
+    expect(blurred).toBe(0);
   });
 });

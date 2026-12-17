@@ -76,6 +76,14 @@ export function personActions(p: Pick<PersonInput, 'id' | 'name' | 'isMe'>, rule
   return out;
 }
 
+/**
+ * A click with the mouse leaves no focus on the button (the keys go back to the game, and a redraw has nothing to give back); a key press
+ * (Enter, Space: `detail` 0) keeps it, as the place chip does.
+ */
+export function releaseAfterMouse(e: { detail: number }, button: { blur(): void }) {
+  if (e.detail > 0) button.blur();
+}
+
 export interface PeopleListHandlers {
   wave(id: string): void;
   ring(id: string): void;
@@ -199,7 +207,10 @@ export function createPeopleList(root: HTMLElement, handlers: PeopleListHandlers
       let b = have[i];
       if (!b) {
         b = Object.assign(document.createElement('button'), { type: 'button' });
-        b.onclick = () => onAct(row, b.dataset.act as PersonActionKind); // `act` is only ever set below, from a PersonActionKind
+        b.onclick = (e) => {
+          onAct(row, b.dataset.act as PersonActionKind); // `act` is only ever set below, from a PersonActionKind
+          releaseAfterMouse(e, b);
+        };
         row.acts.append(b);
       }
       if (b.dataset.act !== a.kind) {
