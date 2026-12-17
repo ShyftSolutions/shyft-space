@@ -484,9 +484,13 @@ body.building #buildBtn { display: none; }
 #chatInput { flex: 1; min-width: 0; font-size: 15px; }
 .chatRow { display: flex; gap: 6px; }
 /* Closed (the start): the same log, clipped to its last two lines (the script keeps it scrolled to the end). It is clipped, never hidden, so a
-   screen reader still hears new lines (role="log"); only the input row goes while it is closed. Nothing fades. With no line yet the box has no size. */
+   screen reader still hears new lines (role="log"); only the input row goes while it is closed. The preview fades out 10 s after the last new line (src/chat-fade.ts) and is still there for a screen
+   reader; a new line, a hover or a focus inside brings it back. With no line yet the box has no size. */
 #chat[data-open="false"] #chatLog { max-height: 42px; overflow: hidden; }
 #chat[data-open="false"] .chatRow { display: none; }
+#chat[data-open="false"] { transition: opacity 0.4s; }
+#chat[data-open="false"][data-faded="true"] { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { #chat[data-open="false"] { transition: none; } }
 #chat[data-open="false"]:has(#chatLog:empty) { padding: 0; background: none; border-color: transparent; box-shadow: none; }
 /* The unread count on the Chat button: a white number on the primary blue (the one allowed use of --accent as a fill). */
 #chatBtn .badge {

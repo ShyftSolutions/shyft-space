@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../../server/app';
-import { LENGTH_WAIT_MS } from '../../shared/jam';
+import { LENGTH_WAIT_MS, TRACK_MAX_S } from '../../shared/jam';
 import { connectClient, type TestClient } from './helpers';
 import { KITCHEN, LOBBY, bootJam, errors, link, live, nulls, sleep, until, vid, type Clock } from './jam-helpers';
 
@@ -326,7 +326,7 @@ describe('songs that cannot be played', () => {
     await until(() => !track(C), 'the track to be dropped');
   });
 
-  it.each([0, 3, 5000])('treats a reported length of %s as unplayable', async (len) => {
+  it.each([0, 3, TRACK_MAX_S + 1])('treats a reported length of %s as unplayable', async (len) => {
     await boot();
     const [A, B] = await playing(1, ['Ana', 'Ben']);
     A.send({ t: 'jamTrack', id: track(A)!.id, len });

@@ -5,7 +5,8 @@ export const QUEUE_MAX = 20;
 export const PER_MEMBER_MAX = 3;
 export const TITLE_MAX = 100;
 export const TRACK_MIN_S = 5;
-export const TRACK_MAX_S = 1200;
+/** The longest a track may be (12 hours): long mixes play, and a live stream counts as this long. Anyone can skip a song, so a long one can be ended. */
+export const TRACK_MAX_S = 12 * 3600;
 /** How long a track may go without a reported length before it counts as unplayable. */
 export const LENGTH_WAIT_MS = 15_000;
 /** How far a listener may be from the shared position before they seek. */
@@ -43,14 +44,17 @@ export type LinkResult = { ok: true; provider: Provider; ref: string } | { ok: f
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 const YT_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
 const YT_SHORT = 'youtu.be';
+const BARE_YT = /^(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)\//i;
 const PATH_KINDS = new Set(['shorts', 'embed', 'live']);
 
 /** Reads a pasted link down to the provider's video id. Everything else in the link (lists, times, tracking) is dropped. */
 export function parseTrackLink(input: unknown): LinkResult {
   const bad: LinkResult = { ok: false, reason: 'bad-link' };
   if (typeof input !== 'string') return bad;
-  const text = input.trim();
-  if (!text || text.length > URL_MAX) return bad;
+  const typed = input.trim();
+  if (!typed || typed.length > URL_MAX) return bad;
+  // A YouTube link pasted without `https://` is read as https; nothing else gains a scheme.
+  const text = BARE_YT.test(typed) ? `https://${typed}` : typed;
   let u: URL;
   try {
     u = new URL(text);

@@ -16,6 +16,12 @@ describe('parseTrackLink', () => {
     `https://www.youtube.com/embed/${ID}?start=3`,
     `https://www.youtube.com/live/${ID}?feature=share`,
     `  https://youtu.be/${ID}  `,
+    `youtube.com/watch?v=${ID}`,
+    `www.youtube.com/watch?v=${ID}&t=5`,
+    `m.youtube.com/watch?v=${ID}`,
+    `music.youtube.com/watch?v=${ID}`,
+    `youtu.be/${ID}`,
+    `YouTube.com/shorts/${ID}`,
   ])('accepts %s and keeps only the id', (url) => {
     expect(parseTrackLink(url)).toEqual(ok());
   });
@@ -26,7 +32,10 @@ describe('parseTrackLink', () => {
     ['not a string', 42],
     ['wrong scheme', `ftp://youtube.com/watch?v=${ID}`],
     ['javascript scheme', `javascript:alert(1)//youtube.com/watch?v=${ID}`],
-    ['no scheme', `youtube.com/watch?v=${ID}`],
+    ['an ftp link without https', `ftp://youtu.be/${ID}`],
+    ['userinfo without a scheme', `me@youtube.com/watch?v=${ID}`],
+    ['password without a scheme', `me:pw@youtube.com/watch?v=${ID}`],
+    ['a lookalike host without a scheme', `youtube.com.evil.example/watch?v=${ID}`],
     ['too long', `https://youtube.com/watch?v=${ID}&x=${'a'.repeat(300)}`],
     ['id too short', 'https://youtu.be/abc'],
     ['id too long', `https://youtu.be/${ID}x`],

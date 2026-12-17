@@ -243,17 +243,17 @@ describe('cheating', () => {
     expect(C.all('arenaShot').length).toBe(shots);
   });
 
-  it('corrects a move of ten tiles and many small hops that add up to a jump', async () => {
+  it('corrects a move of fifteen tiles and many small hops that add up to a jump', async () => {
     const server = await boot();
     const cs = await join(server, ['A', 'B']);
     await intoPlay(cs);
     const t = where(cs[0]);
-    cs[0].send({ t: 'state', x: t.x + 6, y: t.y, a: 0, mode: '3d', moving: true });
+    cs[0].send({ t: 'state', x: t.x + 15, y: t.y, a: 0, mode: '3d', moving: true });
     expect((await cs[0].next('correct')).reason).toBe('arena');
 
     const before = cs[0].all('correct').length;
-    for (let i = 1; i <= 40; i++) {
-      cs[0].send({ t: 'state', x: t.x + i * 0.25, y: t.y, a: 0, mode: '3d', moving: true });
+    for (let i = 1; i <= 40; i++) { // twenty tiles in about a fifth of a second: more than the allowance holds
+      cs[0].send({ t: 'state', x: t.x + i * 0.5, y: t.y, a: 0, mode: '3d', moving: true });
       await sleep(5);
     }
     await sleep(100);

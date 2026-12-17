@@ -1,6 +1,8 @@
 // The provider's embedded player (YouTube IFrame API), loaded the first time a song plays. The office stores and re-streams no
 // audio: the song plays inside the listener's own player, and nothing about it passes through this server except its id.
 
+import { TRACK_MAX_S } from '../../shared/jam';
+
 interface YTPlayer {
   loadVideoById(o: { videoId: string; startSeconds: number }): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
@@ -9,6 +11,7 @@ interface YTPlayer {
   setVolume(v: number): void;
   getCurrentTime(): number;
   getDuration(): number;
+  getVideoData?(): { isLive?: boolean };
   getPlayerState(): number;
   destroy(): void;
 }
@@ -69,6 +72,9 @@ export class JamPlayer {
   private starting: Promise<void> | null = null;
   private want: { ref: string; startMs: number; at: number } | null = null;
   private lengthSent = false;
+  /** The current track is a live stream (or too long to be anything else): it has no position to keep in step with others. */
+  private live = false;
+  private liveSeeked = false;
   private lengthTimer = 0;
   private volume = 70;
 
@@ -78,6 +84,7 @@ export class JamPlayer {
   load(ref: string, positionMs: number) {
     this.want = { ref, startMs: positionMs, at: performance.now() };
     this.lengthSent = false;
+    this.resetLive();
     void this.ensure().then(() => this.loadWanted());
   }
 
@@ -91,9 +98,33 @@ export class JamPlayer {
 
   stop() {
     this.want = null;
+    this.resetLive();
     clearInterval(this.lengthTimer);
     this.lengthTimer = 0;
     this.yt?.stopVideo();
+  }
+
+  /** Whether the current track is a live stream: the drift check must never seek it, and it jumps to the live edge once. */
+  isLive(): boolean {
+    return this.detectLive();
+  }
+
+  private resetLive() {
+    this.live = false;
+    this.liveSeeked = false;
+  }
+
+  /** Live when the provider says so, or when the length is more than any song can have. On first sight, and once, it goes to the live edge. */
+  private detectLive(): boolean {
+    const yt = this.yt;
+    if (!yt || !this.want) return this.live;
+    const dur = yt.getDuration();
+    if (!this.live && (yt.getVideoData?.().isLive === true || dur > TRACK_MAX_S)) this.live = true;
+    if (this.live && !this.liveSeeked && dur > 0) {
+      this.liveSeeked = true;
+      yt.seekTo(dur, true);
+    }
+    return this.live;
   }
 
   setVolume(percent: number) {
@@ -113,6 +144,7 @@ export class JamPlayer {
   private loadWanted() {
     const w = this.want;
     if (!this.yt || !w) return;
+    this.resetLive();
     // The song kept moving while the player started, so begin where it is now.
     const startMs = w.startMs + (performance.now() - w.at);
     this.yt.loadVideoById({ videoId: w.ref, startSeconds: Math.max(0, startMs / 1000) });
@@ -153,20 +185,24 @@ export class JamPlayer {
 
   /** The length is known as soon as the provider has it, in any state, so a blocked autoplay does not look like a track with no length. */
   private readLength() {
-    if (this.lengthSent || !this.yt || !this.want) {
-      if (this.lengthSent) {
-        clearInterval(this.lengthTimer);
-        this.lengthTimer = 0;
-      }
+    if (!this.yt || !this.want) return;
+    if (this.lengthSent) {
+      if (!this.live || this.liveSeeked) this.stopLengthTimer();
+      else this.detectLive(); // a live stream whose edge is not known yet
       return;
     }
+    const live = this.detectLive();
     const len = this.yt.getDuration();
-    if (len > 0) {
+    if (live || len > 0) {
       this.lengthSent = true;
-      clearInterval(this.lengthTimer);
-      this.lengthTimer = 0;
-      this.onLength(Math.round(len));
+      if (!live || this.liveSeeked) this.stopLengthTimer();
+      this.onLength(live ? TRACK_MAX_S : Math.round(len));
     }
+  }
+
+  private stopLengthTimer() {
+    clearInterval(this.lengthTimer);
+    this.lengthTimer = 0;
   }
 
   private state(s: number) {

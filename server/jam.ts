@@ -354,9 +354,12 @@ export function oembedLookup(fetchImpl: typeof fetch = fetch): TitleLookup {
         }
         chunks.push(value);
       }
-      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { title?: unknown };
+      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { title?: unknown; type?: unknown };
       const title = cleanTitle(data.title);
-      if (!title) return { error: 'not-found' };
+      if (!title) {
+        // Some videos that exist (a 24/7 live stream) come back without a title: let a video through under a stand-in, not cached.
+        return data !== null && typeof data === 'object' && data.type === 'video' ? { title: 'YouTube video' } : { error: 'not-found' };
+      }
       cache.set(ref, { title, at: Date.now() });
       return { title };
     } catch {
