@@ -3,6 +3,7 @@
  * (ADMIN_TOKEN, TURN_USER, TURN_PASS, TURN_SECRET, ITEM_AI_KEY), never chat text; display names only when LOG_NAMES is on.
  */
 import type { Config } from './config';
+import type { StartOffice } from './layout-store';
 
 /** A value from the environment shown in a log line: control characters (line breaks) escaped so it stays one line. */
 function oneLine(text: string): string {
@@ -27,7 +28,7 @@ function relay(config: Config): string {
 }
 
 /** The line the server prints once it listens: where, which build, and how it is set up, with yes/no for secrets. */
-export function formatStartLine(config: Config, run: { port: number; version: string; helper: boolean; /** Sign-in settings SIGN_IN=off leaves unused (names). */ ignored?: readonly string[] }): string {
+export function formatStartLine(config: Config, run: { port: number; version: string; helper: boolean; /** The office a new data folder was given. */ startedWith?: StartOffice; /** Sign-in settings SIGN_IN=off leaves unused (names). */ ignored?: readonly string[] }): string {
   const url = config.publicUrl ?? `http://localhost:${run.port}`;
   const ignored = run.ignored?.length ? ` (SIGN_IN=off, ignoring ${run.ignored.join(', ')})` : '';
   return oneLine(
@@ -35,6 +36,8 @@ export function formatStartLine(config: Config, run: { port: number; version: st
       `Shyft Office server on ${url}`,
       `version ${run.version} (commit ${config.revision})`,
       `data ${config.dataDir}`,
+      // Only when START_OFFICE made a difference: a new folder that got another office than the default one.
+      ...(run.startedWith && run.startedWith !== 'default' ? [`new office ${run.startedWith}`] : []),
       `sprites ${config.spritesDir}`,
       `trust proxy ${onOff(config.trustProxy !== null)}`,
       `names in logs ${onOff(config.logNames)}`,

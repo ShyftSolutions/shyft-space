@@ -517,6 +517,7 @@ the check of who is linked to whom works as usual. The office counts all of them
 | `PORT` | Server port (default 3001; empty counts as unset; `0` picks a free port) |
 | `DATA_DIR` | Where saved state lives (default `data/` in the repository). A relative value resolves against the folder the server is started from, not the repository. The folder is created if missing; if the server cannot write to it, it stops at start with one line naming the folder |
 | `SPRITES_DIR` | The folder of character sheets (default `sprites/` in the repository). When set, it must already exist |
+| `START_OFFICE` | The office a new server starts with: `default` (also when unset or empty) or `big` (72x48 tiles, 17 rooms, 32 desks). Read only when the data folder has no office yet: the first start saves one there, and from then on the setting changes nothing. The start line says `new office big` when it was used |
 | `PUBLIC_URL` | Optional: the address people open the office at, such as `https://office.example`. It must start with `http://` or `https://` and carry no user name, password, query or `#` part. Shown in the start line, and its origin is accepted like an entry in `ALLOWED_ORIGINS` |
 | `TRUST_PROXY` | Optional, off by default: which reverse proxies the server believes when they say who the visitor is (the `X-Forwarded-For` header). `1`, `true` or `private` = loopback and private addresses; or a comma list of IP addresses and ranges such as `10.0.0.0/8`. It decides whose address the two per-address limits count: character lookups and open connections (`MAX_SOCKETS_PER_ADDRESS`). Behind a proxy with it off, every visitor looks like the proxy's one address, so the whole office would stop at 100 open connections. Set it only behind a proxy you control: with it off the header is ignored, so a visitor cannot pose as someone else |
 | `LOG_NAMES` | `1` (default when you run it yourself) puts display names in the join, leave and flood lines of the log; `0`, `false` or `no` logs ids only. The image sets `0` |
@@ -589,6 +590,8 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
 - **The data volume.** Mount a volume on `/data` (the image sets `DATA_DIR=/data`); everything saved is there. The image runs
   as user `node` (uid 1000), so the volume must be writable by it (`fsGroup: 1000` on Kubernetes). See Backups and going
   back below.
+- **The first office.** Set `START_OFFICE=big` before the first start on an empty volume to open with the big ready-made
+  office. A volume that already has an office keeps it, whatever the setting says.
 - **Read-only.** Nothing is written outside `/data`, so the container runs with `--read-only`.
 - **Logs.** The image logs ids only (`LOG_NAMES=0`); set `LOG_NAMES=1` to see display names. Chat text is never logged. The
   start line lists the settings in use, never a secret.

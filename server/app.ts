@@ -20,7 +20,7 @@ import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
 import { cleanName } from './clean-name';
 import { who } from './log-format';
-import { LayoutStore } from './layout-store';
+import { LayoutStore, type StartOffice } from './layout-store';
 import { ObjectsStore } from './objects';
 import { Helper, type Drafter } from './helper';
 import { ItemsStore } from './items';
@@ -62,6 +62,8 @@ export interface ServerOptions {
   /** Persistent state (desk claims etc). */
   dataDir?: string;
   spritesDir?: string;
+  /** The office a data folder without one starts with (default `default`); an office that exists is never touched. */
+  startOffice?: StartOffice;
   /** The folder `npm run quake:setup` filled. Unset, missing or empty: the game is not installed. */
   quakeDir?: string;
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
@@ -161,6 +163,8 @@ export interface ServerOptions {
 
 export interface RunningServer {
   port: number;
+  /** The office this start put in a data folder that had none; undefined when there was already one. */
+  startedWith?: StartOffice;
   /** How long recomputing everyone's links takes, for load checks. */
   linkStats(): { lastMs: number; peakMs: number };
   /** How many moves were refused since the start, by reason: into a wall or furniture, or too far for the time. */
@@ -659,7 +663,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   setCustomObjects(objects.list());
   const items = ItemsStore.load(path.join(dataDir, 'items'));
   setStudioItems(items.records(), items.olderRecords()); // before the layouts: a layout may place them, or pin a copy to an older version
-  const layouts = LayoutStore.load(dataDir);
+  const layouts = LayoutStore.load(dataDir, currentCatalog, opts.startOffice);
   items.prune(pinnedVersions(layouts.current.layout));
   items.pruneDrafts();
   const draftPruner = setInterval(guarded('studio draft pruning', () => items.pruneDrafts()), 24 * 60 * 60 * 1000);
@@ -1923,6 +1927,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         const port = (server.address() as AddressInfo).port;
         resolve({
           port,
+          startedWith: layouts.startedWith,
           linkStats: () => links.stats(),
           moveStats: () => ({ ...moveRefused }),
           pointingStats: () => pointing.stats(),

@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setStudioItems } from '../../shared/catalog';
+import { bigOfficeLayout } from '../../shared/big-office';
+import { currentCatalog, setStudioItems } from '../../shared/catalog';
 import { defaultLayout } from '../../shared/default-layout';
 import type { Kind } from '../../shared/items';
 import type { Layout } from '../../shared/layout';
@@ -31,6 +32,35 @@ describe('published layouts', () => {
     expect(store.current.layout).toEqual(defaultLayout());
     expect(store.current.by.name).toBe('Shyft');
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'layout.json'), 'utf8'))).toMatchObject({ format: 1, rev: 1 });
+  });
+
+  it('starts a fresh folder with the big office when asked, and reads it back after a restart', () => {
+    const store = LayoutStore.load(dir, currentCatalog, 'big');
+    expect(store.startedWith).toBe('big');
+    expect(store.current).toMatchObject({ rev: 1, layout: { w: 72, h: 48 } });
+    expect(store.current.layout).toEqual(bigOfficeLayout());
+    const again = LayoutStore.load(dir);
+    expect(again.startedWith).toBeUndefined();
+    expect(again.current.layout).toEqual(bigOfficeLayout());
+  });
+
+  it('never touches an office that is already there, whatever office is asked for', () => {
+    const file = path.join(dir, 'layout.json');
+    LayoutStore.load(dir).publish(smallOffice(), by);
+    const before = fs.readFileSync(file, 'utf8');
+    const store = LayoutStore.load(dir, currentCatalog, 'big');
+    expect(store.startedWith).toBeUndefined();
+    expect(store.current.rev).toBe(2);
+    expect(store.current.layout).toEqual(smallOffice());
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('does not take a broken office file for a new folder', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fs.writeFileSync(path.join(dir, 'layout.json'), '{not json');
+    const store = LayoutStore.load(dir, currentCatalog, 'big');
+    expect(store.startedWith).toBeUndefined();
+    expect(store.current.layout).toEqual(defaultLayout());
   });
 
   it('keeps the current revision and nine earlier ones', () => {

@@ -27,6 +27,7 @@ describe('server settings from the environment', () => {
     expect(config.spritesDir).toBe(path.join(root, 'sprites'));
     expect(config.quakeDir).toBe(path.join(root, 'quake'));
     expect(config.ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
+    expect(config.startOffice).toBe('default');
     expect(config.hemisphere).toBe('north');
     expect(config.adminToken).toBeUndefined();
     expect(config.logNames).toBe(true);
@@ -186,6 +187,13 @@ describe('server settings from the environment', () => {
       'https://portal.example',
       'http://intranet.example:8080',
     ]);
+  });
+
+  it('reads START_OFFICE as default or big, and stops on anything else', () => {
+    expect(ok({ START_OFFICE: '' }).startOffice).toBe('default');
+    expect(ok({ START_OFFICE: 'default' }).startOffice).toBe('default');
+    expect(ok({ START_OFFICE: ' big ' }).startOffice).toBe('big');
+    expect(errors({ START_OFFICE: 'huge' })).toEqual(['START_OFFICE must be default or big, not "huge"']);
   });
 
   it('reads MAX_SOCKETS and MAX_SOCKETS_PER_ADDRESS as whole numbers from 1 to 10000', () => {

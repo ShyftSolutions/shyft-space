@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
 import { parseFrameAncestors } from './safety-headers';
+import { START_OFFICES, type StartOffice } from './layout-store';
 import type { TurnConfig } from './turn';
 import { missingSwitch, parseSignIn, type SignInConfig } from './sign-in';
 
@@ -22,6 +23,8 @@ export interface Config {
   spritesDir: string;
   /** QUAKE_DIR: the folder `npm run quake:setup` fills (`<root>/quake` by default); missing or empty = not installed. */
   quakeDir: string;
+  /** START_OFFICE: the office a data folder without one starts with; `default` unless set. */
+  startOffice: StartOffice;
   /** PUBLIC_URL, normalised: the address people open the office at. */
   publicUrl?: string;
   /** The origin of PUBLIC_URL; also in `allowedOrigins`. */
@@ -94,6 +97,14 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   // Not checked here: the game is optional, so a missing folder is never a reason not to start.
   const quakeText = set('QUAKE_DIR');
   const quakeDir = quakeText === undefined ? path.join(root, 'quake') : path.resolve(quakeText);
+
+  let startOffice: StartOffice = 'default';
+  const officeText = set('START_OFFICE');
+  if (officeText !== undefined) {
+    const known = START_OFFICES.find((name) => name === officeText.trim());
+    if (known) startOffice = known;
+    else errors.push(`START_OFFICE must be ${START_OFFICES.join(' or ')}, not ${JSON.stringify(officeText)}`);
+  }
 
   let publicUrl: string | undefined;
   let publicOrigin: string | undefined;
@@ -220,6 +231,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       dataDir,
       spritesDir,
       quakeDir,
+      startOffice,
       publicUrl,
       publicOrigin,
       trustProxy: trust.ok ? trust.trust : null,
