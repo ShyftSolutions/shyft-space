@@ -5,9 +5,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { builtInCatalog } from '../../shared/catalog';
 import type { Layout } from '../../shared/layout';
+import { getWorld, setWorld } from '../../shared/map';
 import { compileWorld } from '../../shared/world';
 import { TILE } from '../../src/art';
-import { buildMapCanvas, updateMapCanvas } from '../../src/render2d';
+import { Renderer2D, buildMapCanvas, updateMapCanvas } from '../../src/render2d';
 import { withObject, withWall } from './fixtures/layouts';
 import { tinyLayout, withPaint } from './paint-helpers';
 
@@ -209,5 +210,31 @@ describe('a repaint of the map', () => {
     // Far from the change: the corner of the map is as the first build left it.
     expect(tiles.has('0,0')).toBe(false);
     expect(tiles.has('15,11')).toBe(false);
+  });
+});
+
+describe('the map of the page', () => {
+  it('is painted when it is first looked at: the built-in office is never painted when another one comes first', () => {
+    const builtIn = getWorld(), real = world(withObject(tinyLayout(20, 14), { id: 't1', kind: 'table', x: 10, y: 5, rot: 0 }));
+    const n = made.length;
+    const r = new Renderer2D();
+    r.repaint(); // the season came first
+    r.setWorld(real);
+    expect(made.length).toBe(n);
+    expect(surface(r.map).px).toEqual(surface(buildMapCanvas(real)).px);
+    expect(r.map).toBe(r.map); // once
+    setWorld(builtIn);
+  });
+
+  it('follows a new office of another size, and repaints in place for one that only differs a little', () => {
+    const builtIn = getWorld(), a = world(tinyLayout()), b = world(withPaint(tinyLayout(), [[8, 5]], 'tile-square', 'floor')), c = world(tinyLayout(20, 14));
+    setWorld(a);
+    const r = new Renderer2D(), first = r.map;
+    r.setWorld(b);
+    expect(r.map).toBe(first);
+    expect(surface(r.map).px).toEqual(surface(buildMapCanvas(b)).px);
+    r.setWorld(c);
+    expect(surface(r.map).px).toEqual(surface(buildMapCanvas(c)).px);
+    setWorld(builtIn);
   });
 });
