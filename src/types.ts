@@ -35,6 +35,8 @@ export interface Player {
   samples?: Motion;
   /** Client-only: how this person is drawn while at a chair (src/seating.ts); absent for someone standing. */
   sit?: Sit;
+  /** In a go-cart (src/cart.ts draws it). */
+  cart?: true;
 }
 
 /** Someone who is not connected has no status, so their dot is grey. */

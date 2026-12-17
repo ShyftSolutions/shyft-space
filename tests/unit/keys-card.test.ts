@@ -29,7 +29,7 @@ describe('keysCardRows (the keys for the view you are in, and in a match)', () =
   it('lists the map view keys', () => {
     const rows = said(keysCardRows('2d', false));
     expect(rows).toContain('V: First person');
-    for (const want of ['WASD/Arrows: Move', 'Shift: Run', 'Space: Jump', 'Enter: Chat', 'M: Microphone', 'C: Camera', 'G: Go to your desk', 'X: Pet or plant']) expect(rows).toContain(want);
+    for (const want of ['WASD/Arrows: Move', 'Shift: Go-cart: get in, or put it away', 'Space: Jump', 'Enter: Chat', 'M: Microphone', 'C: Camera', 'G: Go to your desk', 'X: Pet or plant']) expect(rows).toContain(want);
     expect(rows.some((r) => r.startsWith('+/-'))).toBe(true); // zoom
     expect(rows.some((r) => /^Mouse|^←/.test(r))).toBe(false); // looking around is first person only
   });
@@ -52,6 +52,14 @@ describe('keysCardRows (the keys for the view you are in, and in a match)', () =
     expect(rows.some((r) => r.startsWith('V') && /overview/i.test(r))).toBe(true);
     expect(rows.some((r) => /Leave match/.test(r))).toBe(true);
     expect(rows.some((r) => r.startsWith('M:'))).toBe(false); // no mic keys in the match list
+  });
+  it('names the go-cart in both views and never in a match, where Shift still runs', () => {
+    for (const view of ['2d', '3d'] as const) {
+      expect(said(keysCardRows(view, false)), view).toContain('Shift: Go-cart: get in, or put it away');
+      const match = keysCardRows(view, true);
+      expect(match.some((r) => /cart/i.test(r.what)), view).toBe(false);
+      expect(match.filter((r) => r.keys.includes('Shift')).map((r) => r.what), view).toEqual(['Run']);
+    }
   });
   it('says Tab moves between the buttons and never that it switches the view, and Esc closes', () => {
     for (const [view, match] of [['2d', false], ['3d', false], ['3d', true]] as const) {

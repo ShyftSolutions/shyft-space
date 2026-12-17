@@ -141,6 +141,8 @@ export interface PlayerState extends Pose {
   status: PlayerStatus;
   mic: boolean;
   cam: boolean;
+  /** Set while this person sits in a go-cart: only for show. Never saved. */
+  cart?: true;
 }
 
 export type ChatScope = 'office' | 'nearby' | 'area' | 'desk';
@@ -180,6 +182,8 @@ export type ClientMsg =
   | { t: 'wave'; to: string; reply?: boolean }
   /** A jump: only for show (it changes no position and no rule). */
   | { t: 'jump' }
+  /** Get into a go-cart or put it away: only for show (where the person may go, and how fast, stays the same). Refused in a match. */
+  | { t: 'cart'; on: boolean }
   /** Office Arena: start, join or leave a match; the host begins, stops or resets it. */
   | { t: 'arena'; op: 'start' | 'join' | 'leave' | 'begin' | 'stop' | 'reset' }
   /** A shot along the aim angle `a`. The server decides what it hits. */
@@ -272,6 +276,8 @@ export type ServerMsg =
   | ({ t: 'state'; id: string } & Pose)
   /** Someone jumped; draw them rising and falling for a moment. */
   | { t: 'jump'; id: string }
+  /** Someone got into a go-cart or put it away. To its own driver only when the server decided otherwise (a match, too many changes). */
+  | { t: 'cart'; id: string; on: boolean }
   | { t: 'chat'; id: string; name: string; text: string; zone: string | null; scope?: ChatScope }
   | { t: 'links'; links: Link[]; conversation: ConversationInfo | null; full?: boolean }
   | { t: 'rtc'; from: string; data: unknown }

@@ -173,7 +173,7 @@ export function stepSeating(people: readonly Player[], world: World, now: number
     if (playing(p.id)) played.add(p);
     else if (p.moving) played.delete(p);
   }
-  const never = (p: Player) => match || played.has(p);
+  const never = (p: Player) => match || played.has(p) || !!p.cart; // someone in a go-cart has their own seat
   for (const p of people) {
     const rest = restStep(rests.get(p), { x: p.x, y: p.y, moving: p.moving || hopHeight(p.jumpAt, Date.now()) > 0 || never(p) }, now);
     rests.set(p, rest);
