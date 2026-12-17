@@ -1,6 +1,7 @@
 // Asking the server whether Quake is installed, and getting its files. Our page fetches them (so the browser's cache keeps them and a
 // progress bar can show), then hands the bytes to the game's frame; the frame itself cannot use the cache.
 import { QUAKE_ENGINE_PATHS, readQuakeIndex, type QuakeIndex } from '../../shared/quake';
+import { at } from '../base';
 
 export type InstalledQuake = Extract<QuakeIndex, { installed: true }>;
 
@@ -20,7 +21,7 @@ interface Reply {
 type Fetch = (input: string, init?: { signal?: AbortSignal }) => Promise<Reply>;
 
 /** Asks /quake/index.json. Null when there is no good answer (a server without Quake, a network failure, junk): no section, no noise. */
-export async function fetchIndex(fetcher: Fetch = (u, i) => fetch(u, i)): Promise<QuakeIndex | null> {
+export async function fetchIndex(fetcher: Fetch = (u, i) => fetch(at(u), i)): Promise<QuakeIndex | null> {
   try {
     const res = await fetcher('/quake/index.json');
     if (!res.ok) return null;
@@ -31,7 +32,7 @@ export async function fetchIndex(fetcher: Fetch = (u, i) => fetch(u, i)): Promis
 }
 
 /** The index when Quake is installed, otherwise null. */
-export async function fetchInstalled(fetcher: Fetch = (u, i) => fetch(u, i)): Promise<InstalledQuake | null> {
+export async function fetchInstalled(fetcher: Fetch = (u, i) => fetch(at(u), i)): Promise<InstalledQuake | null> {
   const index = await fetchIndex(fetcher);
   return index?.installed ? index : null;
 }
@@ -44,7 +45,7 @@ export class QuakeAvailability {
   index: InstalledQuake | null = null;
   private asking = false;
 
-  constructor(private onChange: () => void, private fetcher: Fetch = (u, i) => fetch(u, i)) {}
+  constructor(private onChange: () => void, private fetcher: Fetch = (u, i) => fetch(at(u), i)) {}
 
   get installed(): boolean {
     return this.index !== null;
@@ -170,7 +171,7 @@ export async function downloadGame(
   index: InstalledQuake,
   signal: AbortSignal,
   onProgress: (done: number, total: number, downloaded: number) => void,
-  fetcher: Fetch = (u, i) => fetch(u, i),
+  fetcher: Fetch = (u, i) => fetch(at(u), i),
   storage: GameCache | null = pageCache(),
 ): Promise<GameFiles> {
   const wanted = wantedFiles(index);

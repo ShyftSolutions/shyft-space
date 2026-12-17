@@ -1,6 +1,7 @@
 // The Quake layer: a full-window page over the office with a strip on top and the game's frame below it. The game itself runs in a
 // locked-down frame (server/quake-frame/play.js); this file fetches its files, hands them over, keeps its saves and closes it again.
 // The office keeps running underneath (calls, hearing, people); only drawing and the office's keys stop (src/main.ts).
+import { at } from '../base';
 import { icon } from '../icons';
 import { button, el, wrapFocusIndex } from '../pointing/dom';
 import { downloadGame, forgetVersion, GameFilesError, progressLine, type GameFiles, type InstalledQuake, type QuakeAvailability } from './files';
@@ -213,7 +214,7 @@ export class QuakeView {
         const lic = el('div', 'qLicences', 'Licence: ');
         c.licences.forEach((l, i) => {
           if (i > 0) lic.append(', ');
-          lic.append(link(l.label, `/quake/${index.version}/${encodeURIComponent(l.file)}`));
+          lic.append(link(l.label, at(`/quake/${index.version}/${encodeURIComponent(l.file)}`)));
         });
         item.append(lic);
       }
@@ -345,7 +346,7 @@ export class QuakeView {
     f.setAttribute('sandbox', 'allow-scripts allow-pointer-lock');
     f.setAttribute('allow', 'autoplay; gamepad');
     f.title = 'Quake';
-    f.src = '/quake/play.html';
+    f.src = at('/quake/play.html');
     const gate = (this.gate = new FrameGate());
     // The game's own page loads once. A second load means the frame went somewhere else: nothing from it is read, and it is removed.
     f.addEventListener('load', () => {
