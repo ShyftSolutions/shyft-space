@@ -340,7 +340,7 @@ describe('the centre dialogs are placed on the page middle by values the zones s
   });
 });
 
-describe('the people list: a name stays readable next to Wave and Ring (FC2.10)', () => {
+describe('the people list: one tidy row per person, the buttons in one column', () => {
   const r = rules(css);
   const decl = (sel: string) => r.filter((x) => x.selector === sel).map((x) => x.body).join(';');
   it('is up to 320 px wide, never wider than the page less both insets, and still as wide as its content (a short list stays narrow)', () => {
@@ -348,30 +348,24 @@ describe('the people list: a name stays readable next to Wave and Ring (FC2.10)'
     expect(body).toMatch(/max-width\s*:\s*min\(320px,\s*calc\(100vw - 32px\)\)/);
     expect(body).toMatch(/width\s*:\s*max-content/);
   });
-  it('the status text gives way first (it shrinks to nothing before the name does), and the tag and the buttons never shrink', () => {
-    const what = decl('.person .what');
-    expect(what).toMatch(/min-width\s*:\s*0/);
-    const shrink = Number(/flex-shrink\s*:\s*(\d+)/.exec(what)?.[1] ?? /flex\s*:\s*0\s+(\d+)/.exec(what)?.[1] ?? 1);
-    // Shrink is shared by shrink factor times width, so the status text (about 19 px) at 100 still let the name (about 83 px at 1) give 0.7 px and lose
-    // its last letter; at 10000 the name's share of any overflow is under 1/64 px (a layout unit), so it gives way only after the text has given all.
-    expect(shrink).toBeGreaterThanOrEqual(10000);
-    expect(decl('.person .tag')).toMatch(/flex\s*:\s*none/);
-    // Wave, Ring and Go to are one unbreakable piece: they stay on one line, and wrap as a whole under the person's own line when both do not fit.
-    const acts = decl('.person .acts');
-    expect(acts).toMatch(/flex\s*:\s*none/);
-    expect(acts).toMatch(/flex-wrap\s*:\s*nowrap/);
-    expect(decl('.person')).toMatch(/flex-wrap\s*:\s*wrap/);
-    const info = decl('.person .info');
-    expect(info).toMatch(/min-width\s*:\s*0/);
-    expect(info).toMatch(/max-width\s*:\s*100%/);
+  it('a row is a grid of face, text and buttons: the text takes what is left, so the buttons never move or wrap', () => {
+    expect(decl('.person')).toMatch(/grid-template-columns\s*:\s*28px minmax\(0,\s*1fr\)\s+auto/);
+    expect(decl('.person .ptext')).toMatch(/min-width\s*:\s*0/);
   });
-  it('a very long name still ends in an ellipsis, and it is the last part to shrink', () => {
-    const name = decl('.person .pname');
-    expect(name).toMatch(/min-width\s*:\s*0/);
-    expect(name).toMatch(/text-overflow\s*:\s*ellipsis/);
-    expect(name).toMatch(/overflow\s*:\s*hidden/);
-    expect(name).not.toMatch(/flex-shrink\s*:\s*(?!1\b)\d+/);
-    expect(name).not.toMatch(/(?:^|[;\s])flex\s*:/); // the name keeps the default shrink of 1
+  it('a long name and a long status line end in an ellipsis', () => {
+    for (const sel of ['.person .pname', '.person .psub']) {
+      const body = decl(sel);
+      expect(body, sel).toMatch(/min-width\s*:\s*0/);
+      expect(body, sel).toMatch(/text-overflow\s*:\s*ellipsis/);
+      expect(body, sel).toMatch(/overflow\s*:\s*hidden/);
+      expect(body, sel).toMatch(/white-space\s*:\s*nowrap/);
+    }
+  });
+  it('the three buttons are one size, at least 28 px, and show a focus ring', () => {
+    const b = decl('.person .acts button');
+    expect(b).toMatch(/width\s*:\s*28px/);
+    expect(b).toMatch(/height\s*:\s*28px/);
+    expect(decl('.person .acts button:focus-visible')).toMatch(/outline\s*:\s*2px solid var\(--accent-soft\)/);
   });
 });
 
