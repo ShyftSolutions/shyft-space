@@ -1,6 +1,5 @@
 // Office Arena: every rule of the match as a pure function. No timers, no I/O, and no randomness except a seeded
 // generator that the caller passes in. The server's MatchEngine (server/arena.ts) applies these rules and sends messages.
-import { RUN_MULT, WALK_SPEED } from './movement';
 import type { Phase, Team } from './protocol';
 import type { World } from './world';
 
@@ -408,13 +407,4 @@ export function arenaSpawns(world: World): Record<Team, { x: number; y: number }
     return picked.map((t) => ({ x: t.x + 0.5, y: t.y + 0.5 }));
   };
   return { blue: around(best.a), orange: around(best.b) };
-}
-
-/**
- * The speed check for match players: whether a move of `from` to `to`, `dtMs` after the last accepted one, is no faster than
- * running (with slack). A long pause counts as at most a second, so waiting never buys a teleport.
- */
-export function moveAllowed(from: { x: number; y: number }, to: { x: number; y: number }, dtMs: number): boolean {
-  const dt = Math.min(1000, Math.max(0, dtMs)) / 1000;
-  return Math.hypot(to.x - from.x, to.y - from.y) <= WALK_SPEED * RUN_MULT * dt * 1.5 + 0.3;
 }

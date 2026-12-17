@@ -35,7 +35,7 @@ import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
 import { PointingEngine, type PointingTimings } from './pointing';
 import { PointingStore } from './pointing-store';
 import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
-import { moveAllowed, type Timings } from '../shared/arena';
+import type { Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
 import { ShareRegistry } from './shares';
 import { OfficeState } from './office';
@@ -312,9 +312,7 @@ interface Conn {
   isAdmin: boolean;
   /** Token this connection sends to the HTTP API. */
   session: string;
-  /** Office Arena speed check: the last place and time a move was measured from. */
-  moveFrom: { x: number; y: number; at: number };
-  /** Outside a match: how far this person may still move (re-anchored at every move the server makes). */
+  /** How far this person may still move, in a match or not (re-anchored at every move the server makes). */
   allowance: Allowance;
   /** Whether the connection has made its first real move: that one is a placement (a reconnect keeps its spot). */
   placed: boolean;
@@ -856,7 +854,6 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       c.p.x = x;
       c.p.y = y;
       c.p.a = a;
-      c.moveFrom = { x, y, at: Date.now() };
       c.allowance = freshAllowance(x, y, Date.now());
       syncJam(c);
       syncPointing(c);
@@ -1193,7 +1190,6 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         p,
         isAdmin: identity?.admin === true || (!!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken),
         session: crypto.randomBytes(16).toString('hex'),
-        moveFrom: { x: p.x, y: p.y, at: Date.now() },
         allowance: freshAllowance(p.x, p.y, Date.now()),
         placed: false,
         arrived: false,
@@ -1294,7 +1290,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const ny = num(msg.y, 0, MAP_H, me.y);
       const inMatch = arena.isPlayer(me.id);
       const moved = Math.hypot(nx - me.x, ny - me.y) > 0.001;
-      // Outside a match, how far the move may go: a placement (the connection's first real move, a move onto the spawn
+      // How far the move may go: outside a match a placement (the connection's first real move, a move onto the spawn
       // point, or onto a place the server just sent them to) starts a full allowance there; anything else spends from it.
       let allowance: Allowance | null = null;
       if (moved) {
@@ -1319,8 +1315,15 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
       }
       if (inMatch && moved) {
-        // A match player cannot move while frozen (buy phase, tagged out) or from the top-down view, and cannot move faster than running.
-        if (arena.frozen(me.id) || msg.mode !== '3d' || !moveAllowed(conn.moveFrom, { x: nx, y: ny }, Date.now() - conn.moveFrom.at)) {
+        // A match player cannot move while frozen (buy phase, tagged out) or from the top-down view, and cannot move faster than
+        // running: the same distance allowance as outside a match, so moves that arrive in a bunch on an uneven connection pass.
+        if (arena.frozen(me.id) || msg.mode !== '3d') {
+          send(ws, { t: 'correct', x: me.x, y: me.y, reason: 'arena' });
+          return;
+        }
+        allowance = spendAllowance(conn.allowance, { x: nx, y: ny }, Date.now());
+        if (!allowance) {
+          moveRefused.speed++;
           send(ws, { t: 'correct', x: me.x, y: me.y, reason: 'arena' });
           return;
         }
@@ -1346,8 +1349,6 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       me.x = nx;
       me.y = ny;
       conn.trail.push(nx, ny, officeNow());
-      // The speed is measured from a checkpoint that advances at most every 200 ms, so many small hops add up to no more than running.
-      if (inMatch && Date.now() - conn.moveFrom.at >= 200) conn.moveFrom = { x: nx, y: ny, at: Date.now() };
       me.a = num(msg.a, -1e6, 1e6, me.a);
       me.mode = msg.mode === '3d' ? '3d' : '2d';
       me.moving = !!msg.moving;
@@ -1686,8 +1687,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         const wasPlayer = arena.isPlayer(me.id);
         const error = msg.op === 'start' ? arena.start(me.id) : arena.join(me.id);
-        // The match speed check measures from where they stand as they come into the match, not from where they entered the office.
-        if (!error && !wasPlayer) conn.moveFrom = { x: me.x, y: me.y, at: Date.now() };
+        // The match speed check spends from where they stand as they come into the match, not from where they entered the office.
+        if (!error && !wasPlayer) conn.allowance = freshAllowance(me.x, me.y, Date.now());
         fail(error);
       } else if (msg.op === 'leave') fail(arena.leave(me.id));
       else if (msg.op === 'begin') fail(arena.begin(me.id));

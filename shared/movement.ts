@@ -1,10 +1,10 @@
-/** How fast a body walks, in tiles per second. The server's speed check for match players uses the same numbers. */
+/** How fast a body walks, in tiles per second. The server's speed check (in a match or not) uses the same numbers. */
 export const WALK_SPEED = 3.6;
 /** The multiplier while Shift is held. */
 export const RUN_MULT = 1.8;
 
 /**
- * Outside a match the server checks how far each move goes against a distance allowance: it fills at one and a half
+ * The server checks how far each move goes, in a match or not, against a distance allowance: it fills at one and a half
  * times running speed per second of server time and holds at most one second of that plus 0.3 tiles (about 10 tiles).
  * Each accepted move spends its length from the last accepted position; a refused move spends nothing. Messages that
  * arrive in bunches (jitter, a hiccup, a 1.5 s stall) still pass, while a jump across the map does not, and waiting
