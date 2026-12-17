@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GAP_MS, LENGTH_WAIT_MS, failMajority, judgeLength, lengthTimedOut, nextAfter, positionAt, trackEnded, trackId, type Current, type Track,
+  GAP_MS, LENGTH_WAIT_MS, TRACK_MAX_S, failMajority, judgeLength, lengthTimedOut, nextAfter, positionAt, trackEnded, trackId, type Current, type Track,
 } from '../../shared/jam';
 
 const track = (n: number): Track => ({ id: trackId(n), provider: 'youtube', ref: 'dQw4w9WgXcQ', title: `Song ${n}`, by: 'ana', byName: 'Ana' });
@@ -39,10 +39,10 @@ describe('the length rule', () => {
     expect(judgeLength(cur({ len: 180 }), 60)).toBe('ignored');
     expect(judgeLength(cur({ len: 180 }), 0)).toBe('ignored');
   });
-  it.each([0, 3, 4, 1201, 5000, 12.5, -10, NaN, '90', null])('counts %s as unplayable', (len) => {
+  it.each([0, 3, 4, TRACK_MAX_S + 1, 100_000, 12.5, -10, NaN, '90', null])('counts %s as unplayable', (len) => {
     expect(judgeLength(cur(), len)).toBe('unplayable');
   });
-  it.each([5, 1200, 240])('accepts %s', (len) => {
+  it.each([5, 240, 1200, 3 * 3600, TRACK_MAX_S])('accepts %s', (len) => {
     expect(judgeLength(cur(), len)).toBe('set');
   });
   it('ends a track at its length, and not before', () => {

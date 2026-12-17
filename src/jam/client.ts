@@ -144,6 +144,7 @@ export class JamClient {
       this.blocked = false; // it is playing, so sound is not being held back
       this.onChange();
     }
+    if (player.isLive()) return; // a live stream has no shared position to keep
     const want = this.expectedPositionMs();
     if (t.len !== undefined && want >= t.len * 1000) return; // the server is about to move on
     if (Math.abs(player.positionMs() - want) > DRIFT_MS) player.seek(want);

@@ -28,7 +28,11 @@ function setup(level = 0.7) {
     stop: vi.fn(),
     setVolume: vi.fn(),
     playing: true,
+    live: false,
     at: 0,
+    isLive() {
+      return this.live;
+    },
     isPlaying() {
       return this.playing;
     },
@@ -80,6 +84,18 @@ describe('JamClient', () => {
     player.playing = false;
     vi.advanceTimersByTime(4000);
     expect(player.seek).not.toHaveBeenCalled();
+  });
+
+  it('never seeks a live stream, however far the position is from the shared one', () => {
+    const { client, player } = setup();
+    client.onMessage(trackState());
+    player.live = true;
+    player.at = 0;
+    vi.advanceTimersByTime(10_000); // the shared position is 10 s in, far from 0
+    expect(player.seek).not.toHaveBeenCalled();
+    player.live = false; // a normal song still is
+    vi.advanceTimersByTime(2000);
+    expect(player.seek).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the station playing for a listener whose own player failed, and says so to the server', () => {
