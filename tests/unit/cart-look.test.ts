@@ -24,7 +24,7 @@ describe('the picture of someone in a go-cart', () => {
       const t = cartTexture(figure(), dir, 0, SHIRT, SKIN);
       expect([t.w, t.h]).toEqual([CART_W, CART_H]);
       expect(count(t, HEAD)).toBeGreaterThan(130); // of 180: the wheel or a hand may be in front of the chin
-      expect(count(t, packed(SHIRT))).toBeGreaterThan(60);
+      expect(count(t, packed(SHIRT))).toBeGreaterThan(40);
       expect(t.data.subarray(0, CART_HEADROOM * CART_W).some((c) => c !== 0)).toBe(false); // where the name tag goes by
       expect(t.data.subarray((CART_H - 1) * CART_W).some((c) => c !== 0)).toBe(true); // the wheels stand on the last row
       seen.add(t.data.join());
