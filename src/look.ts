@@ -14,9 +14,28 @@ export function clampPitch(p: number): number {
   return Math.max(-PITCH_MAX, Math.min(PITCH_MAX, p));
 }
 
-/** The tilt after the mouse moved `movementY` pixels: moving it up looks up, unless inverted. */
-export function mouseLook(pitch: number, movementY: number, invert: boolean, sens = LOOK_SENS): number {
-  return clampPitch(pitch - movementY * sens * (invert ? -1 : 1));
+/** In a go-cart the cockpit stays put on the screen, so looking up and down is limited: this far either way, on top of the cart's resting tilt. */
+export const CART_LOOK_UP = (14 * Math.PI) / 180;
+export const CART_LOOK_DOWN = (10 * Math.PI) / 180;
+export interface PitchLimits { up: number; down: number }
+export const CART_LOOK: PitchLimits = { up: CART_LOOK_UP, down: CART_LOOK_DOWN };
+
+/** The tilt after the mouse moved `movementY` pixels: moving it up looks up, unless inverted. `limits` (a cart) narrows the range, with no dead zone: it stops at the limit. */
+export function mouseLook(pitch: number, movementY: number, invert: boolean, sens = LOOK_SENS, limits?: PitchLimits): number {
+  const p = clampPitch(pitch - movementY * sens * (invert ? -1 : 1));
+  return limits ? Math.max(-limits.down, Math.min(limits.up, p)) : p;
+}
+
+/** How long (ms) getting into a cart takes to ease a steeper view into the cart's range. */
+export const CART_EASE_MS = 200;
+
+/** The tilt `dtMs` later for someone in a cart: inside the range it stays; outside it eases in over about `CART_EASE_MS` (at once when `still`). Pure. */
+export function easeIntoCart(pitch: number, dtMs: number, still: boolean, limits: PitchLimits = CART_LOOK): number {
+  const target = Math.max(-limits.down, Math.min(limits.up, pitch));
+  if (target === pitch) return pitch;
+  if (still) return target;
+  const next = target + (pitch - target) * Math.exp(-Math.max(0, dtMs) / (CART_EASE_MS / 4));
+  return Math.abs(next - target) < 0.01 ? target : next;
 }
 
 /** The screen row of the horizon in a picture `h` rows tall; `K` is the renderer's pixels per world unit at distance 1. */

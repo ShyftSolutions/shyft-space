@@ -58,7 +58,7 @@ import { syncItems, onItemsChanged } from './items-client';
 import { Studio } from './studio/studio';
 import { onHelperStatus, setHelperStatus } from './studio/helper-ui';
 import { deskLooks, loadLayout, recompile, setDeskLooks } from './world-client';
-import { mouseLook, readInvert, writeInvert } from './look';
+import { CART_LOOK, easeIntoCart, mouseLook, readInvert, writeInvert } from './look';
 import { ArenaClient, TEAM_COLOR } from './arena/client';
 import { ArenaHud } from './arena/hud';
 import { ArenaBoard } from './arena/board';
@@ -119,6 +119,7 @@ const MOUSE_SENS = 0.0028;
 /** First person turns to face the way a Go to walk goes, but not for this long after the mouse was used. */
 const AUTO_TURN_PAUSE_MS = 1500;
 let lastMouseLookAt = -Infinity;
+let lastPitchAt = 0; // the frame clock at the last first-person frame
 let pitch = 0; // how far the view is tilted up (+) or down (-); only ever in this browser, level whenever first person opens
 let invertLook = readInvert();
 const NEARBY_RADIUS = 4;
@@ -843,7 +844,7 @@ document.addEventListener('mousemove', (e) => {
   if (mode === '3d' && document.pointerLockElement === canvas) {
     me.a += e.movementX * MOUSE_SENS;
     if (turnsView(e.movementX, e.movementY)) lastMouseLookAt = performance.now();
-    pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS);
+    pitch = mouseLook(pitch, e.movementY, invertLook, MOUSE_SENS, me.cart ? CART_LOOK : undefined);
     const card = $('playerCard');
     if (!card.hidden && Math.abs(Math.atan2(Math.sin(me.a - card3dAngle), Math.cos(me.a - card3dAngle))) > (5 * Math.PI) / 180) {
       card.hidden = true;
@@ -2516,6 +2517,9 @@ function render(now: number) {
       }),
     ];
     raycaster.fx = arenaFx3d();
+    raycaster.still = lessMotion.matches;
+    if (me.cart) pitch = easeIntoCart(pitch, now - lastPitchAt, lessMotion.matches); // a steeper view eases into the cart's range
+    lastPitchAt = now;
     // Tagged out, you watch through a teammate's eyes: their place and facing, with you as one of the people in view.
     const watched = arena.spectateTarget();
     const eyes = (watched && others.get(watched)) || me;
