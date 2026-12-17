@@ -293,9 +293,9 @@ export class PointingBoard {
     performance.measure('pointing-render', { start: t0 });
   }
 
-  /** The status line shows a refusal or note for six seconds; a timer clears it. */
+  /** The status line shows a refusal or note for six seconds, by the office's clock (they are stamped with it); a timer clears it. */
   private renderStatus() {
-    const now = Date.now();
+    const now = this.client.now();
     const text = statusText(this.client, now);
     setText(this.status, text);
     this.status.hidden = text === '';

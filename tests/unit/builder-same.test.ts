@@ -30,7 +30,7 @@ describe('sameLayout', () => {
 
 describe('a paint stroke that changes nothing takes no undo step', () => {
   const stroke = (h: History, before: ReturnType<typeof tinyLayout>, after: ReturnType<typeof tinyLayout>) => {
-    h.beginStroke(before);
+    h.beginStroke(before, 1);
     return h.endStroke(after);
   };
 
@@ -68,19 +68,19 @@ describe('a paint stroke that changes nothing takes no undo step', () => {
   it('keeps what could be redone', () => {
     const l = tinyLayout();
     const h = new History();
-    h.push(l);
-    const back = h.undo(paintFloor(l, [[2, 2]], ','))!;
+    h.push(l, 1);
+    const back = h.undo(paintFloor(l, [[2, 2]], ','), 1)!.layout;
     expect(h.canRedo()).toBe(true);
     expect(stroke(h, back, paintFloor(back, [[3, 3]], '.'))).toBe(false);
     expect(h.canRedo()).toBe(true);
-    expect(h.redo(back)).not.toBeNull();
+    expect(h.redo(back, 1)).not.toBeNull();
   });
 
   it('still makes one step when at least one tile changes', () => {
     const l = tinyLayout();
     const h = new History();
     expect(stroke(h, l, paintFloor(l, [[3, 3], [4, 3], [5, 3]], ','))).toBe(true);
-    expect(h.undo(paintFloor(l, [[3, 3], [4, 3], [5, 3]], ','))!.floor).toBe(l.floor);
+    expect(h.undo(paintFloor(l, [[3, 3], [4, 3], [5, 3]], ','), 1)!.layout.floor).toBe(l.floor);
     expect(h.canUndo()).toBe(false);
   });
 });
@@ -102,8 +102,8 @@ describe('publishing with nothing changed', () => {
     const edited = paintFloor(o.layout, [[3, 3]], ',');
     expect(nothingToPublish(o, 7, edited, false)).toBe(false);
     const h = new History();
-    h.push(o.layout);
-    expect(nothingToPublish(o, 7, h.undo(edited)!, false)).toBe(true);
+    h.push(o.layout, 7);
+    expect(nothingToPublish(o, 7, h.undo(edited, 7)!.layout, false)).toBe(true);
   });
 
   it('works as before when the office has moved on, when it is not loaded, or when a merge is open', () => {
