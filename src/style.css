@@ -1052,7 +1052,8 @@ body.building #pointingCue { display: none; }
 #pointingBoard.pbNarrow .pbQueue { width: auto; }
 #pointingBoard.pbNarrow .pbCol { flex-basis: 160px; min-width: 160px; } /* two whole columns beside the queue at 640 px, the width next to a share */
 #pointingBoard .pbColumns { flex: 1; min-width: 0; overflow: auto; }
-#pointingBoard .pbStrip { display: flex; align-items: stretch; width: max-content; min-width: 100%; min-height: 100%; }
+/* As wide as the room, not as its longest ticket title: the columns share the room evenly and the strip scrolls only when they no longer fit at their smallest. */
+#pointingBoard .pbStrip { display: flex; align-items: stretch; width: 100%; min-height: 100%; }
 #pointingBoard .pbCol { flex: 1 1 190px; min-width: 190px; max-width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
 #pointingBoard .pbCol.lit { border-color: var(--accent-soft); background: rgba(143, 154, 255, 0.12); }
 #pointingBoard .pbColHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
