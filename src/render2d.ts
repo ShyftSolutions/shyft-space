@@ -21,6 +21,7 @@ import type { PlayerStatus } from '../shared/protocol';
 import { placeMapLabel, type Box } from './hudLayout';
 import { RING_RADIUS, easeToward, hearingState } from './hearing';
 import { bodyCanvas, drawnAt } from './seating';
+import { CART_BELOW, CART_H, CART_W, cartPicture, drawDust2D, drawMarks2D } from './cart';
 
 export const UI_FONT = '"Inter", system-ui, sans-serif';
 
@@ -640,6 +641,8 @@ export class Renderer2D {
     this.stepHearing(me, players, now);
     if (this.hear.ring > 0) this.drawHearingRing(ctx, ox + me.x * s, oy + me.y * s, s, dpr);
 
+    drawMarks2D(ctx, ox, oy, s, k, now);
+
     const sorted = [...players].sort((a, b) => a.y - b.y);
     const clock = Date.now();
     // Pets and plants are painted in the same far-to-near order as people, so whoever is in front covers the other.
@@ -673,16 +676,18 @@ export class Renderer2D {
       }
       ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
       ctx.beginPath();
-      ctx.ellipse(fx, fy, 10 * k * shrink, 4 * k * shrink, 0, 0, Math.PI * 2);
+      ctx.ellipse(fx, p.cart ? fy + 4 * k : fy, (p.cart ? 22 : 10) * k * shrink, (p.cart ? 7 : 4) * k * shrink, 0, 0, Math.PI * 2);
       ctx.fill();
       // A frame is TILE px square with the feet two art pixels below the position, centred.
-      const img = bodyCanvas(p, dirFromAngle((p.sit ?? p).a), walkFrame(p));
+      const dir = dirFromAngle((p.sit ?? p).a);
       // Someone away is drawn faded, so the room reads as "not here" at a glance.
       if (dims(p.status)) ctx.globalAlpha = DIM_ALPHA;
-      ctx.drawImage(img, Math.round(fx - (TILE / 2) * k), Math.round(fy - lift - (TILE - 2) * k), TILE * k, TILE * k);
+      if (p.cart) ctx.drawImage(cartPicture(p, dir).canvas, Math.round(fx - (CART_W / 2) * k), Math.round(fy - lift - (CART_H - CART_BELOW) * k), CART_W * k, CART_H * k);
+      else ctx.drawImage(bodyCanvas(p, dir, walkFrame(p)), Math.round(fx - (TILE / 2) * k), Math.round(fy - lift - (TILE - 2) * k), TILE * k, TILE * k);
       ctx.globalAlpha = 1;
     }
     petsUpTo(Infinity);
+    drawDust2D(ctx, ox, oy, s, k, now);
 
     if (this.arena) this.drawArenaFx(ctx, ox, oy, s, k);
 

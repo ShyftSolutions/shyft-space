@@ -1,5 +1,5 @@
 import './style.css';
-import { MAP_H, MAP_W, SPAWN, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
+import { MAP_H, MAP_W, SPAWN, bodyBlocked, moveWithCollision, areaAt, areaById, deskAt, getWorld, onWorldChange } from '../shared/map';
 import { walkRules, type WalkContext } from '../shared/path';
 import { RUN_MULT, WALK_SPEED } from '../shared/movement';
 import type {
@@ -9,6 +9,8 @@ import { awayText, devicesOff, expireStatus, statusIcon, statusId, statusLabel, 
 import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
+import { stepCarts } from './cart';
+import { CartDriver, ShiftTap, cartKeys } from './cart-drive';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
@@ -322,6 +324,7 @@ const quakeView = new QuakeView({
     keys.clear();
     arenaBoard.setHeld(false);
     stopWalk('stop');
+    cart.stop();
     document.exitPointerLock();
     arenaPanel.close();
   },
@@ -648,10 +651,15 @@ window.addEventListener('keydown', (e) => {
   // While the pen is on the keys do not walk you around the office.
   if (shareStage.penOn && /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(e.code)) return;
   if (walker.active && isMoveKey(e.code)) stopWalk('key'); // Go to: any movement key hands the walking back
+  // Shift on its own is for the go-cart (src/cart-drive.ts): nothing happens until it is let go or held for a moment.
+  if (/^Shift/.test(e.code) && !e.repeat && cartKeyFree()) shiftTap.press(performance.now());
   keys.add(e.code);
 });
+// First of all listeners: any other key in between means Shift was for that key, whoever handles it (a field, a panel, the browser).
+window.addEventListener('keydown', (e) => shiftTap.key(e.code), true);
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
+  if (/^Shift/.test(e.code) && shiftTap.release() && cartKeyFree()) toggleCart();
   if (e.code === 'KeyK') arenaBoard.setHeld(false);
   // macOS sends no keyup for other keys released while ⌘ is down, so anything held then may never be let go of.
   if (e.key === 'Meta') keys.clear();
@@ -659,10 +667,20 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Meta') keys.clear(); // the same: stop walking rather than walk on forever
 });
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => {
+  keys.clear();
+  shiftTap.cancel();
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) keys.clear();
-  else {
+  if (document.hidden) {
+    keys.clear();
+    shiftTap.cancel();
+    // No frame runs to let the cart roll out: it stands still, and the others hear so.
+    if (me?.cart) {
+      stopCart();
+      sendState(true);
+    }
+  } else {
     try {
       reach.onFront();
     } catch {
@@ -892,6 +910,7 @@ function toggleBuild() {
   keys.clear();
   pitch = 0;
   stopWalk('build');
+  stopCart();
   if (!builder.active && mode === '3d') setMode('2d');
   builder.toggle();
   buildBtn.classList.toggle('on', builder.active);
@@ -1525,6 +1544,7 @@ function onMessage(msg: ServerMsg) {
           net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
           speakingReport.reconnected(me.mic);
           if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
+          if (me.cart) net.send({ t: 'cart', on: true }); // the server has forgotten the go-cart too
         },
         rest: () => {
           setSeason(session.season);
@@ -1583,6 +1603,13 @@ function onMessage(msg: ServerMsg) {
     case 'jump': {
       const p = others.get(msg.id);
       if (p) p.jumpAt = Date.now();
+      break;
+    }
+    case 'cart': {
+      // About me only when the server decided otherwise: a match began, or too many changes.
+      const p = msg.id === me.id ? me : others.get(msg.id);
+      if (p) p.cart = msg.on || undefined;
+      if (p === me) stopCart();
       break;
     }
     case 'state': {
@@ -1740,6 +1767,7 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'correct':
       stopWalk('correct');
+      stopCart();
       me.x = msg.x;
       me.y = msg.y;
       updateVoiceVolumes();
@@ -1749,6 +1777,7 @@ function onMessage(msg: ServerMsg) {
     case 'teleport':
       // The server asked us to move (to our desk, or to an invitation); the move itself is ours to make.
       stopWalk('teleport');
+      stopCart(); // rolling on would carry you out of the room or desk you were just put in
       me.x = msg.x;
       me.y = msg.y;
       updateVoiceVolumes();
@@ -2065,6 +2094,7 @@ let walkName = '';
  */
 function startWalk(p: Player, goIn: WalkContext | null = null) {
   if (arena.inMatch() || arena.teamOf(p.id) || builder.active) return;
+  if (me.cart) setCart(false); // you go there on foot
   walkId = p.id;
   walkName = p.name;
   const target = { x: p.tx, y: p.ty };
@@ -2156,14 +2186,75 @@ function updateVoiceVolumes() {
   applyVoiceVolumes(links, me, others, (peer, gain) => media.setGain(peer, gain));
 }
 
+// ------------------------------------------------------------- go-cart
+
+const cart = new CartDriver();
+const shiftTap = new ShiftTap();
+
+/** Whether Shift is for the go-cart now: the keys are the game's, and nothing open or in focus wants them. */
+function cartKeyFree(): boolean {
+  if (!me || !$('join').hidden || builder.active || arena.inMatch() || pointingBoard.isOpen || shareStage.penOn || pets.menuFor || hudPanels.anyCentre()) return false;
+  if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return false;
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === document.body || el === canvas) return true;
+  if (typingInField(el)) return false;
+  // In a panel, or on a button reached with Tab. The call panel's own buttons keep the focus after a click: that is no reason to keep you on foot.
+  return !(el.closest('.panel') && !el.closest('#callPanel')) && !el.matches(':focus-visible');
+}
+
+/** The cart stands still, at once. */
+function stopCart() {
+  cart.stop();
+  if (me?.cart) me.moving = false;
+}
+
+/** Gets you into a go-cart, or puts it away. */
+function toggleCart() {
+  if (cart.mayChange(performance.now())) setCart(!me.cart);
+}
+
+function setCart(on: boolean) {
+  if (on) stopWalk('key');
+  stopCart();
+  me.cart = on || undefined;
+  net.send({ t: 'cart', on });
+}
+
+/** What the cart asks before each small step: walls and furniture, and the doors we expect to be turned away from (the server still decides). */
+const cartWorld = {
+  blocked: bodyBlocked,
+  refused: (x: number, y: number, nx: number, ny: number) => predictEntry(x, y, nx, ny) !== null,
+};
+
+function driveCart(dt: number) {
+  const { refusedAt } = cart.step(me, cartKeys(mode, held), dt, cartWorld, performance.now());
+  const why = refusedAt && predictEntry(me.x, me.y, refusedAt.x, refusedAt.y);
+  if (!refusedAt || !why) return;
+  if (why === 'locked') blocked(why, undefined, deskAt(refusedAt.x, refusedAt.y)?.id);
+  else blocked(why, areaAt(refusedAt.x, refusedAt.y)?.id);
+}
+
 function update(dt: number) {
+  if (shiftTap.heldLongEnough(performance.now()) && cartKeyFree()) toggleCart();
+  if (me.cart && arena.inMatch()) { // the server has put it away as well
+    stopCart();
+    me.cart = undefined;
+  }
   if (builder.active) {
+    stopCart();
     builder.update(dt, keys);
     updateOthers(dt);
     updateVoiceVolumes();
     return;
   }
-  const run = held('ShiftLeft', 'ShiftRight') ? RUN_MULT : 1;
+  if (me.cart) {
+    driveCart(dt);
+    updateOthers(dt);
+    updateVoiceVolumes();
+    sendState();
+    return;
+  }
+  const run = arena.inMatch() && held('ShiftLeft', 'ShiftRight') ? RUN_MULT : 1; // in the office Shift gets you a go-cart
   let vx = 0, vy = 0;
   if (mode === '2d') {
     vx = +held('KeyD', 'ArrowRight') - +held('KeyA', 'ArrowLeft');
@@ -2322,6 +2413,7 @@ function render(now: number) {
   // Not the lobby and the match-over screen: they can stay open for hours, and only the players stand then.
   const match = arena.phase === 'buy' || arena.phase === 'play' || arena.phase === 'roundEnd';
   stepSeating(people, getWorld(), now, { match, playing: (id) => arena.teamOf(id) !== null, still: lessMotion.matches });
+  stepCarts(people, now, lessMotion.matches);
   arena.prune();
   arenaHud.update(now);
   arenaBoard.update(now);
@@ -2378,7 +2470,7 @@ function render(now: number) {
     // Tagged out, you watch through a teammate's eyes: their place and facing, with you as one of the people in view.
     const watched = arena.spectateTarget();
     const eyes = (watched && others.get(watched)) || me;
-    const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch : 0);
+    const labels = raycaster.render(eyes, eyes === me ? [...others.values()] : [me, ...[...others.values()].filter((o) => o !== eyes)], Date.now(), eyes === me ? pitch + (lessMotion.matches ? 0 : cart.shake(performance.now())) : 0, now);
     ctx.clearRect(0, 0, w, h); // the picture is in #view3d underneath; this canvas holds only the overlay
     // Labels are laid out in CSS pixels.
     ctx.save();
@@ -2510,6 +2602,7 @@ async function start() {
   net.onStatus = (isOnline) => {
     online = isOnline;
     sendGate.lose(); // a new socket or a lost one: no place goes out until its welcome has been handled
+    stopCart();
     firstLinksAt = null;
     sentNearby.clear(); // no answer comes on a new connection
     if (isOnline) {

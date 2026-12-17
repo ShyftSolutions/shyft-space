@@ -96,6 +96,19 @@ describe('sitting down and standing up', () => {
     expect(p.sit).toBeUndefined();
   });
 
+  it('never seats someone in a go-cart, takes them off a chair at once, and leaves the chair to others', () => {
+    const p = person(), q = person('q');
+    q.x += 0.1;
+    for (const t of [12_000, 13_000]) stepSeating([p], world, t, opts);
+    expect(p.sit!.k).toBe(1);
+    p.cart = true;
+    stepSeating([p], world, 13_016, opts);
+    expect(p.sit).toBeUndefined();
+    for (const t of [14_000, 15_000, 16_000]) stepSeating([p, q], world, t, opts);
+    expect(p.sit).toBeUndefined();
+    expect(q.sit!.k).toBe(1);
+  });
+
   const match = { ...opts, match: true, playing: (id: string) => id === 'a' };
 
   it('seats nobody while a match is on: players and everyone else stand up at once, without the ease', () => {
