@@ -185,7 +185,8 @@ export class CallPanel {
   /** The one place that decides whether the panel shows. It only hides: tiles and videos stay where they are. */
   private applyVisibility() {
     const foldShown = !!this.root.querySelector('.stageFold:not([hidden])');
-    const hide = this.label === null || !stripShown({ compact: this.compact, tiles: this.tiles.size, sharing: !this.banner.hidden, foldShown });
+    const dockedShown = !!this.root.querySelector('#shareStage.docked:not([hidden])'); // docked beside the board: fixed in the page, so it adds nothing to the strip's height
+    const hide = this.label === null || !stripShown({ compact: this.compact, tiles: this.tiles.size, sharing: !this.banner.hidden, foldShown, dockedShown });
     if (this.root.hidden !== hide) this.root.hidden = hide;
   }
 

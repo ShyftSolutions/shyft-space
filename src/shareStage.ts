@@ -3,6 +3,7 @@ import { MAX_SHARES } from '../shared/screen-share';
 import { icon } from './icons';
 import { InkLayer, type InkOut } from './inkLayer';
 import type { InkStore } from './inkModel';
+import type { Box } from './hudLayout';
 
 // ------------------------------------------------------------------ the plan (pure)
 
@@ -56,10 +57,28 @@ export function stagePlan(input: StageInput, prevIds: Iterable<string> = []): St
   };
 }
 
+/**
+ * Whether a share cannot reach this page: the conversation is a chain of people, and pictures only flow between two who are linked
+ * themselves, so someone at the far end is told of a share nobody sends them. In a room or a desk space everyone is linked.
+ */
+export function shareTooFar(sharer: string, selfId: string, links: readonly { peer: string }[]): boolean {
+  return sharer !== selfId && !links.some((l) => l.peer === sharer);
+}
+
+/** The line over the large picture. `frameAgo`: milliseconds since its last frame, null before the first one. '' = the picture is live. */
+export function stageStatus(c: Pick<StageItem, 'name' | 'tooFar'>, frameAgo: number | null): string {
+  if (c.tooFar) return `Move closer to ${c.name} to see their screen`;
+  if (frameAgo === null) return `Connecting to ${c.name}'s screen…`;
+  return frameAgo > PAUSED_AFTER_MS ? `${c.name}'s screen is paused` : '';
+}
+
+/** What a small picture says under it. */
+export const thumbText = (i: Pick<StageItem, 'name' | 'tooFar'>): string => (i.tooFar ? `${i.name} · move closer` : i.name);
+
 /** The line a folded stage shows: who is sharing (`others` = how many more shares are running). */
-export function foldText(large: Pick<StageItem, 'name' | 'self'>, others = 0): string {
+export function foldText(large: Pick<StageItem, 'name' | 'self'> & { tooFar?: boolean }, others = 0): string {
   const first = large.self ? 'You are' : `${large.name} is`;
-  if (!others) return `${first} sharing`;
+  if (!others) return large.tooFar ? `${first} sharing, move closer to see it` : `${first} sharing`;
   return `${large.self ? 'You' : large.name} and ${others} more are sharing`;
 }
 
@@ -82,6 +101,8 @@ export interface StageItem {
   drawing: boolean;
   /** It is your own share, shown in the app so you can draw on it. */
   self: boolean;
+  /** The sharer is not linked to this page, so no picture can come (`shareTooFar`). */
+  tooFar: boolean;
 }
 
 export interface StageView {
@@ -100,6 +121,10 @@ export class ShareStage {
   onPick: (shareId: string) => void = () => {};
   /** Called when the viewer presses Show on the folded bar. */
   onShowFolded: () => void = () => {};
+  /** Called when the viewer presses Hide on the docked share (it goes back to the chip in the strip). */
+  onHideDocked: () => void = () => {};
+  /** Called when a share starts or stops being shown (there is something to show now, or nothing). */
+  onShowingChange: (showing: boolean) => void = () => {};
   /** Called with the sharer's peer id and a 0-1 level for their shared sound. */
   onScreenVolume: (sharer: string, value: number) => void = () => {};
 
@@ -121,6 +146,13 @@ export class ShareStage {
   /** Folded to one bar line (the Pointing board is open): the shares keep running, the stage is not shown. */
   private folded = false;
   private others = 0;
+  /** Docked beside the Pointing board: placed on the page by the board (`dock`), never moved in the DOM so the picture does not restart. */
+  private dockBox: Box | null = null;
+  private dockKey = '';
+  private dockTimer = 0;
+  private wasShowing = false;
+  private showBtn = document.createElement('button');
+  private hideBtn = document.createElement('button');
   private foldBar = document.createElement('div');
   private foldLabel = document.createElement('span');
   private lastFrameAt = 0;
@@ -159,12 +191,18 @@ export class ShareStage {
     this.thumbRow.className = 'stageThumbs';
     this.foldBar.className = 'stageFold';
     this.foldBar.hidden = true;
-    const show = document.createElement('button');
+    const show = this.showBtn;
     show.type = 'button';
     show.className = 'stagebtn';
     show.textContent = 'Show';
     show.onclick = () => this.onShowFolded();
     this.foldBar.append(this.foldLabel, show);
+    this.hideBtn.type = 'button';
+    this.hideBtn.className = 'stagebtn stageHide';
+    this.hideBtn.textContent = 'Hide';
+    this.hideBtn.title = 'Fold the shared screen back to one line in the call strip';
+    this.hideBtn.hidden = true;
+    this.hideBtn.onclick = () => this.onHideDocked();
 
     this.mute.type = 'button';
     this.mute.className = 'stagebtn';
@@ -207,7 +245,7 @@ export class ShareStage {
     this.inkTools.className = 'stageInk';
     this.inkTools.hidden = true;
     this.makeInkButtons();
-    bar.append(this.label, this.inkTools, this.sound, this.full);
+    bar.append(this.label, this.inkTools, this.sound, this.full, this.hideBtn);
     const frame = document.createElement('div');
     frame.className = 'stageFrame';
     frame.append(this.main, this.status, this.cue);
@@ -241,6 +279,10 @@ export class ShareStage {
     this.current = large;
     this.others = view.thumbs.length;
     this.syncFold();
+    if ((large !== null) !== this.wasShowing) {
+      this.wasShowing = large !== null;
+      this.onShowingChange(this.wasShowing);
+    }
     if (!large) {
       if (document.fullscreenElement === this.el) void document.exitFullscreen();
       this.main.srcObject = null;
@@ -290,11 +332,61 @@ export class ShareStage {
     this.syncFold();
   }
 
+  /** Something is showing (a share is running and has a stage), docked, folded or in the panel. */
+  get showing(): boolean {
+    return this.current !== null;
+  }
+
+  /**
+   * Docks the share in `box` (page pixels) beside the Pointing board while the board is open, or, with null, folds it to the chip again
+   * (or leaves it where the panel has it once the board is closed). The element never moves in the page: it only gets `position: fixed`
+   * through the `docked` class, so the video keeps playing. `animate` lets this one change glide (left, top, width, height).
+   */
+  dock(box: Box | null, animate = false) {
+    const key = box ? `${box.x},${box.y},${box.w},${box.h}` : '';
+    if (key === this.dockKey) return;
+    const was = this.dockBox !== null;
+    this.dockKey = key;
+    this.dockBox = box;
+    if (animate && was && box) {
+      this.el.classList.add('dockMoving');
+      clearTimeout(this.dockTimer);
+      this.dockTimer = window.setTimeout(() => this.el.classList.remove('dockMoving'), 220);
+    }
+    if (!box && was && this.folded) {
+      // Folded again (Hide or a narrow window): there is nothing to draw on and no full window to stay in.
+      if (document.fullscreenElement === this.el) void document.exitFullscreen();
+      if (this.penOn) this.setPen(false);
+    }
+    this.syncFold();
+    this.layer?.wake(); // the ink follows the frame's new size (its own observer refits it); draw what is waiting
+  }
+
+  /** The share is docked and showing. */
+  get docked(): boolean {
+    return this.folded && this.dockBox !== null && this.current !== null;
+  }
+
+  /** Moves keyboard focus to the Hide button (after Show) or to the chip's Show button (after Hide), so focus is never lost. */
+  focusCounterpart(docked: boolean) {
+    (docked ? this.hideBtn : this.showBtn).focus();
+  }
+
   private syncFold() {
     const c = this.current;
-    this.el.hidden = !c || this.folded;
+    const docked = this.docked;
+    this.el.hidden = !c || (this.folded && !docked);
     if (!this.foldBar.isConnected) this.el.before(this.foldBar);
-    this.foldBar.hidden = !c || !this.folded;
+    this.foldBar.hidden = !c || !this.folded || docked;
+    this.hideBtn.hidden = !docked;
+    this.el.classList.toggle('docked', docked);
+    if (docked && this.dockBox) {
+      const b = this.dockBox;
+      this.el.style.setProperty('--dock-x', `${b.x}px`);
+      this.el.style.setProperty('--dock-y', `${b.y}px`);
+      this.el.style.setProperty('--dock-w', `${b.w}px`);
+      this.el.style.setProperty('--dock-h', `${b.h}px`);
+    }
     if (c) this.foldLabel.textContent = foldText(c, this.others);
   }
 
@@ -343,8 +435,8 @@ export class ShareStage {
         t = { el, video };
         this.thumbs.set(item.shareId, t);
       }
-      (t.el.querySelector('.thumbName') as HTMLElement).textContent = item.name;
-      t.el.title = `Watch ${item.name}'s screen`;
+      (t.el.querySelector('.thumbName') as HTMLElement).textContent = thumbText(item);
+      t.el.title = item.tooFar ? `Move closer to ${item.name} to see their screen` : `Watch ${item.name}'s screen`;
       const track = item.stream?.getVideoTracks()[0];
       if ((t.video.srcObject as MediaStream | null)?.getVideoTracks()[0] !== track) t.video.srcObject = item.stream && track ? item.stream : null;
     }
@@ -479,15 +571,13 @@ export class ShareStage {
   private updateStatus() {
     const c = this.current;
     if (!c) return;
-    const now = performance.now();
-    if (!this.lastFrameAt) this.status.textContent = `Connecting to ${c.name}'s screen…`;
-    else if (now - this.lastFrameAt > PAUSED_AFTER_MS) this.status.textContent = `${c.name}'s screen is paused`;
-    else this.status.textContent = '';
+    this.status.textContent = stageStatus(c, this.lastFrameAt ? performance.now() - this.lastFrameAt : null);
     this.status.hidden = !this.status.textContent;
   }
 
   destroy() {
     clearInterval(this.watchTimer);
+    clearTimeout(this.dockTimer);
     clearTimeout(this.cueTimer);
   }
 }

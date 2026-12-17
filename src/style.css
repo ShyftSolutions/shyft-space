@@ -810,6 +810,19 @@ body.building #deskCard, body.building #deskHint, body.building #deskCue { displ
 #shareStage .stagebtn span { margin-left: 4px; }
 .shareBanner .bannerActions { display: flex; gap: 6px; }
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
+/* Docked beside the Pointing board (src/pointing/layout.ts splitWithShare): the element stays where it is in the page and is only placed on the page,
+   so the video keeps playing; the box comes in custom properties (never inline sizes), which the full window rule below overrides. */
+#shareStage.docked { position: fixed; left: var(--dock-x, 0); top: var(--dock-y, 0); width: var(--dock-w, 420px); height: var(--dock-h, 300px); max-width: none; flex-basis: auto; gap: 8px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); z-index: var(--z-overlay); animation: dockIn 170ms ease-out; }
+#shareStage.docked .stageBar { flex: none; flex-wrap: wrap; gap: 6px 10px; min-height: 28px; }
+#shareStage.docked .stageLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#shareStage.docked .stageFrame { flex: 1; min-height: 0; height: auto; }
+#shareStage.docked .stageThumbs { flex: none; max-height: 72px; }
+#shareStage.docked .stageThumb { height: 68px; }
+#shareStage.docked.dockMoving { transition: left 180ms ease-out, top 180ms ease-out, width 180ms ease-out, height 180ms ease-out; }
+#shareStage.docked:fullscreen { left: 0; top: 0; width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; animation: none; }
+#shareStage.docked:fullscreen .stageHide { display: none; }
+@keyframes dockIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #shareStage.docked { animation: none; } #shareStage.docked.dockMoving { transition: none; } }
 /* With the stage open the panel can outgrow a short window: it scrolls inside the room the call zone leaves (above the bottom band). */
 #callPanel { max-height: var(--hud-call-max-h, calc(100vh - 80px)); overflow-y: auto; }
 
@@ -970,9 +983,28 @@ body.building #deskCard, body.building #deskHint, body.building #deskCue { displ
 body.building #pointingCue { display: none; }
 /* Above the map, the people list and the chat; the side panels (--z-side), the notices and the character screen stay above it. The bar, the view switch and the
    small map are never under it (src/pointing/layout.ts). The call panel keeps its own layer: the board is placed below it and never overlaps it. */
-#pointingBoard { z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-/* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable; the closed log is not raised, so it stays under the board. */
+#pointingBoard { z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 16px 20px; opacity: 1; transform: none; transition: opacity 170ms ease-out, transform 170ms ease-out, display 170ms allow-discrete; }
+/* Opening and closing: a short fade and a few pixels of rise. The script only sets `hidden`; display is transitioned (allow-discrete) so the leaving board is still drawn for those 170 ms,
+   and not clickable. At rest the transform is `none`: the dragged ticket's ghost is `position: fixed` inside the board and must not be placed against it. */
+#pointingBoard[hidden] { opacity: 0; transform: translateY(6px); pointer-events: none; }
+@starting-style { #pointingBoard:not([hidden]) { opacity: 0; transform: translateY(6px); } }
+/* A share arriving, leaving or being picked lets the board's box glide for 200 ms (src/pointing/board.ts adds the class for that change only; resizes, side panels and drags never glide). */
+#pointingBoard.pbMoving { transition: opacity 170ms ease-out, transform 170ms ease-out, display 170ms allow-discrete, left 180ms ease-out, top 180ms ease-out, width 180ms ease-out, height 180ms ease-out; }
+/* The board changing between the columns and the results fades the new content in; its height never animates. */
+#pointingBoard .pbMain:not([hidden]), #pointingBoard .pbResults:not([hidden]) { animation: pbFadeIn 170ms ease-out; }
+@keyframes pbFadeIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #pointingBoard, #pointingBoard.pbMoving { transition: none; }
+  #pointingBoard .pbMain:not([hidden]), #pointingBoard .pbResults:not([hidden]) { animation: none; }
+}
+/* No columns on show (results, or no session yet): a column of its own, as tall as its content up to the room there is; the body scrolls, the head, the buttons and the help stay. */
+#pointingBoard.pbCompact .pbBody { flex: 0 1 auto; }
+/* A share is shown under the board's head (a narrow window): the board is only its head, status, bar and banner. */
+#pointingBoard.pbStacked .pbBody, #pointingBoard.pbStacked .pbHelp { display: none; }
+/* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable. The closed log would stick out from under the board, so while the board shows it is
+   invisible (and takes no clicks) but not removed: it keeps its role="log", and new lines are still read out. */
 :root:has(#pointingBoard:not([hidden])) #chat[data-open="true"] { z-index: var(--z-side); }
+:root:has(#pointingBoard:not([hidden])) #chat[data-open="false"] { opacity: 0; pointer-events: none; }
 #pointingBoard .pbHead { display: flex; align-items: center; gap: 12px; flex: none; }
 #pointingBoard .pbTitle { margin: 0; font: 800 16px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pointingBoard .pbState { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1009,9 +1041,20 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbPersonTools:not(:has(> :not([hidden]))) { display: none; }
 #pointingBoard .pbHelp { margin: 0; flex: none; font-size: 12px; color: var(--muted); }
 #pointingBoard .pbHelp b { color: var(--text); font-weight: 800; }
+/* The live board by its own width (classes set from the script, src/pointing/layout.ts boardSize): wide gives the people and the queue more room; narrow puts the people in one row on top. */
+#pointingBoard.pbWide .pbPeople { width: 220px; }
+#pointingBoard.pbWide .pbQueue { width: 300px; }
+#pointingBoard.pbNarrow .pbMain { display: grid; grid-template-columns: minmax(0, 1fr) 200px; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+#pointingBoard.pbNarrow .pbPeople { grid-column: 1 / -1; width: auto; flex-direction: row; align-items: center; gap: 8px; overflow: auto hidden; }
+#pointingBoard.pbNarrow .pbPeopleHead { flex: none; }
+#pointingBoard.pbNarrow .pbPeopleList { flex-direction: row; gap: 8px; }
+#pointingBoard.pbNarrow .pbPerson { flex: none; width: 168px; }
+#pointingBoard.pbNarrow .pbQueue { width: auto; }
+#pointingBoard.pbNarrow .pbCol { flex-basis: 160px; min-width: 160px; } /* two whole columns beside the queue at 640 px, the width next to a share */
 #pointingBoard .pbColumns { flex: 1; min-width: 0; overflow: auto; }
-#pointingBoard .pbStrip { display: flex; align-items: stretch; width: max-content; min-width: 100%; min-height: 100%; }
-#pointingBoard .pbCol { flex: none; width: 190px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
+/* As wide as the room, not as its longest ticket title: the columns share the room evenly and the strip scrolls only when they no longer fit at their smallest. */
+#pointingBoard .pbStrip { display: flex; align-items: stretch; width: 100%; min-height: 100%; }
+#pointingBoard .pbCol { flex: 1 1 190px; min-width: 190px; max-width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
 #pointingBoard .pbCol.lit { border-color: var(--accent-soft); background: rgba(143, 154, 255, 0.12); }
 #pointingBoard .pbColHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 #pointingBoard .pbColHead b { font: 800 22px/1 var(--font); }
@@ -1141,28 +1184,44 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbImportRows span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pointingBoard .pbImportFoot { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Results (after End, and an opened past session): in place of the columns; no motion */
-#pointingBoard .pbResults { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 12px 16px 16px; max-width: 720px; }
+#pointingBoard .pbResults { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 0; }
 #pointingBoard .pbResults[hidden] { display: none; }
-#pointingBoard .pbResTotals { margin: 0; font: 800 18px/1.4 var(--font); }
-#pointingBoard .pbResScale { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+/* The totals as a header of blocks: a big number and a small word under it (the group's name is the whole sentence). */
+#pointingBoard .pbResStats { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+#pointingBoard .pbResStat { display: flex; flex-direction: column; gap: 2px; min-width: 64px; }
+#pointingBoard .pbResStatNum { font: 800 28px/1.1 var(--font); font-variant-numeric: tabular-nums; }
+#pointingBoard .pbResStatLabel { font-size: 13px; color: var(--muted); }
+/* One toolbar row; the Scale select is at its right end. */
+#pointingBoard .pbEndedButtons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#pointingBoard .pbResScale { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--muted); }
+#pointingBoard .pbCopyNote { font-size: 13px; color: var(--muted); }
 #pointingBoard .pbResEmpty, #pointingBoard .pbResNote { margin: 0; font-size: 13px; color: var(--muted); }
-#pointingBoard .pbResCol, #pointingBoard .pbResLeft { align-self: stretch; display: flex; flex-direction: column; gap: 4px; }
-#pointingBoard .pbResColHead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 0; font: 800 14px/1.3 var(--font); }
-#pointingBoard .pbResColHead b { font-size: 22px; line-height: 1; }
-#pointingBoard .pbResPts { color: var(--accent-soft); }
-#pointingBoard .pbResPoints { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--accent-soft); }
+/* A row per column: a fixed cell on the left (label, points, count), the tickets on the right, one to a line. */
+#pointingBoard .pbResCol { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px 16px; align-items: start; padding: 12px 0 0; border-top: 1px solid var(--line); }
+#pointingBoard .pbResColHead { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; min-width: 0; }
+#pointingBoard .pbResColName { margin: 0; font: 800 22px/1.1 var(--font); overflow-wrap: anywhere; }
+#pointingBoard .pbResColHead .pbColCount { font-size: 13px; }
+#pointingBoard .pbResPts { font-size: 14px; color: var(--accent-soft); }
+#pointingBoard .pbResPoints { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 #pointingBoard .pbResPoints input { width: 6ch; }
 #pointingBoard .pbResHead { margin: 0; font: 800 14px/1.3 var(--font); color: var(--muted); }
-#pointingBoard .pbResTickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-#pointingBoard .pbResKey { color: var(--muted); }
+#pointingBoard .pbResTickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 14px; }
+#pointingBoard .pbResTickets li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+#pointingBoard .pbResKey { flex: none; font-size: 13px; color: var(--muted); }
+#pointingBoard .pbResTitle { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#pointingBoard .pbResTickets .pbTagChip { flex: none; font-size: 13px; }
 #pointingBoard .pbResMore { color: var(--muted); }
-#pointingBoard .pbResTurns { align-self: stretch; }
-#pointingBoard .pbResTurnHead { margin: 0 0 2px; font: 700 11px/1.3 var(--font); color: var(--muted); }
-#pointingBoard .pbResTurnList { list-style: none; margin: 0; padding: 0; font-size: 11px; color: var(--muted); }
-#pointingBoard .pbResTurnName { font-weight: 700; }
+/* Under about 560 px of board width the left cell sits on top of its tickets (the class is set from the board's own width). */
+#pointingBoard.pbSlim .pbResCol { grid-template-columns: minmax(0, 1fr); }
+#pointingBoard.pbSlim .pbResColHead { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+/* Turn time: small, muted and last; a small table with tabular numbers. */
+#pointingBoard .pbResTurns { padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
+#pointingBoard .pbResTurnHead { margin: 0 0 4px; font: 700 13px/1.3 var(--font); color: var(--muted); }
+#pointingBoard .pbResTurnList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#pointingBoard .pbResTurnList li { display: grid; grid-template-columns: minmax(80px, 200px) 56px minmax(0, 1fr); gap: 16px; align-items: baseline; }
+#pointingBoard .pbResTurnName { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pointingBoard .pbResTurnPlaced { opacity: 0.8; }
-#pointingBoard .pbEndedButtons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#pointingBoard .pbCopyNote { font-size: 13px; color: var(--muted); }
+#pointingBoard .pbResTurnList .pbTime { font-size: 13px; }
 /* Recent sessions: a button in the header and a short list under it; no motion */
 #pointingBoard .pbRecent { position: relative; flex: none; }
 #pointingBoard .pbRecent[hidden], #pointingBoard .pbRecentList[hidden] { display: none; }
@@ -1174,7 +1233,9 @@ body.building #pointingCue { display: none; }
 #callPanel.compact .head { display: none; } /* Share screen is the bar's button now, so the strip has no heading */
 #callPanel.compact .tile { flex: none; width: 112px; height: auto; aspect-ratio: 16 / 9; transition: none; }
 #callPanel.compact .tile canvas { width: 36px; height: 36px; }
-#callPanel.compact .tile .who { padding: 1px 4px; font-size: 11px; }
+/* A name ends in an ellipsis and is never cut off mid-word; the status badge is left out of the strip so "🔇 Sanjay (you)" fits 112 px. */
+#callPanel.compact .tile .who { display: block; padding: 1px 4px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#callPanel.compact .tile .who .status-badge { display: none; }
 #callPanel.compact .tile .tilebar { bottom: 16px; }
 #callPanel.compact .tile .tilebtn { padding: 0 6px; font-size: 10px; }
 #callPanel.compact .tile .tilebtn svg { width: 12px; height: 12px; }
@@ -1183,7 +1244,7 @@ body.building #pointingCue { display: none; }
 #callPanel.compact .shareBanner video { display: none; }
 #callPanel.compact .shareBanner .bannerText { flex-direction: row; align-items: center; gap: 6px; font-size: 11px; }
 #callPanel.compact .shareBanner .bannerActions { gap: 4px; }
-#callPanel.compact .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }
+#callPanel.compact .stageFold .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }
 
 /* ---------------------------------------------------------------- Quake, played alone (src/quake/view.ts) */
 /* A full window over the office, level with the character screen: notices, rings and knocks (--z-notice) stay on top of it. */

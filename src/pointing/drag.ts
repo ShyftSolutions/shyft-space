@@ -30,6 +30,8 @@ export interface DragDeps {
   queue: Queue;
   /** A drop was sent: draw "placing…". */
   onChange(): void;
+  /** A carried ticket was put down (dropped or cancelled): the page may move again. */
+  onEnd?(): void;
 }
 
 interface Held {
@@ -160,6 +162,7 @@ export class Drag {
   private finish() {
     const h = this.held;
     if (!h) return;
+    const carried = h.dragging;
     this.held = null;
     cancelAnimationFrame(h.raf);
     document.removeEventListener('pointermove', this.move);
@@ -175,5 +178,6 @@ export class Drag {
     this.deps.root.classList.remove('pbDragging');
     this.deps.columns.light(null);
     this.deps.queue.light(false);
+    if (carried) this.deps.onEnd?.();
   }
 }

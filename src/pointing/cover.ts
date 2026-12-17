@@ -9,18 +9,20 @@ export interface CoverItem {
   raised: boolean;
 }
 
-/** One answer per item: the board sits on it, it is shown and it is not raised over the board. */
-export function coverInert(items: CoverItem[], board: Box): boolean[] {
-  return items.map((i) => !i.hidden && !i.raised && boxesOverlap(i.box, board));
+/** One answer per item: the board (or the share docked beside it: `covers` takes both boxes) sits on it, it is shown and it is not raised over the board. */
+export function coverInert(items: CoverItem[], covers: Box | readonly Box[]): boolean[] {
+  const boxes: readonly Box[] = 'x' in covers ? [covers] : covers;
+  return items.map((i) => !i.hidden && !i.raised && boxes.some((b) => boxesOverlap(i.box, b)));
 }
 
-export type EscapeStep = 'chat' | 'panel' | 'board';
+export type EscapeStep = 'pen' | 'chat' | 'panel' | 'board';
 
 /**
- * Esc while the board is open: an opened chat (it lies over the board) closes first, then a side panel (Status, Admin, Pets, Arena, Keys),
- * then the board's own Esc, which closes the details or the import preview before the board.
+ * Esc while the board is open: the pen on the docked share goes down first, then an opened chat (it lies over the board) closes,
+ * then a side panel (Status, Admin, Pets, Arena, Keys), then the board's own Esc, which closes the details or the import preview before the board.
  */
-export function boardEscapeStep(s: { chatOpen: boolean; sidePanel: boolean }): EscapeStep {
+export function boardEscapeStep(s: { chatOpen: boolean; sidePanel: boolean; penOn?: boolean }): EscapeStep {
+  if (s.penOn) return 'pen';
   if (s.chatOpen) return 'chat';
   return s.sidePanel ? 'panel' : 'board';
 }

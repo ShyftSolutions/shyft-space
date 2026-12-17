@@ -18,6 +18,13 @@ describe('stripShown', () => {
   it('shows alone while a folded share is waiting', () => {
     expect(stripShown({ ...base, tiles: 1, foldShown: true })).toBe(true);
   });
+  it('shows alone while a share is docked beside the board (it lives in the strip\'s page)', () => {
+    expect(stripShown({ ...base, tiles: 1, dockedShown: true })).toBe(true);
+    expect(stripShown({ ...base, tiles: 0, dockedShown: true })).toBe(true);
+  });
+  it('a docked share counts like a folded one: neither shows it for nobody else, once it is gone', () => {
+    expect(stripShown({ ...base, tiles: 1, dockedShown: false })).toBe(false);
+  });
   it('treats no tiles like alone', () => {
     expect(stripShown({ ...base, tiles: 0 })).toBe(false);
   });

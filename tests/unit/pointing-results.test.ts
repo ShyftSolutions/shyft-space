@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PastSummary, PointingReport } from '../../shared/pointing-report';
-import { pointsEdit, resultsPlan, type ResultsContext } from '../../src/pointing/results';
+import { pointsEdit, resultsPlan, statBlocks, type ResultsContext } from '../../src/pointing/results';
 
 const END = Date.UTC(2026, 11, 14, 10, 0);
 
@@ -154,5 +154,28 @@ describe('pointsEdit (Enter or blur in a points field)', () => {
   });
   it('puts the old number back for anything that is not a whole number in range', () => {
     for (const raw of ['-1', '2.5', 'abc', '1e3', '10000', '08']) expect(pointsEdit(raw, '8')).toEqual({ send: false, revert: true });
+  });
+});
+
+describe('statBlocks (the header of the results)', () => {
+  const stats = { tasksPointed: 3, totalPoints: 7, participants: 3, durationMs: 38 * 60_000 };
+  it('tickets, points, people and the time, each a number and a word', () => {
+    expect(statBlocks(stats)).toEqual([
+      { value: '3', label: 'tickets' },
+      { value: '7', label: 'points' },
+      { value: '3', label: 'people' },
+      { value: '38', label: 'minutes' },
+    ]);
+  });
+  it('singular words for one, "<1 minute" for a very short session, hours as h:mm', () => {
+    const one = statBlocks({ tasksPointed: 1, totalPoints: 1, participants: 1, durationMs: 60_000 });
+    expect(one.map((b) => b.label)).toEqual(['ticket', 'point', 'person', 'minute']);
+    expect(statBlocks({ ...stats, durationMs: 20_000 })[3]).toEqual({ value: '<1', label: 'minute' });
+    expect(statBlocks({ ...stats, durationMs: 65 * 60_000 })[3]).toEqual({ value: '1:05', label: 'hours' });
+  });
+  it('the plan carries them next to the full sentence', () => {
+    const plan = resultsPlan(report(), 'ended-here', false, ctx());
+    expect(plan.stats).toHaveLength(4);
+    expect(plan.totals).toBe('3 tickets, 7 points, 38 minutes, 3 people');
   });
 });
