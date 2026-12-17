@@ -58,7 +58,7 @@ describe('keysCardRows (the keys for the view you are in, and in a match)', () =
       expect(said(keysCardRows(view, false)), view).toContain('Shift: Go-cart: get in, or put it away');
       const match = keysCardRows(view, true);
       expect(match.some((r) => /cart/i.test(r.what)), view).toBe(false);
-      for (const r of match.filter((r) => r.keys.includes('Shift'))) expect(r.what).toBe('Run');
+      expect(match.filter((r) => r.keys.includes('Shift')).map((r) => r.what), view).toEqual(['Run']);
     }
   });
   it('says Tab moves between the buttons and never that it switches the view, and Esc closes', () => {

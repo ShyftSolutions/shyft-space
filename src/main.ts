@@ -207,6 +207,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   onOpenChange: (open) => {
     if (open) {
       keys.clear(); // held keys stop at once
+      stopCart(); // rolling on could carry you out of the room, and out of its call
       document.exitPointerLock?.();
     }
     shareStage.setFolded(open); // a running share folds to one bar line in the call panel

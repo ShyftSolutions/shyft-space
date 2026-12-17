@@ -1,4 +1,6 @@
 // When Shift is for the go-cart, what the held keys ask of it, and how it stops (src/cart-drive.ts).
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CartWorld } from '../../shared/cart';
 import { CART_PER_SECOND } from '../../shared/cart';
@@ -96,5 +98,16 @@ describe('the cart between frames', () => {
     expect(most).toBeGreaterThan(0.002);
     expect(most).toBeLessThan(0.05);
     expect(d.shake(5000)).toBe(0);
+  });
+});
+
+describe('the cart in src/main.ts', () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
+  it('stands still when the Pointing board opens: rolling on could end the call of the room you are in', () => {
+    expect(main).toMatch(/onOpenChange: \(open\) => \{\s*if \(open\) \{[^}]*\bstopCart\(\);/);
+  });
+  it('stands still when the server moves you and when the connection changes', () => {
+    for (const why of ['correct', 'teleport']) expect(main, why).toMatch(new RegExp(`stopWalk\\('${why}'\\);\\s*stopCart\\(\\);`));
+    expect(main).toMatch(/sendGate\.lose\(\);[^\n]*\n\s*stopCart\(\);/);
   });
 });
