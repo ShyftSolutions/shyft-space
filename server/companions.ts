@@ -159,7 +159,7 @@ export class CompanionBook {
   // ---------------------------------------------------------------- pets
 
   adopt(member: { memberId: string; name: string }, kind: unknown, color: unknown, name: unknown): CompanionError | null {
-    if (!isPetKind(kind) || !isPetColor(color)) return 'bad';
+    if (!isPetKind(kind) || !isPetColor(kind, color)) return 'bad';
     const r = this.record(member.memberId, member.name);
     if (r.pet) return 'has-pet';
     const now = this.o.now();
@@ -171,7 +171,7 @@ export class CompanionBook {
   editPet(memberId: string, change: { name?: unknown; color?: unknown }): CompanionError | null {
     const pet = this.records.get(memberId)?.pet;
     if (!pet) return 'no-pet';
-    if (change.color !== undefined && !isPetColor(change.color)) return 'bad';
+    if (change.color !== undefined && !isPetColor(pet.kind, change.color)) return 'bad';
     if (change.name !== undefined) pet.name = cleanPetName(change.name, PET_KINDS[pet.kind].name);
     if (change.color !== undefined) pet.color = change.color as PetColor;
     this.o.onChange();

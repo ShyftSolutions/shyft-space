@@ -51,6 +51,14 @@ describe('saved pets and plants', () => {
     expect(a.away).toEqual([{ by: 'Sam', byMember: uuid(2), action: 'feed', at: 9, name: 'Miso' }]);
   });
 
+  it('keeps a tuxedo cat, and drops a color its kind does not come in', () => {
+    const pet = (kind: string, color: number) => ({ ownerName: 'Ann', lastSeen: 1, away: [], plants: [], pet: { kind, color, name: 'X', adoptedAt: 1, lastCareAt: 1 } });
+    const c = parseState({ ...base, companions: { [uuid(1)]: pet('cat', 3), [uuid(2)]: pet('dog', 3), [uuid(3)]: pet('cat', 4) } }).companions!;
+    expect(c[uuid(1)].pet).toMatchObject({ kind: 'cat', color: 3 });
+    expect(c[uuid(2)].pet).toBeUndefined();
+    expect(c[uuid(3)].pet).toBeUndefined();
+  });
+
   it('keeps the 2000 most recently seen members, counting those online as newest', () => {
     const companions: Record<string, object> = {};
     for (let i = 1; i <= 2003; i++) companions[uuid(i)] = { ownerName: `M${i}`, lastSeen: i, away: [], plants: [], pet: { kind: 'cat', color: 0, name: 'C', adoptedAt: 1, lastCareAt: 1 } };

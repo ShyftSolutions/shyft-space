@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DESKS, SPAWN, areaAt, isBlocking } from '../../shared/map';
 import {
-  HAPPY_MS, IDLE_AFTER_MS, NAME_MAX, NEGLECT_MS, Trail, actionFits, careCheck, cleanPetName, dayKey, daysToNext, droopy, isCareAction,
+  HAPPY_MS, IDLE_AFTER_MS, NAME_MAX, NEGLECT_MS, PET_KINDS, Trail, actionFits, careCheck, cleanPetName, dayKey, daysToNext, droopy, isCareAction,
   isPetColor, isPetKind, isPlantKind, moodOf, nextSpot, petCornerSpot, petPose, petRestSpot, plantSpots, stageOf, water,
 } from '../../shared/pets';
 
@@ -27,11 +27,20 @@ describe('pets: names and choices', () => {
     expect(isPetKind('toString')).toBe(false);
     expect(['sunflower', 'tulip', 'cactus', 'fern'].every(isPlantKind)).toBe(true);
     expect(isPlantKind('rose')).toBe(false);
-    expect([0, 1, 2].every(isPetColor)).toBe(true);
-    expect(isPetColor(3)).toBe(false);
-    expect(isPetColor('1')).toBe(false);
+    for (const kind of ['cat', 'dog', 'rabbit', 'bird'] as const) {
+      expect([0, 1, 2].every((c) => isPetColor(kind, c))).toBe(true);
+      expect(isPetColor(kind, 3)).toBe(kind === 'cat'); // only cats come in a fourth color
+      for (const bad of [4, -1, 0.5, Number.NaN, '1', 'length', null, undefined]) expect(isPetColor(kind, bad)).toBe(false);
+    }
     expect(['pet', 'feed', 'play', 'water'].every(isCareAction)).toBe(true);
     expect(isCareAction('kick')).toBe(false);
+  });
+
+  it('keeps the meaning of saved color numbers: new ones go at the end', () => {
+    expect(PET_KINDS.cat.colors).toEqual(['Ginger', 'Grey', 'Black', 'Tuxedo']);
+    expect(PET_KINDS.dog.colors).toEqual(['Golden', 'Brown', 'Spotted']);
+    expect(PET_KINDS.rabbit.colors).toEqual(['White', 'Brown', 'Grey']);
+    expect(PET_KINDS.bird.colors).toEqual(['Blue', 'Yellow', 'Green']);
   });
 
   it('matches actions to what they are for', () => {

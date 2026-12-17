@@ -191,7 +191,7 @@ export class PetsPanel {
             this.render();
             if (keep !== null) this.root.querySelector<HTMLInputElement>('.petName')!.value = keep;
           },
-        }, picture(petCanvas(k, i as PetColor, 'down', 'sit', 0), 32)));
+        }, picture(petCanvas(k, i as PetColor, 'down', 'sit', 0), 28)));
       });
       tile.append(swatches);
       grid.append(tile);
