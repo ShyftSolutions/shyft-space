@@ -12,6 +12,7 @@ import { Builder } from './builder/builder';
 import { stepCarts } from './cart';
 import { CartDriver, ShiftTap, cartKeys, holdTogglesCart, shiftFocusFree } from './cart-drive';
 import { callDebugOn, startCallDebug } from './call-debug';
+import { chatIdle } from './chat-fade';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
 import {
@@ -134,6 +135,9 @@ const chatBtn = $<HTMLButtonElement>('chatBtn');
 let chatOpen = false;
 /** How the open chat was opened: with the keyboard on the Chat button (Esc then gives the focus back to it) or any other way (Esc gives the keys to the game). */
 let chatOpener: 'button-key' | 'other' = 'other';
+/** When the chat last saw a new line, a key, a hover or a focus (src/chat-fade.ts decides what that means for it). */
+let chatTouched = performance.now();
+let chatHovered = false;
 /** Lines from other people that came in while the chat was closed. */
 let chatUnread = 0;
 const chatBadgeEl = Object.assign(document.createElement('span'), { className: 'badge', hidden: true });
@@ -1079,11 +1083,31 @@ chatBtn.onclick = (e) => {
   }
 };
 
+/** The chat was used or got a line: it shows (and stays open) for a while longer. */
+function touchChat() {
+  chatTouched = performance.now();
+  chatBox.dataset.faded = 'false';
+}
+chatBox.addEventListener('pointerenter', () => { chatHovered = true; touchChat(); });
+chatBox.addEventListener('pointerleave', () => { chatHovered = false; touchChat(); });
+chatBox.addEventListener('focusin', touchChat);
+chatBox.addEventListener('keydown', touchChat);
+window.setInterval(() => {
+  const held = chatHovered || (!chatOpen && chatBox.contains(document.activeElement));
+  const { close, faded } = chatIdle({ open: chatOpen, idleMs: performance.now() - chatTouched, held, typed: chatInput.value.length > 0 });
+  if (close) {
+    closeChat(); // the same as the Chat button or Esc: it then shows as the preview and fades by the rule above
+    return;
+  }
+  chatBox.dataset.faded = String(faded);
+}, 1000);
+
 /** Opens the chat (and puts the cursor in its input) or, when it is open, just puts the cursor there. Opening clears the unread count. */
 function setChatOpen(open: boolean, by: 'button-key' | 'other' = 'other') {
   if (open !== chatOpen) {
     chatOpen = open;
     chatBox.dataset.open = String(open);
+    touchChat(); // opened, the clock for closing starts; closed, the preview shows for a while
     chatBtn.setAttribute('aria-expanded', String(open));
     chatBtn.classList.toggle('on', open);
     if (open) {
@@ -1912,6 +1936,7 @@ function systemLine(text: string): HTMLElement {
 
 function appendLine(el: HTMLElement, kind: ChatLineKind): HTMLElement {
   chatLog.append(el);
+  touchChat();
   const more = chatBadgeDelta(kind, chatOpen);
   if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
