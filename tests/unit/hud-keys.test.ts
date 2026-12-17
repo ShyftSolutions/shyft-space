@@ -144,7 +144,7 @@ describe('keyTarget: every combination answers with one of the three', () => {
 // The wiring (source-level: src/main.ts needs a page): the game's key handler asks keyTarget before it jumps, opens the chat or walks.
 describe('src/main.ts asks keyTarget first', () => {
   const main = fs.readFileSync(path.resolve(__dirname, '../../src/main.ts'), 'utf8');
-  const handler = main.slice(main.indexOf("window.addEventListener('keydown', (e) => {\n  if (studio.isOpen)"));
+  const handler = main.slice(main.indexOf("window.addEventListener('keydown', (e) => {\n  if (officeKeysQuiet("));
   const early = handler.slice(0, handler.indexOf("if (e.code === 'KeyX'"));
 
   it('calls keyTarget with the focus kind, how focus arrived, the lock, typing, build mode and whether something is open', () => {
@@ -255,6 +255,7 @@ describe('FC1.4: Esc with the board open closes the side panel before the board'
     expect(fn).not.toMatch(/adminPanel|statusPanel|\.click\(\)/);
   });
   it('the board\'s Esc runs it first and closes the board only when no panel closed', () => {
-    expect(main).toMatch(/!\(e\.key === 'Escape' && closeTopRightPanel\(\)\)\) pointingBoard\.escape\(\)/);
+    // An opened chat goes before both (src/pointing/cover.ts boardEscapeStep).
+    expect(main).toMatch(/step !== 'panel' \|\| !closeTopRightPanel\(\)\) pointingBoard\.escape\(\)/);
   });
 });

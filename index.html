@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="office" data-base="" data-sign-in="" />
     <title>Shyft Office</title>
   </head>
   <body>
@@ -149,6 +150,9 @@
         <button type="button" id="joinCancel" hidden>Cancel</button>
       </form>
     </div>
+
+    <!-- Quake, played alone (src/quake/view.ts fills it): over the office, under the notices. -->
+    <div id="quake" role="dialog" aria-label="Quake" hidden></div>
 
     <!-- After #hud and #join on purpose: a notice shows over the Character screen, and "#hud[hidden] ~ #notices" hides it with the overlay. -->
     <div id="notices" role="status" aria-live="polite"></div>

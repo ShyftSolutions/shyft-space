@@ -306,6 +306,13 @@ export function noticeShown(key: string): boolean {
   return $('notices').querySelector(`[data-key="${CSS.escape(key)}"]`) !== null;
 }
 
+/** A notice that other notices must not push out: the lost-connection line, a knock and a ring (`ringing:` is your own call to someone, not a ring). */
+function keepNotice(el: Element): boolean {
+  // Every child of #notices is made in notice() as an HTMLElement.
+  const key = (el as HTMLElement).dataset.key ?? '';
+  return key === 'conn' || key.startsWith('knock:') || key.startsWith('ring:');
+}
+
 export function notice(text: string, opts: NoticeOpts = {}) {
   const box = $('notices');
   if (opts.key) box.querySelectorAll(`[data-key="${CSS.escape(opts.key)}"]`).forEach((el) => el.remove());
@@ -326,13 +333,24 @@ export function notice(text: string, opts: NoticeOpts = {}) {
     el.append(btn);
   }
   box.append(el);
-  while (box.childElementCount > 4) box.firstElementChild!.remove();
+  // Above four, the oldest goes, except the one just added and those that must stay in sight: "Connection lost", a knock and a ring
+  // (their buttons are the only way to answer). When all of those are protected, nothing is dropped.
+  while (box.childElementCount > 4) {
+    const oldest = Array.from(box.children).find((c) => c !== el && !keepNotice(c));
+    if (!oldest) break;
+    oldest.remove();
+  }
   window.setTimeout(() => el.remove(), opts.ttlMs ?? 4000);
 }
 
 /** Remove the notices with this key (a lasting notice whose reason is gone). */
 export function dropNotice(key: string) {
   $('notices').querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach((el) => el.remove());
+}
+
+/** After a reconnect: the server forgot the rings of the old connection, so their buttons would do nothing. */
+export function dropRings() {
+  for (const el of Array.from($('notices').children)) if ((el as HTMLElement).dataset.key?.startsWith('ring:')) el.remove();
 }
 
 /** A person left the office: their ring, wave or knock notice (its buttons would do nothing now) goes, and one line says they left. */

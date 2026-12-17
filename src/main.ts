@@ -11,21 +11,29 @@ import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
-import { changeCharacter, getMemberId, showJoinScreen } from './join';
+import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
+import {
+  CHAT_HOLD_KEY, NEARBY_REFUSED, NOBODY_NEAR_TEXT, NO_DRAFT, SentNearby,
+  chatEnter, chatTarget, conversationStarted, draftTyped, linkState, switchPressed, switchView, type ChatPlace, type ChatTo,
+} from './chat-target';
+import { presenceLine } from './presence-lines';
+import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, dropRings, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
   noticeShown, officeSnapshot, onOfficeChange,
 } from './office-ui';
 import { initReach } from './reach';
 import { initReachUi, offerCard } from './reach-ui';
+import { SpeakingReport } from './speaking-report';
 import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
 import { RejoinQuiet } from './rejoin';
+import { ConnectionNews } from './connection-news';
 import { session } from './session';
 import { Renderer2D, clearNameTagWidths, drawBubble, drawNameTag, drawWhyNot, whyNotText, type Arena2D } from './render2d';
 import { Raycaster, type Fx3D } from './render3d';
@@ -51,6 +59,9 @@ import { ArenaBoard } from './arena/board';
 import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
+import { QuakeAvailability } from './quake/files';
+import { officeKeysQuiet } from './quake/keys';
+import { QuakeView } from './quake/view';
 import { JamCard } from './jam/card';
 import { hudPanels } from './hudPanels';
 import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
@@ -67,6 +78,7 @@ import { Station } from './jam/station';
 import { PointingClient } from './pointing/client';
 import { PointingBoard, PointingCue } from './pointing/board';
 import { boardKey } from './pointing/keys';
+import { boardEscapeStep } from './pointing/cover';
 import { isGuestId } from './pointing/guest';
 import { DeskLookPanel } from './desk-look/panel';
 import { setSeason } from './surfaces';
@@ -75,6 +87,10 @@ import { markDevice, markOn } from './a11y';
 import { PetsClient } from './pets';
 import { PERF_KEY, createPerfHud, perfDecision } from './perf-hud';
 import { takeAdminKey } from './admin-key';
+import { openOidcSession, type OidcSession } from './oidc-client';
+import { openPortalSession } from './portal-client';
+import { showSignedOut, signedOutShown } from './signed-out';
+import { askAgain, signInInNewTab, watchAnswers } from './signed-out-answers';
 import { readLocal, writeLocal } from './storage';
 import { PetsPanel } from './pets-panel';
 import { drawMoodMark, drawPressX, drawReaction } from './pets-art';
@@ -181,6 +197,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
   // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
   covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue'].map((id) => $(id)),
+  raised: () => (chatOpen ? [chatBox] : []), // an opened chat lies over the board (src/style.css) and keeps its keys
   onOpenChange: (open) => {
     if (open) {
       keys.clear(); // held keys stop at once
@@ -269,6 +286,7 @@ const arena = new ArenaClient({
   // A match is played in first person; this waits for the server to list us as a player, so a refused click changes nothing.
   // Our own screen share ends through the server's shareState (reason 'arena'), which is handled where shares are.
   onJoined: () => {
+    quakeView.close(); // a match takes the window
     if (mode !== '3d') setMode('3d');
   },
 });
@@ -286,6 +304,25 @@ const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
   },
   nameOf: nameOfPlayer,
   confirm: (text) => window.confirm(text),
+  quake: { installed: () => quakeAvail.installed, ask: () => void quakeAvail.ask(), play: () => quakeView.open() },
+});
+// Quake, played alone (src/quake): the Arena panel asks whether it is set up; opening it takes the window and the keys, and the office carries on underneath.
+const quakeAvail = new QuakeAvailability(() => arenaPanel.update());
+const quakeView = new QuakeView({
+  host: $('quake'),
+  availability: quakeAvail,
+  mic: micBtn,
+  cam: camBtn,
+  toggleDevice: (which) => toggleDevice(which),
+  confirm: (text) => window.confirm(text),
+  prepare: () => {
+    keys.clear();
+    arenaBoard.setHeld(false);
+    stopWalk('stop');
+    document.exitPointerLock();
+    arenaPanel.close();
+  },
+  afterClose: () => $('arenaBtn').focus(),
 });
 const BAR_BUTTON_IDS: readonly BarButtonId[] = [
   'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'buildBtn', 'adminBtn', 'keysBtn',
@@ -352,15 +389,20 @@ let dpr = window.devicePixelRatio || 1;
 /** Device pixels per art pixel: always a whole number (see scale.ts). */
 let zoom = defaultZoom(dpr);
 let online = false;
-/** Set once the first connection opens, so a first visit shows no connection notice. */
-let hadBeenOnline = false;
-/** True from the loss until the connection is back (failed retries report the loss again). */
-let connectionLost = false;
+/** When the first `links` message of this connection came in (performance.now), or null until then; reset on every status change. */
+let firstLinksAt: number | null = null;
+/** What lets the place go out: this connection's welcome is handled and the first office is loaded. */
+const sendGate = new SendGate();
 const rejoinQuiet = new RejoinQuiet();
+const connectionNews = new ConnectionNews({ notice, dropNotice, line: systemLine });
 let links: Link[] = [];
 let conversation: ConversationInfo | null = null;
 let convFull = false;
-let chatTo: 'nearby' | 'office' = 'nearby';
+let chatTo: ChatTo = 'nearby';
+/** Who the line in the chat box is for (src/chat-target.ts). It outlives a lost connection, as the text does. */
+let draft = NO_DRAFT;
+const sentNearby = new SentNearby();
+const chatPlace = (): ChatPlace => (!conversation ? null : conversation.context === 'open' ? 'open' : 'private');
 /** The desk under the mouse in the top-down view. */
 let hoverDesk: string | null = null;
 
@@ -431,7 +473,7 @@ function closeTopRightPanel(): boolean {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (studio.isOpen) return; // the studio handles its own keys
+  if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return; // the studio and the Quake layer handle their own keys
   if (!me || !$('join').hidden) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
     if (e.key === 'Escape') closeChat();
@@ -449,8 +491,12 @@ window.addEventListener('keydown', (e) => {
     // While the board is open: Esc and P close it, M, C and V work as usual, and every other key is the board's (no walking, Tab moves focus inside it).
     const action = boardKey(e);
     if (action === 'close') {
-      // Esc closes the top-most thing first: a side panel (Status, Admin, Pets, Arena, Keys) sits above the board.
-      if (!e.repeat && !(e.key === 'Escape' && closeTopRightPanel())) pointingBoard.escape();
+      // Esc closes the top-most thing first: an opened chat, then a side panel (Status, Admin, Pets, Arena, Keys), both above the board.
+      if (!e.repeat) {
+        const step = e.key === 'Escape' ? boardEscapeStep({ chatOpen, sidePanel: hudPanels.sideOwner() !== null }) : 'board';
+        if (step === 'chat') closeChat();
+        else if (step !== 'panel' || !closeTopRightPanel()) pointingBoard.escape();
+      }
       e.preventDefault();
       return;
     }
@@ -776,19 +822,61 @@ document.addEventListener('pointerlockchange', () => {
 chatInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   e.stopPropagation(); // otherwise the window handler re-focuses the input
+  if (e.repeat) return; // a held key sends nothing: the press may have been for the switch, or for opening the chat
   const text = chatInput.value.trim();
-  if (text) {
-    if (online) net.send({ t: 'chat', text, to: conversation ? chatTo : 'office' });
-    else onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
-  }
+  const action = chatEnter(linkState({ online, firstLinksAt, now: performance.now() }), text);
+  // Right after a connection the server has not told us who is nearby: the line stays here, nothing goes out by itself.
+  if (action.kind === 'hold') return holdLine(action.notice);
+  if (action.kind === 'send') {
+    const openFloor = !areaAt(me.x, me.y)?.private && !deskAt(me.x, me.y);
+    const target = chatTarget({ draft, conversation: chatPlace(), chatTo, openFloor });
+    if (target.kind === 'hold') return holdLine(target.notice);
+    net.send({ t: 'chat', text, to: target.to });
+    if (target.to === 'nearby') sentNearby.add(text);
+  } else if (action.kind === 'local') onChat(me.id, me.name, text, areaAt(me.x, me.y)?.id ?? null, 'office');
+  dropNotice(CHAT_HOLD_KEY);
   chatInput.value = '';
+  draft = NO_DRAFT;
+  updateChatScope();
   chatInput.blur();
 });
+chatInput.addEventListener('input', () => {
+  if (!chatInput.value.trim()) dropNotice(CHAT_HOLD_KEY); // the held-line notice goes when the box is emptied
+  draft = draftTyped(draft, { text: chatInput.value, conversation: chatPlace(), chatTo });
+  updateChatScope();
+});
+
+/** Says why the line in the chat box was not sent. It stays until the line is sent or emptied, or the reason is gone. */
+let holdNotice = '';
+function holdLine(text: string) {
+  holdNotice = text;
+  notice(text, { key: CHAT_HOLD_KEY, ttlMs: 24 * 3600 * 1000 });
+}
+function dropNobodyNear() {
+  if (holdNotice === NOBODY_NEAR_TEXT) dropNotice(CHAT_HOLD_KEY);
+}
+
+/** The server refused a line because the others left in that moment: it comes back into the box, unless something new is typed there. */
+function nearbyRefused() {
+  const text = sentNearby.refused();
+  if (text && !chatInput.value.trim()) {
+    chatInput.value = text;
+    draft = { nearby: true, office: false };
+    updateChatScope();
+    setChatOpen(true);
+  }
+  holdLine(NOBODY_NEAR_TEXT);
+}
 
 /** Opens or closes build mode. Build mode is a top-down view, so first person switches back first. */
 function toggleBuild() {
   if (arena.inMatch()) {
     notice('Not during a match', { key: 'arena-build', ttlMs: 2000 });
+    return;
+  }
+  // The board is not closed for the person: a ticket or an import may be open in it.
+  if (!builder.active && pointingBoard.isOpen) {
+    notice('Close the Pointing board first', { key: 'hud-hold', ttlMs: 3000 });
     return;
   }
   if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
@@ -831,7 +919,8 @@ $<HTMLButtonElement>('characterBtn').onclick = async (e) => {
   if (arena.inMatch()) return;
   keys.clear();
   document.exitPointerLock();
-  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice });
+  const signing = oidcSession; // Sign out is only on the screen where people sign in at a provider
+  const next = await changeCharacter({ name: me.name, look: me.look, avatar: me.avatarChoice }, signing ? () => signing.signOut() : undefined);
   if (!next) return;
   me.look = next.look;
   void applyAvatar(me, next.avatar); // show it at once; the server's echo confirms or corrects it
@@ -917,10 +1006,18 @@ function showKeysCardFirstTime() {
   setKeysCard(true);
   writeLocal(KEYS_SEEN_KEY, KEYS_SEEN_VALUE); // storage blocked: nothing is kept, so it shows on each load until closed
 }
-chatScopeBtn.onclick = () => {
-  chatTo = chatTo === 'nearby' ? 'office' : 'nearby';
+// Shift+Tab goes from the chat box to the switch, in both views. Its Enter, Space and Tab stay its own: the window handler
+// would open the chat, jump, or swallow the Tab while the mouse is locked.
+chatScopeBtn.addEventListener('keydown', (e) => {
+  if (['Enter', 'NumpadEnter', 'Space'].includes(e.code) || (e.code === 'Tab' && !e.shiftKey)) e.stopPropagation();
+});
+chatScopeBtn.onclick = (e) => {
+  ({ draft, chatTo } = switchPressed({ draft, conversation: chatPlace(), chatTo, text: chatInput.value }));
   updateChatScope();
-  chatScopeBtn.blur();
+  dropNobodyNear();
+  // Back to the line in the box; a click with the mouse and nothing typed gives the keys back to the game.
+  if (e.detail === 0 || chatInput.value.trim()) chatInput.focus();
+  else chatScopeBtn.blur();
 };
 
 // The Chat button opens and closes the chat; a number on it counts lines from others that came in while it was closed.
@@ -949,6 +1046,7 @@ function setChatOpen(open: boolean, by: 'button-key' | 'other' = 'other') {
     }
     chatLog.scrollTop = chatLog.scrollHeight; // the newest lines stay in view, closed (two lines) or open
     scheduleHudLayout(); // the bottom-left column's height is the notices' and the music card's floor
+    pointingBoard.coverChanged(); // an opened chat lies over an open board and takes keys; closed, the board covers it again
   }
   if (open) {
     keys.clear();
@@ -974,10 +1072,11 @@ function setUnread(n: number) {
   chatBtn.setAttribute('aria-label', chatButtonLabel(n));
 }
 
-/** The scope switch only matters in open-floor conversations; private areas keep chat inside the room. */
+/** The scope switch only matters on the open floor (in a conversation, or for a line that waits); private areas keep chat inside the room. */
 function updateChatScope() {
-  chatScopeBtn.hidden = !(conversation && conversation.context === 'open');
-  chatScopeBtn.textContent = chatTo === 'nearby' ? 'Nearby' : 'Office';
+  const { shown, scope } = switchView({ draft, conversation: chatPlace(), chatTo });
+  chatScopeBtn.hidden = !shown;
+  chatScopeBtn.textContent = scope === 'nearby' ? 'Nearby' : 'Office';
 }
 
 let wantMic = false;
@@ -1023,28 +1122,15 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   refreshStatusUi();
   lastPeopleKey = ''; // redraw the list with the new dot
   renderPeople();
+  refreshShare(); // the Share screen button greys (or comes back) with the status
 }
 
-let speakingSent = false;
-let speakingWanted = false;
-let speakingAt = 0;
-let speakingTimer = 0;
-
-/** Tells the server when we start or stop talking, at most once a second. */
-function flushSpeaking() {
-  if (speakingWanted === speakingSent) return;
-  const wait = 1000 - (performance.now() - speakingAt);
-  if (wait > 0) {
-    speakingTimer ||= window.setTimeout(() => {
-      speakingTimer = 0;
-      flushSpeaking();
-    }, wait);
-    return;
-  }
-  speakingSent = speakingWanted;
-  speakingAt = performance.now();
-  net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking: speakingSent });
-}
+const speakingReport = new SpeakingReport({
+  send: (speaking) => net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking }),
+  now: () => performance.now(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
 
 /** Flips the wanted state right away, then applies changes one at a time so quick toggles never act on stale state. */
 function toggleDevice(which: 'mic' | 'cam') {
@@ -1055,6 +1141,15 @@ function toggleDevice(which: 'mic' | 'cam') {
   if (which === 'mic') wantMic = !wantMic;
   else wantCam = !wantCam;
   devicesQueue = devicesQueue.then(applyDevices);
+}
+
+/** The sign-in ended (the card is about to show): held keys let go, microphone, camera and screen share off by the buttons' own functions, no "Reconnecting…". */
+function switchEverythingOff() {
+  keys.clear();
+  if (wantMic) toggleDevice('mic');
+  if (wantCam) toggleDevice('cam');
+  if (shareStatus === 'sharing') toggleShare();
+  connectionNews.signInEnded(); // "Reconnecting…" and "Connection lost" are not true any more: the page no longer reconnects
 }
 
 /** Why each device could not start (null while nothing is wrong): the bar's button is greyed and its name says why, until the device works. */
@@ -1232,6 +1327,13 @@ async function startShare() {
   refreshCallPanel();
   // getDisplayMedia is called inside the click's own turn: the browser wants a user gesture.
   const r = await shareScreen();
+  if (r.ok && signedOutShown()) {
+    // The sign-in ended while the picker was open: take what was chosen straight back.
+    r.video.stop();
+    r.audio?.stop();
+    shareStatus = 'idle';
+    return;
+  }
   if (!r.ok) {
     shareStatus = 'idle';
     if (r.error === 'os') {
@@ -1274,6 +1376,7 @@ const SHARE_ENDED: Record<string, string> = {
   dnd: 'Screen sharing stopped: Do Not Disturb is on.',
   full: '3 people are already sharing here.',
   arena: 'Screen sharing is closed during a match.',
+  status: "Screen sharing stopped because you're away.",
 };
 
 /** The Share screen button, the banner and the viewers' stage, as of now. */
@@ -1288,6 +1391,7 @@ function refreshShare() {
       atDeskOrRoom: !!deskView || !!roomView,
       shares: shares.length,
       inMatch: arena.inMatch(),
+      statusOff: devicesOff(me.status) ? (me.status.kind === 'dnd' ? 'dnd' : 'away') : null,
     });
     if (why) control = { unavailable: why };
   }
@@ -1379,6 +1483,7 @@ hudPanels.onCentreChange = () => updateLockHint();
 let lastSent = { x: 0, y: 0, a: 0, mode: '2d' as ViewMode, moving: false, at: 0 };
 
 function sendState(force = false) {
+  if (!sendGate.open) return; // before this connection's welcome (and the first office) nothing goes out, and lastSent stays
   const now = performance.now();
   const changed =
     Math.abs(me.x - lastSent.x) > 0.01 || Math.abs(me.y - lastSent.y) > 0.01 ||
@@ -1398,35 +1503,42 @@ function onMessage(msg: ServerMsg) {
       session.token = msg.session ?? '';
       session.canBuild = !!msg.canBuild;
       session.season = msg.season ?? session.season;
-      setSeason(session.season);
       session.tzOffsetMin = msg.tzOffsetMin ?? 0;
       session.clockOffset = msg.now === undefined ? 0 : msg.now - Date.now();
-      setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
-      updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
       session.ice = msg.ice ?? [];
       session.sprites = msg.sprites ?? [];
-      media.setIceServers(session.ice);
-      {
-        // After a reconnect the server has forgotten our status: say it again, unless it has run out.
-        const mine = expireStatus(myChosen, Date.now());
-        setMyStatus(mine);
-        if (mine.kind !== 'available' || mine.text) net.send({ t: 'status', ...mine, resume: true });
-        net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
-      }
-      if (msg.office) setOffice(msg.office);
-      onWelcome();
-      applyBar(true); // your rights are known now: Build and Admin show for those who have them
-      showKeysCardFirstTime();
-      if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
-      others.clear();
-      for (const p of msg.players) {
-        others.set(p.id, toPlayer(p));
-        rejoinQuiet.forget(p.memberId); // already here, not coming back
-      }
-      pets.reset(msg.companions);
-      renderPeople();
-      setHelperStatus(msg.helper, msg.helperCooling);
-      void afterWelcome(msg.layoutRev, msg.items ?? []);
+      welcomeFlow(sendGate, {
+        first: () => {
+          // After a reconnect the server has forgotten our status: say it again, unless it has run out.
+          const mine = expireStatus(myChosen, Date.now());
+          setMyStatus(mine);
+          if (mine.kind !== 'available' || mine.text) net.send({ t: 'status', ...mine, resume: true });
+          net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
+          speakingReport.reconnected(me.mic);
+          if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
+        },
+        rest: () => {
+          setSeason(session.season);
+          setDeskLooks(msg.deskLooks ?? {}, false); // the office loads right after, with these
+          updateCustomObjects(msg.objects ?? [], () => builder.refreshPanel()); // before the office loads: it may place them
+          media.setIceServers(session.ice);
+          if (msg.office) setOffice(msg.office);
+          onWelcome();
+          applyBar(true); // your rights are known now: Build and Admin show for those who have them
+          showKeysCardFirstTime();
+          dropRings();
+          others.clear();
+          for (const p of msg.players) {
+            others.set(p.id, toPlayer(p));
+            rejoinQuiet.forget(p.memberId); // already here, not coming back
+          }
+          pets.reset(msg.companions);
+          renderPeople();
+          setHelperStatus(msg.helper, msg.helperCooling);
+        },
+        sendPlace: () => sendState(true),
+        load: (token) => void afterWelcome(token, msg.layoutRev, msg.items ?? []),
+      });
       try {
         offerCard();
       } catch {
@@ -1435,7 +1547,10 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'join':
       others.set(msg.player.id, toPlayer(msg.player));
-      if (!rejoinQuiet.isReturning(msg.player.memberId, Date.now())) systemLine(`${msg.player.name} joined`);
+      {
+        const line = presenceLine({ t: 'join', name: msg.player.name, returning: rejoinQuiet.isReturning(msg.player.memberId, Date.now()) });
+        if (line) systemLine(line);
+      }
       renderPeople();
       break;
     case 'leave': {
@@ -1443,8 +1558,9 @@ function onMessage(msg: ServerMsg) {
       others.delete(msg.id);
       if (p) {
         rejoinQuiet.forget(p.memberId); // after leaving, their next join is news
-        systemLine(`${p.name} left`);
       }
+      const left = presenceLine({ t: 'leave', name: p?.name });
+      if (left) systemLine(left);
       // Same rule as the server: the knock lasts until the person's last tab goes.
       senderLeft(msg.id, p && ![...others.values()].some((o) => o.memberId === p.memberId) ? p.memberId : undefined, p?.name ?? 'They');
       if (walker.targetId === msg.id) {
@@ -1475,6 +1591,7 @@ function onMessage(msg: ServerMsg) {
       break;
     }
     case 'chat':
+      if (msg.id === me.id && msg.scope !== 'office') sentNearby.heard(msg.text);
       onChat(msg.id, msg.name, msg.text, msg.zone, msg.scope ?? 'office');
       break;
     case 'ice':
@@ -1482,11 +1599,16 @@ function onMessage(msg: ServerMsg) {
       media.setIceServers(msg.ice);
       break;
     case 'links': {
+      firstLinksAt ??= performance.now(); // the server sends one after it accepted our place, also an empty one
       const wasTalking = !!conversation;
       links = msg.links;
       renderer2d.hearingLinks = new Set(links.filter((l) => l.kind === 'conversation' && l.context === 'open').map((l) => l.peer));
       conversation = msg.conversation;
-      if (conversation && !wasTalking) void warnIfDevicesBlocked();
+      if (conversation && !wasTalking) {
+        void warnIfDevicesBlocked();
+        draft = conversationStarted(draft);
+        dropNobodyNear();
+      }
       convFull = !!msg.full;
       media.setLinks(links, me.id);
       updateVoiceVolumes();
@@ -1526,6 +1648,10 @@ function onMessage(msg: ServerMsg) {
       }
       break;
     case 'notify':
+      if (msg.kind === 'error' && msg.text === NEARBY_REFUSED) {
+        nearbyRefused(); // says it in the page's own words, with the line back in the box
+        break;
+      }
       try {
         void reach.onNotify(msg).catch(() => {});
       } catch {
@@ -1662,15 +1788,24 @@ function onMessage(msg: ServerMsg) {
 let spawned = false;
 
 /** Loads the published office before our first position goes out, so we start at its spawn point, not an old one. */
-async function afterWelcome(rev: number | undefined, items: ItemInfo[]) {
-  await syncItems(items); // before the office loads: it may place them
-  if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
-  if (!spawned) {
-    me.x = SPAWN.x;
-    me.y = SPAWN.y;
-    spawned = true;
-  }
-  sendState(true);
+async function afterWelcome(token: number, rev: number | undefined, items: ItemInfo[]) {
+  // The place goes out in a `finally` (see send-gate.ts): a load that throws must not leave a hidden tab, where no frame
+  // runs, without calls. On a failed first load we carry on from the built-in spawn point.
+  await afterWelcomeFlow(sendGate, token, {
+    load: async () => {
+      await syncItems(items); // before the office loads: it may place them
+      if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
+    },
+    settle: () => {
+      if (!spawned) {
+        me.x = SPAWN.x;
+        me.y = SPAWN.y;
+        spawned = true;
+      }
+    },
+    sendPlace: () => sendState(true),
+    onError: (err) => console.error('office load failed', err),
+  });
 }
 
 /** Someone published a new layout: fetch it, and say who changed the office. */
@@ -1695,16 +1830,17 @@ function onChat(id: string, name: string, text: string, zone: string | null, sco
   appendLine(line, id === me.id ? 'own' : 'person');
 }
 
-function systemLine(text: string) {
-  appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
+function systemLine(text: string): HTMLElement {
+  return appendLine(Object.assign(document.createElement('div'), { className: 'sys', textContent: text }), 'system');
 }
 
-function appendLine(el: HTMLElement, kind: ChatLineKind) {
+function appendLine(el: HTMLElement, kind: ChatLineKind): HTMLElement {
   chatLog.append(el);
   const more = chatBadgeDelta(kind, chatOpen);
   if (more) setUnread(chatUnread + more);
   while (chatLog.childElementCount > 80) chatLog.firstElementChild!.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
+  return el;
 }
 
 // -------------------------------------------------------------------- HUD
@@ -1988,6 +2124,9 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
       break;
     case 'left':
       notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
+      break;
+    case 'gone':
+      // The list was cleared by a lost connection: "Connection lost" already says it, and they did not leave.
       break;
     case 'stuck':
       notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
@@ -2296,6 +2435,30 @@ async function loadUiFont() {
   document.fonts.addEventListener('loadingdone', clearNameTagWidths);
 }
 
+/** This visit's sign-in at a provider; null when people do not sign in that way. Set once, when the page starts. */
+let oidcSession: OidcSession | null = null;
+
+/**
+ * Where people sign in at a provider: when the sign-in runs out during a visit (the cookie is gone, or a day has passed) the call
+ * goes on, but pictures stop loading and what goes through the builder's address does not save. One notice says so, with a button
+ * that signs in again in a new tab; it goes when the office answers well again (or the tab is shown and the answer is good).
+ */
+function watchSignInRunningOut() {
+  const KEY = 'sign-in-again';
+  watchAnswers({
+    ended: () => notice(
+      "Your sign-in has run out. Your call goes on. Until you sign in again, new pictures don't load, and building, the studio and uploads don't save.",
+      { key: KEY, ttlMs: 24 * 3_600_000, buttons: [{ label: 'Sign in (new tab)', onClick: () => signInInNewTab() }] },
+    ),
+    renewed: () => dropNotice(KEY),
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') askAgain();
+  });
+  // The sign-in tab may be its own window or on another screen, so this tab is never "shown" again: coming back to it is a focus.
+  window.addEventListener('focus', askAgain);
+}
+
 async function start() {
   // `?perf` or `#perf` (then remembered on this device until `?perf=0`): a frame-time readout from page load, so it also shows on
   // the join card. Without either, nothing is created and the frame costs one boolean check.
@@ -2311,7 +2474,14 @@ async function start() {
   // Paint the office behind the join card.
   renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
-  const profile = await showJoinScreen();
+  // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
+  // Where people sign in at a provider, the same question comes first, and a signed-out person meets one small card, never the join card.
+  const portalSession = openPortalSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
+  oidcSession = portalSession ? null : openOidcSession({ notice: (text, opts) => notice(text, opts), card: showSignedOut });
+  const who = portalSession ? await portalSession.start() : oidcSession ? await oidcSession.start() : undefined;
+  if (who) useMemberId(who.memberId);
+  if (oidcSession) document.documentElement.dataset.signedIn = ''; // the join card may show now (src/style.css)
+  const profile = await showJoinScreen(oidcSession ? { accountName: who?.name } : { fixedName: who?.name });
   me = {
     id: 'local', memberId: getMemberId(), name: profile.name, look: profile.look, avatar: makeAvatar(profile.look),
     avatarChoice: profile.avatar,
@@ -2325,21 +2495,13 @@ async function start() {
   net.onMessage = onMessage;
   net.onStatus = (isOnline) => {
     online = isOnline;
+    sendGate.lose(); // a new socket or a lost one: no place goes out until its welcome has been handled
+    firstLinksAt = null;
+    sentNearby.clear(); // no answer comes on a new connection
     if (isOnline) {
-      if (connectionLost) {
-        connectionLost = false;
-        rejoinQuiet.back(Date.now());
-        dropNotice('conn');
-        notice('Back online', { key: 'conn', ttlMs: 3000 });
-        systemLine('Back online');
-      }
-      hadBeenOnline = true;
+      if (connectionNews.up()) rejoinQuiet.back(Date.now());
     } else {
-      if (hadBeenOnline && !connectionLost) {
-        connectionLost = true;
-        notice('Connection lost. Reconnecting…', { key: 'conn', ttlMs: 24 * 3600 * 1000 });
-        systemLine('Connection lost');
-      }
+      connectionNews.down();
       rejoinQuiet.lost([...others.values()].map((p) => p.memberId), Date.now()); // ids change per connection; member ids do not
       others.clear();
       arena.onArena({ t: 'arena', match: null });
@@ -2382,12 +2544,11 @@ async function start() {
   $('callPanel').addEventListener('pointerdown', () => document.exitPointerLock());
   media.onDeviceLost = onDeviceLost;
   media.onSpeaking = (speaking) => {
-    speakingWanted = speaking;
-    flushSpeaking();
+    speakingReport.want(speaking);
   };
   initStatus({
     send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
-    name: () => me.name, avatar: () => me.avatar.frames.down[0],
+    name: () => me.name, avatar: () => me.avatar.frames.down[0], keysQuiet: () => quakeView.isOpen,
   });
   initOfficeUi({
     send: (m) => net.send(m),
@@ -2395,7 +2556,12 @@ async function start() {
     me: () => ({ memberId: me.memberId, x: me.x, y: me.y, a: me.a }),
   });
   void applyAvatar(me, profile.avatar);
-  joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin };
+  // `page` is this load's own key, kept in memory only: session storage would be copied by "Duplicate tab", and the
+  // duplicate must count as another page, not as this one coming back.
+  joinMsg = { t: 'join', name: me.name, look: me.look, memberId: getMemberId(), avatar: profile.avatar, admin, page: newMemberUuid() };
+  portalSession?.attach(net, switchEverythingOff);
+  oidcSession?.attach(net, switchEverythingOff);
+  if (oidcSession) watchSignInRunningOut();
   net.connect(joinMsg);
   renderPeople();
   // The browser knows before the socket does: network gone, network back, the page waking from sleep.
@@ -2413,7 +2579,7 @@ async function start() {
     last = now;
     const t0 = perf ? performance.now() : 0;
     update(dt);
-    render(now);
+    if (!quakeView.isOpen) render(now); // under the Quake layer nothing shows; update() goes on, so the call, hearing and people do too
     if (perf && sinceLast < 1000) perf.frame(sinceLast, performance.now() - t0, links.length > 0, now);
     if ((hudTimer += dt) > 0.25) {
       hudTimer = 0;

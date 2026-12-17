@@ -8,4 +8,6 @@
 !server
 !sprites
 !tsconfig.json
+!tools/quake-setup.ts
+!tools/quake-zip.ts
 !vite.config.ts

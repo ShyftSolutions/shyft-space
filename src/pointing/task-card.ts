@@ -2,6 +2,7 @@
 // `CardPool` keeps one element per task, so a patch touches only the cards that changed and a card keeps its place in the DOM.
 import type { Pid, Tag } from '../../shared/pointing';
 import { type PointingView, type ViewTask, viewMoveRefusal, viewStackTop } from '../../shared/pointing-view';
+import { icon } from '../icons';
 import { el } from './dom';
 
 export interface CardState {
@@ -109,7 +110,8 @@ export class CardPool {
     const head = el('div', 'pbCardHead');
     head.append(el('b', 'pbKey', task.key));
     if (s.top) head.append(el('span', 'pbTop', 'Top'));
-    const info = el('button', 'pbInfo', 'i');
+    const info = el('button', 'pbInfo');
+    info.innerHTML = icon('info'); // a fixed string of our own, never user text
     info.type = 'button';
     info.setAttribute('aria-label', `Details of ${task.key}`);
     info.title = 'Details';

@@ -14,13 +14,13 @@ import { compileWorld, type World } from '../../shared/world';
 import { buildMapCanvas, type MapView, type Renderer2D } from '../render2d';
 import type { DeskLook } from '../../shared/desk-look';
 import { session } from '../session';
-import { api, published } from '../world-client';
+import { api, published, type ApiResult } from '../world-client';
 import { TILE } from '../art';
 import { History } from './history';
-import { NOTHING_TO_PUBLISH, nothingToPublish, tilesChanged } from './same';
+import { NOTHING_TO_PUBLISH, nothingToPublish, sameLayout, tilesChanged } from './same';
 import { formatPaintKey } from '../../shared/finishes';
 import { STAMP_MESSAGES, kitById, stampKit } from '../../shared/room-kits';
-import { BuilderPanel, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
+import { BuilderPanel, HISTORY_FAILED, type HistoryRow, type PanelState, type RegionRef, type Tab, type ToolId } from './panel';
 import * as tools from './tools';
 import { hudPanels } from '../hudPanels';
 
@@ -63,6 +63,8 @@ interface Drag {
   moved: boolean;
 }
 
+const PUBLISH_NO_ANSWER = 'No answer came back, so your changes may already be live. Press Publish again to be sure.';
+
 export class Builder {
   private readonly panel: BuilderPanel;
   private _active = false;
@@ -92,6 +94,10 @@ export class Builder {
   private drag: Drag | null = null;
   private cam = { x: 0, y: 0 };
   private saveTimer = 0;
+  /** Edits the server does not have yet: set by every edit, cleared when a save or a publish of that same layout went through, or the draft was discarded. */
+  private dirty = false;
+  /** The layout of a publish that got no answer, until a publish gets one: the next press first asks whether it landed. */
+  private lostPublish: Layout | null = null;
   private saveText = '';
   private behindText = '';
   private message = '';
@@ -120,6 +126,8 @@ export class Builder {
   private decorNote = '';
   private busy = false;
   private rows: HistoryRow[] | null = null;
+  /** The first load of the history list got no answer: the list's place says so instead of "Loading…". */
+  private rowsFailed = false;
   private uploadErrors: string[] = [];
   private size = { w: 0, h: 0 };
   private readonly listeners: [EventTarget, string, (e: never) => void, AddEventListenerOptions?][] = [];
@@ -242,8 +250,16 @@ export class Builder {
     if (this._active || this.busy) return;
     if (!hudPanels.canOpen('builder')) return; // Customize desk holds the spot
     this.busy = true;
-    const r = await api('/api/draft');
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      r = await api('/api/draft');
+    } finally {
+      this.busy = false;
+    }
+    // Only an answer that says what is saved lets build mode open: 200 (a draft) or 204 (none). No answer, or a refusal after a restart (401),
+    // is not "no draft": opening on the plain office would let the next save replace the draft that is there.
+    if (r.status === 409 && r.body?.error === 'in-match') return this.host.notice('Leave the match before you build.', 4000);
+    if (r.status !== 200 && r.status !== 204 && r.status !== 403) return this.host.notice('Couldn’t reach the office. Try again in a moment.', 4000);
     const base = published;
     if (!base) return this.host.notice('The office hasn’t loaded yet.', 3000);
     if (r.status === 403) return this.host.notice(r.body?.error === 'building-off' ? 'An admin has turned building off.' : 'Only members can build.', 4000);
@@ -264,6 +280,7 @@ export class Builder {
     this.merge = null;
     this.message = '';
     this.saveText = 'Draft';
+    this.dirty = false; // what was opened is what the server has
     this.tool = 'select';
     this.selected = null;
     const here = this.host.here();
@@ -278,7 +295,8 @@ export class Builder {
 
   exit() {
     if (!this._active) return;
-    if (this.saveTimer) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
+    if (this.dirty) void this.flushSave(); // only unsaved edits; after a publish or discard there is nothing to keep
+    this.lostPublish = null;
     this._active = false;
     hudPanels.close('builder');
     this.detach();
@@ -344,20 +362,37 @@ export class Builder {
   /** Remember the draft for undo, then change it. `meant` is how many objects the edit was meant to take away. */
   private commit(next: Layout, meant = 0) {
     const gone = this.layout.objects.length - next.objects.length - meant;
-    this.history.push(this.layout);
+    this.history.push(this.layout, this.baseRev);
     this.message = gone > 0 ? `${gone} ${gone === 1 ? 'item' : 'items'} went with ${gone === 1 ? 'its' : 'their'} desk or wall` : '';
     this.setLayout(next);
     if (gone > 0) this.emit();
   }
 
   private undo() {
-    const prev = this.history.undo(this.layout);
-    if (prev) this.setLayout(prev);
+    const prev = this.history.undo(this.layout, this.baseRev);
+    if (prev) this.goTo(prev);
   }
 
   private redo() {
-    const next = this.history.redo(this.layout);
-    if (next) this.setLayout(next);
+    const next = this.history.redo(this.layout, this.baseRev);
+    if (next) this.goTo(next);
+  }
+
+  /** Put back a layout together with the office version it was made on. A different version makes a pending merge stale. */
+  private goTo(step: { layout: Layout; base: number }) {
+    const moved = this.moveBase(step.base);
+    this.setLayout(step.layout);
+    if (moved) this.checkBehind();
+  }
+
+  /** The draft is now based on office version `rev`. When that is a change, a merge that was waiting is stale and goes. */
+  private moveBase(rev: number): boolean {
+    if (rev === this.baseRev) return false;
+    this.baseRev = rev;
+    this.merge = null;
+    this.clashes = [];
+    this.resolve = {};
+    return true;
   }
 
   private tell(why: string) {
@@ -366,6 +401,7 @@ export class Builder {
   }
 
   private scheduleSave() {
+    this.dirty = true;
     this.saveText = 'Saving…';
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void this.flushSave(), SAVE_DELAY_MS);
@@ -375,15 +411,20 @@ export class Builder {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
     if (!this.layout) return;
-    const r = await api('/api/draft', 'PUT', { baseRev: this.baseRev, layout: this.layout });
-    if (r.status === 200) this.saveText = 'Draft saved';
-    else if (r.status === 429) {
+    const sent = this.layout;
+    const r = await api('/api/draft', 'PUT', { baseRev: this.baseRev, layout: sent });
+    if (r.status === 200) {
+      if (this.layout === sent) {
+        this.dirty = false;
+        this.saveText = 'Draft saved';
+      } // else an edit was made on the way: it is still unsaved, and its own save is coming
+    } else if (r.status === 429) {
       this.saveTimer = window.setTimeout(() => void this.flushSave(), 700);
       return;
     } else if (r.status === 403) {
       if (this._active) this.buildingOff();
       return;
-    } else this.saveText = 'Couldn’t save your draft';
+    } else this.saveText = 'Couldn’t save your draft'; // also when no answer came; the next edit saves again
     if (this._active) this.emit();
   }
 
@@ -391,7 +432,15 @@ export class Builder {
     if (this.busy || !window.confirm('Throw away your draft and start again from the office as it is?')) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    await api('/api/draft', 'DELETE');
+    const gone = await api('/api/draft', 'DELETE');
+    if (gone.status === 403) return this.buildingOff();
+    if (gone.status !== 204) {
+      // The server answers 204 for a discarded draft. No answer, or a refusal after a restart (401), says the draft may still be there: nothing is started over, and the edits that were waiting to be saved still are.
+      if (this.dirty && !this.saveTimer) this.scheduleSave();
+      return this.tell('No answer came back, so your draft may still be there. Try again in a moment.');
+    }
+    this.dirty = false;
+    this.lostPublish = null;
     const p = published;
     if (!p) return this.exit();
     this.baseRev = p.rev;
@@ -407,33 +456,99 @@ export class Builder {
   }
 
   private async restore(rev: number) {
+    // Why: the newest version is read before the wait; one that arrives while the old version is being fetched was never shown, so it must stay a version to merge with, not be taken as seen.
+    const newest = published?.rev;
     this.busy = true;
     this.emit();
-    const r = await api(`/api/layout?rev=${rev}`);
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      r = await api(`/api/layout?rev=${rev}`);
+    } finally {
+      this.busy = false;
+    }
+    if (r.status === 0) return this.tell('Couldn’t load that version. Try again.'); // not "no longer kept": nothing was heard
     if (r.status !== 200) return this.tell('That version is no longer kept.');
-    this.history.push(this.layout);
+    this.lostPublish = null;
+    this.history.push(this.layout, this.baseRev);
+    // The restored layout is meant as the office from now on, so it is based on the newest version: publishing it replaces that, not merges "no change" into it.
+    const moved = newest !== undefined && this.moveBase(newest);
     this.setLayout(r.body.layout);
+    if (moved) this.checkBehind();
     this.tell(`Version #${rev} is in your draft. Publish to make it live.`);
   }
 
   private async loadHistory() {
+    this.rowsFailed = false; // opening the tab again shows "Loading…" until the answer comes
     const r = await api('/api/layout/history');
-    this.rows = r.status === 200 ? r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects })) : [];
+    if (r.status !== 200) {
+      // Any answer but a list (none, or a refusal after a restart) is a failure: an empty list would say nothing was published.
+      // With no list yet, the list's place says so; an older list stays, and the message says it.
+      if (this.rows === null) {
+        this.rowsFailed = true;
+        return this.emit();
+      }
+      return this.tell(HISTORY_FAILED);
+    }
+    this.rows = r.body.map((x: { rev: number; by: { name: string }; at: number; objects: number }) => ({ rev: x.rev, by: x.by.name, at: x.at, objects: x.objects }));
     this.emit();
   }
 
   // --------------------------------------------------------------- publishing
 
+  /** Asks the office whether the publish that got no answer landed; if so the draft is based on it, so undoing or changing it again is judged against it. False: the press ends here. */
+  private async settleLostPublish(lost: Layout): Promise<boolean> {
+    this.busy = true;
+    this.emit();
+    let r: ApiResult;
+    try {
+      r = await api('/api/layout');
+    } finally {
+      this.busy = false;
+    }
+    // Only an answer that shows the office tells whether it landed; no answer, or a refusal after a restart (401), settles nothing.
+    if (r.status !== 200) {
+      this.tell(PUBLISH_NO_ANSWER);
+      return false;
+    }
+    if (r.body.rev > this.baseRev && sameLayout(r.body.layout, lost)) {
+      // Still remembered: it is settled only by a publish that gets through, so a refused one and an undo that brings the old base back are looked at again.
+      this.moveBase(r.body.rev);
+      if (sameLayout(this.layout, lost)) {
+        // It landed and the draft is still what was sent: this press ends like a publish, without making a second revision.
+        clearTimeout(this.saveTimer);
+        this.saveTimer = 0;
+        this.finishPublish(r.body.rev, this.layout);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The office is the draft that was sent, as of version `rev`: say so and leave build mode. */
+  private finishPublish(rev: number, sent: Layout) {
+    // Why: an undo or an edit while the answer was on its way means the draft is no longer what was sent; keeping its older version makes the next publish merge instead of replacing what others added.
+    if (this.layout === sent) {
+      this.baseRev = rev;
+      this.dirty = false; // the server dropped the draft with the publish
+    }
+    this.lastOwnRev = rev;
+    this.message = '';
+    this.saveText = 'Published';
+    this.host.notice('Published. Everyone can see your changes.', 4000);
+    this.checkBehind();
+    this.exit(); // done building: back to the office
+  }
+
   private async publish() {
     if (this.busy) return;
+    if (this.lostPublish && !(await this.settleLostPublish(this.lostPublish))) return;
     // A draft that means the same as the office, with the office still at that version, would only make a copy of it.
     if (nothingToPublish(published, this.baseRev, this.layout, this.merge !== null)) return this.tell(NOTHING_TO_PUBLISH);
     if (this.merge && this.clashes.length) {
       if (this.clashes.some((c) => !this.resolve[c.key])) return;
       const { base, theirs, rev } = this.merge;
       const { merged } = mergeLayouts(base, theirs, this.layout, this.resolve);
-      this.history.push(this.layout);
+      this.history.push(this.layout, this.baseRev);
       this.baseRev = rev;
       this.clashes = [];
       this.resolve = {};
@@ -446,17 +561,20 @@ export class Builder {
     this.emit();
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    const r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: this.layout });
-    this.busy = false;
-    if (r.status === 200) {
-      this.baseRev = r.body.rev;
-      this.lastOwnRev = r.body.rev;
-      this.message = '';
-      this.saveText = 'Published';
-      this.host.notice('Published. Everyone can see your changes.', 4000);
-      this.checkBehind();
-      this.exit(); // done building: back to the office
-    } else if (r.status === 409) {
+    const sent = this.layout;
+    let r: ApiResult;
+    try {
+      r = await api('/api/publish', 'POST', { baseRev: this.baseRev, layout: sent });
+    } finally {
+      this.busy = false;
+    }
+    // Forgotten only when the publish got through (200) or goes to the merge (409); no answer remembers it, and a refusal (401, 403, 422, 429, 5xx) published nothing and settles nothing.
+    if (r.status === 0) this.lostPublish = sent;
+    else if (r.status === 200 || r.status === 409) this.lostPublish = null;
+    // The publish took the place of the waiting save; unless it went through (200) or building is off (403), that save is set again. An edit made meanwhile has its own timer.
+    if (r.status !== 200 && r.status !== 403 && this.dirty && !this.saveTimer) this.scheduleSave();
+    if (r.status === 200) this.finishPublish(r.body.rev, sent);
+    else if (r.status === 409) {
       await this.beginMerge(r.body.currentRev);
     } else if (r.status === 422) {
       this.problems = withBoxedInSpawn(r.body.problems, this.layout, this.world.block);
@@ -465,12 +583,20 @@ export class Builder {
       this.tell('Wait a moment before publishing again.');
     } else if (r.status === 403) {
       this.buildingOff();
+    } else if (r.status === 0) {
+      // The office may have been published before the answer was lost. The draft stays; pressing again is safe: if it landed, the
+      // office is a version ahead with the same changes and the server merges the draft into it, if not it is published as usual.
+      this.tell(PUBLISH_NO_ANSWER);
     } else this.tell('Couldn’t publish. Try again.');
   }
 
   private async beginMerge(currentRev: number) {
+    // Why: an undo while the two versions are fetched changes the version the draft is based on; a merge worked out from the old one would bring back what the undo took away.
+    const baseRev = this.baseRev;
     const [b, t] = await Promise.all([api(`/api/layout?rev=${this.baseRev}`), api(`/api/layout?rev=${currentRev}`)]);
-    if (t.status !== 200) return this.tell('Couldn’t load the latest office to merge with.');
+    if (this.baseRev !== baseRev) return;
+    // A lost answer for the base is not "the base has dropped out of history": a merge without it would call every difference a clash.
+    if (t.status !== 200 || b.status === 0) return this.tell('Couldn’t load the latest office to merge with.');
     this.merge = { base: b.status === 200 ? b.body.layout : null, theirs: t.body.layout, rev: currentRev };
     const { clashes } = mergeLayouts(this.merge.base, this.merge.theirs, this.layout);
     this.clashes = clashes;
@@ -502,17 +628,22 @@ export class Builder {
     if (this.uploadErrors.length || !meta.ok) return this.emit();
     this.busy = true;
     this.emit();
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const r = await api('/api/objects', 'POST', { png: btoa(binary), meta: meta.meta });
-    this.busy = false;
+    let r: ApiResult;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      r = await api('/api/objects', 'POST', { png: btoa(binary), meta: meta.meta });
+    } finally {
+      this.busy = false;
+    }
     if (r.status === 201) {
       this.host.notice(`Added ${r.body.object.name}. Pick it and click the map to place it.`, 5000);
       this.brush.kind = `custom:${r.body.object.id}`;
     } else if (r.status === 409) this.uploadErrors = ['too-many'];
     else if (r.status === 429) this.uploadErrors = ['You can add ten objects a minute. Wait a little and try again.'];
     else if (r.status === 403) return this.buildingOff();
+    else if (r.status === 0) this.uploadErrors = ['No answer came back, so it may already be added. Look in the list before adding it again.'];
     else this.uploadErrors = r.body?.errors ?? ['Couldn\u2019t add that. Try again.'];
     this.emit();
   }
@@ -527,12 +658,17 @@ export class Builder {
     if (!window.confirm(text)) return;
     this.busy = true;
     this.emit();
-    const done = await api(`/api/objects/${id}?confirm=1`, 'DELETE');
-    this.busy = false;
+    let done: ApiResult;
+    try {
+      done = await api(`/api/objects/${id}?confirm=1`, 'DELETE');
+    } finally {
+      this.busy = false;
+    }
     if (done.status === 200) {
       if (this.brush.kind === `custom:${id}`) this.brush.kind = 'desk';
       this.host.notice(`Removed ${obj.name}.`, 3000);
-    } else this.tell('Couldn\u2019t remove that.');
+    } else if (done.status === 0) this.tell(`No answer came back, so ${obj.name} may already be removed. Check the list before trying again.`);
+    else this.tell('Couldn\u2019t remove that.');
     this.emit();
   }
 
@@ -656,12 +792,12 @@ export class Builder {
       else this.tell(r.error);
     } else if (this.tool === 'region') {
       if (!this.region) return this.tell('Pick or create a room or pod first.');
-      this.history.beginStroke(this.layout);
+      this.history.beginStroke(this.layout, this.baseRev);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
     } else if (this.tool === 'floor' || this.tool === 'wall' || this.tool === 'erase') {
-      this.history.beginStroke(this.layout);
+      this.history.beginStroke(this.layout, this.baseRev);
       this.stroke = true;
       this.lastTile = null;
       this.paintAt(t);
@@ -886,6 +1022,7 @@ export class Builder {
       clashes: this.clashes,
       resolve: this.resolve,
       history: this.rows,
+      historyFailed: this.rowsFailed,
       size: this.size,
       publishedRev: published?.rev ?? 0,
       busy: this.busy,

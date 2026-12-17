@@ -4,6 +4,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { WebSocket } from 'ws';
 import { startServer, type RunningServer, type ServerOptions } from '../../server/app';
+import { SPAWN } from '../../shared/map';
 import type { ClientMsg, Link, PlayerState, ServerMsg } from '../../shared/protocol';
 
 export async function startTestServer(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
@@ -33,7 +34,12 @@ export interface TestClient {
   untilLinks(pred: (links: Link[]) => boolean, timeoutMs?: number): Promise<void>;
   /** Resolves after `ms`, then returns messages of type `t` that arrived during the wait. */
   quiet<T extends ServerMsg['t']>(t: T, ms: number): Promise<Extract<ServerMsg, { t: T }>[]>;
-  close(): void;
+  /** Says goodbye, with a close code when given. */
+  close(code?: number): void;
+  /** Cuts the connection without a goodbye, as a network loss does. */
+  cut(): void;
+  /** Resolves with the close code once the connection is gone, whichever side ended it. */
+  closed: Promise<number>;
 }
 
 export async function connectClient(
@@ -41,9 +47,21 @@ export async function connectClient(
   name: string,
   extra: Partial<Extract<ClientMsg, { t: 'join' }>> = {},
   /** Pass `{ autoPong: false }` for a client that goes silent: it stops answering the server's pings. */
-  wsOptions: { autoPong?: boolean } = {},
+  wsOptions: {
+    autoPong?: boolean;
+    headers?: Record<string, string>;
+    /**
+     * A page reports where it stands right after its welcome, and so does this client, at the spawn point. Pass
+     * `arrive: false` for a page that has not reported a place yet. One that sends a page key never does it by itself:
+     * the place of a page that comes back is what its tests are about.
+     */
+    arrive?: boolean;
+  } = {},
+  path = '/ws',
 ): Promise<TestClient> {
-  const ws = new WebSocket(`ws://localhost:${port}/ws`, wsOptions);
+  const { arrive = extra.page === undefined, ...socketOptions } = wsOptions;
+  const ws = new WebSocket(`ws://localhost:${port}${path}`, socketOptions);
+  const closed = new Promise<number>((resolve) => ws.once('close', resolve));
   const log: ServerMsg[] = [];
   let cursor = 0;
   let latest: Link[] = [];
@@ -114,15 +132,35 @@ export async function connectClient(
       await new Promise((r) => setTimeout(r, ms));
       return log.slice(before).filter((m) => m.t === t) as never;
     },
-    close: () => ws.close(),
+    close: (code) => ws.close(code),
+    cut: () => ws.terminate(),
+    closed,
   };
 
   client.send({ t: 'join', name, look: { shirt: '#e04f5f', hair: '#2b1d14', skin: '#f1c27d' }, ...extra });
   const welcome = await client.next('welcome');
   client.id = welcome.id;
   client.players = welcome.players;
+  if (arrive) client.at(SPAWN.x, SPAWN.y);
   return client;
 }
+
+/** The answer to a knock that makes no sense; `handled` uses it as a receipt. */
+const NO_KNOCK = 'You cannot knock there.';
+
+/**
+ * Resolves once the server has handled everything `c` sent before, and everything the server had sent `c` until then has
+ * arrived: for tests that nothing came, without waiting for a time. Each connection's messages are handled and delivered in
+ * order, so after `await handled(a); await handled(b)`, b has whatever a's earlier messages made the server send b.
+ */
+export async function handled(c: TestClient): Promise<void> {
+  c.send({ t: 'knock', areaId: '' });
+  await c.next('notify', (m) => m.text === NO_KNOCK);
+}
+
+/** The error sentences this client was sent, without the receipts of `handled`. */
+export const errorsOf = (c: TestClient): string[] =>
+  c.all('notify').filter((m) => m.kind === 'error' && m.text !== NO_KNOCK).map((m) => m.text ?? '');
 
 /** Writes a valid 64x64 avatar sheet (and an optional sidecar) into `dir`. */
 export function writeTestSheet(dir: string, id: string, layer = 'full') {

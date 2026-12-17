@@ -9,6 +9,7 @@ import { parseTrustProxy, type TrustProxy } from './client-address';
 import { parseAllowedOrigins } from './origin';
 import { parseFrameAncestors } from './safety-headers';
 import type { TurnConfig } from './turn';
+import { missingSwitch, parseSignIn, type SignInConfig } from './sign-in';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
@@ -19,6 +20,8 @@ export interface Config {
   dataDir: string;
   /** SPRITES_DIR: the sprite folder (`<root>/sprites` by default). */
   spritesDir: string;
+  /** QUAKE_DIR: the folder `npm run quake:setup` fills (`<root>/quake` by default); missing or empty = not installed. */
+  quakeDir: string;
   /** PUBLIC_URL, normalised: the address people open the office at. */
   publicUrl?: string;
   /** The origin of PUBLIC_URL; also in `allowedOrigins`. */
@@ -47,6 +50,8 @@ export interface Config {
   fakeDate?: number;
   /** OFFICE_HEMISPHERE: `south`, anything else `north`. */
   hemisphere: 'north' | 'south';
+  /** SIGN_IN=oidc or portal and its companions; undefined = sign-in off (the default). */
+  signIn?: SignInConfig;
 }
 
 export type ConfigResult = { ok: true; config: Config } | { ok: false; errors: string[] };
@@ -86,6 +91,10 @@ export function readConfig(env: Record<string, string | undefined>, root: string
     if (!isDir) errors.push(`SPRITES_DIR must be an existing folder, not ${JSON.stringify(spritesText)}`);
   }
 
+  // Not checked here: the game is optional, so a missing folder is never a reason not to start.
+  const quakeText = set('QUAKE_DIR');
+  const quakeDir = quakeText === undefined ? path.join(root, 'quake') : path.resolve(quakeText);
+
   let publicUrl: string | undefined;
   let publicOrigin: string | undefined;
   const publicText = set('PUBLIC_URL');
@@ -106,6 +115,11 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       }
     }
   }
+
+  const half = missingSwitch(env);
+  if (half) errors.push(half);
+  const signInResult = parseSignIn(env, publicUrl);
+  errors.push(...signInResult.errors);
 
   const trust = parseTrustProxy(env.TRUST_PROXY);
   if (!trust.ok) errors.push(trust.error);
@@ -205,6 +219,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       port,
       dataDir,
       spritesDir,
+      quakeDir,
       publicUrl,
       publicOrigin,
       trustProxy: trust.ok ? trust.trust : null,
@@ -219,6 +234,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       turn,
       fakeDate,
       hemisphere,
+      signIn: signInResult.signIn,
     },
   };
 }

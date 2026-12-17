@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BOARD_GAP, BOARD_MARGIN, BOARD_MIN_BODY, BOARD_MIN_W, boardBox, boardReserves, boxesOverlap } from '../../src/pointing/layout';
-import { BAR_H, HINT_LINE_H, HUD_GAP, HUD_INSET, MINIMAP_FRAME, MINIMAP_SCALE, aboveBar, topRightColumn } from '../../src/hudLayout';
+import { BAR_H, HUD_GAP, HUD_INSET, MINIMAP_FRAME, MINIMAP_SCALE, aboveBar, topRightColumn } from '../../src/hudLayout';
 
-// Where the Pointing board sits in the new layout: below the place chip row, above the hint line over the bar, left of the top-right column in
+// Where the Pointing board sits in the new layout: below the place chip row, a gap over the bar, left of the top-right column in
 // first person (the view switch and the small map are never covered) and below the switch row in the map view. The board never starts under the
 // call panel, whatever the panel holds (E3), and never reaches the bar.
 const bottom = (b: { y: number; h: number }) => b.y + b.h;
@@ -38,14 +38,14 @@ describe('boardReserves', () => {
 });
 
 describe('boardBox', () => {
-  it('map view 1440x900, no call: below the switch row, above the hint line, the whole width', () => {
+  it('map view 1440x900, no call: below the switch row, a gap above the bar, the whole width', () => {
     const page = { w: 1440, h: 900 };
     const { col, reserves } = reservesFor(page, '2d');
     const box = boardBox(page, null, reserves);
     expect(box.x).toBe(BOARD_MARGIN);
     expect(right(box)).toBe(page.w - BOARD_MARGIN);
     expect(box.y).toBe(col.viewSwitch.y + col.viewSwitch.h + BOARD_GAP); // under the switch row (the chip row is higher)
-    expect(bottom(box)).toBe(page.h - (aboveBar(BAR_H) + HINT_LINE_H + HUD_GAP)); // just over the hint line
+    expect(bottom(box)).toBe(page.h - aboveBar(BAR_H)); // ends a gap (HUD_GAP) over the bar, so the chat log never shows under it
     expect(box.scrolls).toBe(false);
   });
 
@@ -59,7 +59,7 @@ describe('boardBox', () => {
     expect(right(box)).toBe(columnLeft - BOARD_GAP);
     expect(boxesOverlap(box, col.viewSwitch)).toBe(false);
     expect(boxesOverlap(box, col.minimap!)).toBe(false);
-    expect(bottom(box)).toBeLessThanOrEqual(page.h - (aboveBar(BAR_H) + HINT_LINE_H + HUD_GAP));
+    expect(bottom(box)).toBeLessThanOrEqual(page.h - aboveBar(BAR_H));
   });
 
   it('the board never reaches the bar, in either view, at any listed size (even with a tall call strip)', () => {
@@ -89,7 +89,7 @@ describe('boardBox', () => {
     const { reserves } = reservesFor(page, '2d');
     const box = boardBox(page, panel, reserves);
     expect(box.y).toBeGreaterThanOrEqual(bottom(panel) + BOARD_GAP);
-    expect(bottom(box)).toBe(page.h - (aboveBar(BAR_H) + HINT_LINE_H + HUD_GAP));
+    expect(bottom(box)).toBe(page.h - aboveBar(BAR_H));
   });
 
   it('two tile rows at 1024x768 first person: the board gets short, so its body scrolls and its header stays', () => {
@@ -118,7 +118,19 @@ describe('boardBox', () => {
     expect(boardBox(page, null, reserves).y).toBe(chip.y + chip.h + BOARD_GAP);
   });
 
-  it('a window too short for the body still stops above the bar (the hint line gives way, never the bar)', () => {
+  it('the board reaches down to the bottom band of the page, so no chat log shows under it, at every listed size and view', () => {
+    const sizes = [{ w: 900, h: 700 }, { w: 1024, h: 768 }, { w: 1280, h: 720 }, { w: 1288, h: 714 }, { w: 1440, h: 900 }, { w: 1920, h: 1080 }];
+    for (const page of sizes) {
+      for (const view of ['2d', '3d'] as const) {
+        const { reserves } = reservesFor(page, view);
+        const box = boardBox(page, null, reserves);
+        const barTop = page.h - HUD_INSET - BAR_H;
+        expect(barTop - bottom(box), `${page.w}x${page.h} ${view}`).toBe(HUD_GAP);
+      }
+    }
+  });
+
+  it('a window too short for the body still stops above the bar', () => {
     const page = { w: 1024, h: 420 };
     const { reserves } = reservesFor(page, '2d');
     const box = boardBox(page, { x: 100, y: 64, w: 600, h: 76 }, reserves);

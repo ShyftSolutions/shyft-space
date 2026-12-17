@@ -30,6 +30,8 @@ export interface StatusDeps {
   /** Your name and your picture (a front-facing character frame): the bar's Status button shows the picture with the status dot. */
   name?(): string;
   avatar?(): HTMLCanvasElement | undefined;
+  /** True while a full-window game (Quake) has the keyboard: Ctrl+U stays quiet then. */
+  keysQuiet?(): boolean;
 }
 
 const STORE_KEY = 'shyft.status.v1';
@@ -102,7 +104,7 @@ export function initStatus(d: StatusDeps) {
   hideStatusPanel = () => hudPanels.close('status');
   // Ctrl+U (⌘+U on a Mac) flips Do Not Disturb, as in Gather. Browsers use it for "view source", so we claim it.
   window.addEventListener('keydown', (e) => {
-    if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyU' || e.repeat) return;
+    if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyU' || e.repeat || deps?.keysQuiet?.()) return;
     e.preventDefault();
     toggleDnd();
   }, true);

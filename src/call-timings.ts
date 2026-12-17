@@ -283,6 +283,13 @@ export function formatLink(t: LinkTiming, name: string): string {
   return `${name}: ${parts.join(', ')}${t.ended !== undefined ? ' (ended)' : ''}`;
 }
 
+/** What the browser granted for the microphone (`track.getSettings()`): one line for the console. */
+export function formatMicGrant(granted: { echoCancellation?: unknown; noiseSuppression?: unknown; autoGainControl?: unknown }): string {
+  const say = (v: unknown) => (v === true ? 'on' : v === false ? 'off' : typeof v === 'string' ? v : 'not reported');
+  const parts = (['echoCancellation', 'noiseSuppression', 'autoGainControl'] as const).map((k) => `${k} ${say(granted[k])}`);
+  return `Microphone granted: ${parts.join(', ')}`;
+}
+
 export function formatAll(
   list: readonly LinkTiming[],
   micMs: number | null,

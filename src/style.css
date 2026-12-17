@@ -32,6 +32,7 @@
   --green: #40ba44;
   --red: #e5534b;
   --red-fill: #c13c35;
+  --red-soft: #ee6a62; /* quiet red text on --raise (5.3:1; --red is 4.4:1 there) */
   /* The ticket tag colours of the Pointing board (a tag's colour name is data; the shade is ours). Dark text sits on every one of them. */
   --tag-yellow: #e6bf45;
   --tag-green: #5fbf7f;
@@ -961,7 +962,7 @@ body.building #deskCard, body.building #deskHint, body.building #deskCue { displ
 /* The `?perf` frame-time readout: a small box in the bottom-right corner, never in the way of a click. */
 #perfHud { position: fixed; right: 8px; bottom: 8px; z-index: var(--z-notice); margin: 0; pointer-events: none; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
 /* ---------------------------------------------------------------- Pointing Room */
-/* The cue sits where the music card does (a room is never both: the bottom band's left column, above the chat); the board fills the page between the place chip row and the hint line. */
+/* The cue sits where the music card does (a room is never both: the bottom band's left column, above the chat); the board fills the page between the place chip row and the bar; it covers the bottom band (chat log, hint line), which sit under it. */
 #pointingCue { grid-area: jamL; justify-self: start; margin-bottom: 8px; width: min(300px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; z-index: var(--z-overlay); }
 #pointingCue .pcTitle { font: 800 14px/1.2 var(--font); }
 #pointingCue .pcState { font-size: 13px; color: var(--muted); }
@@ -970,6 +971,8 @@ body.building #pointingCue { display: none; }
 /* Above the map, the people list and the chat; the side panels (--z-side), the notices and the character screen stay above it. The bar, the view switch and the
    small map are never under it (src/pointing/layout.ts). The call panel keeps its own layer: the board is placed below it and never overlaps it. */
 #pointingBoard { z-index: var(--z-overlay); display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+/* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable; the closed log is not raised, so it stays under the board. */
+:root:has(#pointingBoard:not([hidden])) #chat[data-open="true"] { z-index: var(--z-side); }
 #pointingBoard .pbHead { display: flex; align-items: center; gap: 12px; flex: none; }
 #pointingBoard .pbTitle { margin: 0; font: 800 16px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pointingBoard .pbState { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1035,15 +1038,20 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbCard.dimmed { opacity: 0.5; }
 #pointingBoard .pbCard.last { outline: 2px dashed var(--muted); outline-offset: 0; }
 #pointingBoard .pbCard:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
-#pointingBoard .pbCard.top:focus-visible { outline-color: var(--text); }
 #pointingBoard .pbCard.pending { opacity: 0.75; }
 #pointingBoard .pbCard.dragging { opacity: 0.35; }
 #pointingBoard .pbGhost { position: fixed; z-index: var(--z-centre); margin: 0; pointer-events: none; opacity: 0.92; box-shadow: var(--shadow); }
-#pointingBoard .pbCardHead { display: flex; align-items: center; gap: 6px; }
+#pointingBoard .pbCardHead { display: flex; align-items: center; gap: 6px; min-height: 24px; }
 #pointingBoard .pbKey { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#pointingBoard .pbTop { font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: var(--radius-pill); background: var(--ink); color: var(--accent-soft); }
-#pointingBoard .pbInfo { flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%; font-size: 12px; font-style: italic; line-height: 1; }
-#pointingBoard .pbCard.top .pbInfo { background: rgba(0, 0, 0, 0.25); color: #fff; }
+#pointingBoard .pbTop { display: inline-flex; align-items: center; height: 20px; font-size: 11px; font-weight: 800; padding: 0 8px; border-radius: var(--radius-pill); background: var(--ink); color: var(--accent-soft); }
+/* The details button: the bar's stroke icon in a 24 px round target, quiet at rest, a soft round background on hover. */
+#pointingBoard .pbInfo { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+#pointingBoard .pbInfo svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#pointingBoard .pbInfo:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+#pointingBoard .pbCard.dimmed .pbInfo { color: var(--text); } /* the card is drawn at half opacity: the full text colour keeps the icon above 3:1 */
+#pointingBoard .pbCard.top .pbInfo { color: #fff; }
+#pointingBoard .pbCard.top .pbInfo:hover { background: rgba(255, 255, 255, 0.22); }
+#pointingBoard .pbCard.top:focus-visible, #pointingBoard .pbCard.top .pbInfo:focus-visible { outline-color: #fff; }
 #pointingBoard .pbCardTitle { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #pointingBoard .pbCardFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11px; }
 #pointingBoard .pbCardFoot:empty { display: none; }
@@ -1058,7 +1066,7 @@ body.building #pointingCue { display: none; }
 #pointingBoard .tagc-orange { background: var(--tag-orange); }
 #pointingBoard .tagc-pink { background: var(--tag-pink); }
 #pointingBoard .tagc-cyan { background: var(--tag-cyan); }
-/* The ticket's details sit over the board; the board behind them is inert. */
+/* The ticket's details (and the import preview) sit over the board; the board behind them is inert. */
 #pointingBoard .pbModal { position: absolute; inset: 0; z-index: var(--z-side); display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0, 0, 0, 0.6); }
 #pointingBoard .pbModalBox { box-sizing: border-box; width: min(680px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raise); }
 #pointingBoard .pbModalBox:focus { outline: none; }
@@ -1069,30 +1077,58 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbModalHint { margin: 0; font-size: 12px; color: var(--muted); }
 #pointingBoard .pbModalSection { display: flex; flex-direction: column; gap: 6px; }
 #pointingBoard .pbModalSection h4 { margin: 0; font: 800 12px/1.2 var(--font); color: var(--muted); text-transform: uppercase; }
+#pointingBoard .pbModalBox > button, #pointingBoard .pbModalSection > button { align-self: flex-start; }
+/* The details: the head and the message stay in view, the body scrolls inside (the import preview keeps the plain box above). */
+#pointingBoard .pbDetails { overflow: hidden; gap: 0; padding: 0; }
+#pointingBoard .pbDetails .pbModalHead { flex: none; padding: 16px 16px 12px 20px; border-bottom: 1px solid var(--line); }
+#pointingBoard .pbModalHeadText { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#pointingBoard .pbModalKey { font: 700 12px/1.2 var(--font); color: var(--muted); overflow-wrap: anywhere; }
+#pointingBoard .pbDetails .pbModalTitle { font: 800 18px/1.3 var(--font); }
+#pointingBoard .pbDetails .pbModalHead .pbClose { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+#pointingBoard .pbDetails .pbModalMsg { flex: none; padding: 8px 20px 0; }
+#pointingBoard .pbModalBody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 20px; }
+#pointingBoard .pbModalBody > * { flex: none; }
+#pointingBoard .pbDetails .pbModalHint { font-size: 13px; }
+#pointingBoard .pbDetails .pbModalSection { gap: 8px; }
+#pointingBoard .pbDetails .pbModalSection h4 { font: 700 11px/1.2 var(--font); letter-spacing: 0.06em; }
 #pointingBoard .pbMeta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
 #pointingBoard .pbMeta dt { color: var(--muted); }
 #pointingBoard .pbMeta dd { margin: 0; overflow-wrap: anywhere; }
-#pointingBoard .pbDescription { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
-#pointingBoard .pbDescription.muted { color: var(--muted); }
-#pointingBoard .pbMoveRow, #pointingBoard .pbTagList { display: flex; flex-wrap: wrap; gap: 6px; }
-#pointingBoard .pbMoveRow button { font-size: 12px; padding: 3px 10px; }
+#pointingBoard .pbDescription { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+#pointingBoard .pbDescription.muted { color: var(--muted); font-size: 13px; }
+#pointingBoard .pbMoveRow, #pointingBoard .pbTagList { display: flex; flex-wrap: wrap; gap: 8px; }
+#pointingBoard .pbMoveRow button { font-size: 13px; padding: 5px 14px; min-height: 32px; }
+/* A button in the details has a shape at rest (a lighter fill than the box and a border), also when it is off (the board-wide 0.45 fade is undone here, so the shape stays). The rest rule has zero specificity, so the tag colours, the swatches, the primary and the red buttons keep their own. */
+:where(#pointingBoard .pbModalBox) button { background: var(--raise2); border: 1px solid rgba(255, 255, 255, 0.16); }
+:where(#pointingBoard .pbModalBox) button:hover:not(:disabled) { background-image: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)); border-color: rgba(255, 255, 255, 0.28); }
+#pointingBoard .pbModalBox button:disabled { opacity: 1; color: var(--muted); cursor: default; }
+/* The column the ticket is in: the accent ring and colour (kept at full strength although the button is off), and aria-current for a screen reader. */
+#pointingBoard .pbMoveRow button.on { color: var(--accent-soft); border-color: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+#pointingBoard .pbMoveRow button.on:disabled { opacity: 1; color: var(--accent-soft); }
+#pointingBoard .pbTags { display: flex; flex-direction: column; gap: 14px; }
+#pointingBoard .pbTagList { padding: 3px; margin: -3px; } /* room for the picked tag's ring */
 #pointingBoard .pbTagItem { display: inline-flex; align-items: center; gap: 4px; }
-#pointingBoard .pbTagPick { font-size: 12px; padding: 2px 10px; border-radius: var(--radius-pill); color: var(--ink); opacity: 0.55; }
+#pointingBoard .pbTagPick { font-size: 12px; padding: 2px 12px; border-color: transparent; border-radius: var(--radius-pill); color: var(--ink); opacity: 0.8; }
 #pointingBoard .pbTagPick[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--text); }
-#pointingBoard .pbTagForm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#pointingBoard .pbTagForm input { width: 150px; }
-#pointingBoard .pbTagForm button[type="submit"] { font-size: 12px; padding: 3px 10px; }
-#pointingBoard .pbSwatches { display: inline-flex; gap: 4px; }
-#pointingBoard .pbSwatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+#pointingBoard .pbTagForm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#pointingBoard .pbTagForm input { flex: 1 1 140px; max-width: 220px; min-width: 0; }
+#pointingBoard .pbTagAdd { font-size: 13px; padding: 5px 14px; }
+#pointingBoard .pbSwatches { display: inline-flex; gap: 6px; }
+#pointingBoard .pbSwatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 #pointingBoard .pbSwatch[aria-pressed="true"] { border-color: var(--text); }
-#pointingBoard .pbComments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
-#pointingBoard .pbComment { padding: 4px 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); font-size: 13px; }
+#pointingBoard .pbComments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+#pointingBoard .pbComment { padding: 6px 10px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.05); font-size: 13px; }
 #pointingBoard .pbCommentWho { font-size: 11px; color: var(--muted); }
 #pointingBoard .pbCommentWho b { color: var(--text); }
 #pointingBoard .pbCommentText { white-space: pre-wrap; overflow-wrap: anywhere; }
-#pointingBoard .pbModalBox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 8px; }
+#pointingBoard .pbModalBox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
 #pointingBoard .pbModalBox textarea:focus { border-color: var(--accent-soft); }
-#pointingBoard .pbModalBox > button, #pointingBoard .pbModalSection > button { align-self: flex-start; }
+#pointingBoard .pbModalSection > .pbPrimary { align-self: flex-end; padding: 6px 16px; }
+#pointingBoard .pbModalSection > .pbPrimary:disabled { opacity: 0.5; color: #fff; }
+/* Delete ticket: last, apart from the rest, a quiet red; its confirm step (the question, the red button, Cancel) stays in the same place. */
+#pointingBoard .pbModalBody > .pbConfirm { align-self: stretch; padding-top: 16px; border-top: 1px solid var(--line); }
+#pointingBoard .pbDelete { align-self: flex-start; background: transparent; border-color: rgba(229, 83, 75, 0.55); color: var(--red-soft); }
+#pointingBoard .pbDelete:hover:not(:disabled) { background-image: linear-gradient(rgba(229, 83, 75, 0.14), rgba(229, 83, 75, 0.14)); border-color: var(--red-soft); }
 #callPanel .stageFold { flex-basis: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; font: 800 12px/1.4 var(--font); }
 /* Import preview (the host's CSV) */
 #pointingBoard .pbImport { width: min(720px, 100%); }
@@ -1148,3 +1184,53 @@ body.building #pointingCue { display: none; }
 #callPanel.compact .shareBanner .bannerText { flex-direction: row; align-items: center; gap: 6px; font-size: 11px; }
 #callPanel.compact .shareBanner .bannerActions { gap: 4px; }
 #callPanel.compact .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }
+
+/* ---------------------------------------------------------------- Quake, played alone (src/quake/view.ts) */
+/* A full window over the office, level with the character screen: notices, rings and knocks (--z-notice) stay on top of it. */
+#quake { position: fixed; inset: 0; z-index: var(--z-join); display: flex; flex-direction: column; background: #000; color: var(--text); font-family: var(--font); }
+#quake .qStrip { flex: none; display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; min-width: 0; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#quake .qStrip button { flex: none; white-space: nowrap; }
+#quake .qStrip button:disabled { opacity: 0.45; cursor: not-allowed; }
+#quake .qKey { margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#quake .qHint { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+/* Mic and camera, like the bar's: green while on, red with a slash while off. */
+#quake .qIcon { display: grid; place-items: center; width: 40px; height: 34px; padding: 0; }
+#quake .qIcon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#quake .qIcon .slash { display: none; }
+#quake .qIcon.off .slash { display: block; }
+#quake .qIcon:not(.off) { color: var(--green); text-decoration: none; }
+#quake .qIcon.off { color: var(--red); text-decoration: none; }
+#quake .qIcon.blocked { opacity: 0.45; }
+#quake .qNotes { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; background: var(--raise); border-bottom: 1px solid var(--line); font-size: 13px; }
+#quake .qNote { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+#quake .qNote button { padding: 2px 10px; }
+#quake .qBody { position: relative; flex: 1; min-height: 0; background: #000; }
+#quake .qFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+#quake .qStatus { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; background: var(--world); }
+#quake .qMessage { margin: 0; max-width: 520px; font-weight: 600; }
+#quake .qProgress { width: min(420px, 80%); height: 10px; accent-color: var(--accent-soft); }
+#quake .qActions { display: flex; gap: 8px; }
+#quake .qCredits { position: absolute; top: 52px; right: 10px; z-index: var(--z-overlay); width: min(440px, calc(100vw - 20px)); max-height: calc(100vh - 70px); overflow-y: auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 13px; }
+#quake .qCreditsHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+#quake .qCredit { margin-bottom: 8px; }
+#quake .qLicences, #quake .qTrademark { color: var(--muted); font-size: 12px; }
+#quake a { color: var(--accent-soft); }
+#arenaPanel .arenaQuake { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+#arenaPanel .arenaQuake .head { font-size: 13px; }
+
+/* The card for a sign-in that has ended (src/signed-out.ts): over everything, in both views. It uses the join card's look. */
+#signedOut { position: fixed; inset: 0; z-index: var(--z-full); display: grid; place-items: center; background: rgba(0, 0, 0, 0.55); padding: 16px; }
+#signedOut p { margin: 0; text-align: center; color: var(--text); }
+
+/* Where people sign in at a provider, the character card stays away until someone is signed in (src/main.ts sets data-signed-in), so
+   its empty form never shows before the sign-in card. The small "Connecting…" box stands in the middle of the dimmed office. */
+html:has(meta[name="office"][data-sign-in="oidc"]):not([data-signed-in]) #join { display: none; }
+#signInWait { position: fixed; z-index: var(--z-join); left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, calc(100vw - 32px)); text-align: center; color: var(--text); }
+
+/* Sign out, the last thing on the Character screen: a plain underlined line of text, not a second call to action. */
+#signOut { align-self: center; background: none; color: var(--muted); font-weight: 600; text-decoration: underline; padding: 8px; }
+#signOut:hover { background: none; color: var(--text); }
+#signOut:disabled { cursor: default; opacity: 0.6; }
+
+/* Behind a portal the account gives the name: no name field, from the first frame on (before the page's script has run). */
+html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display: none; }

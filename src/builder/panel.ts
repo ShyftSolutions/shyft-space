@@ -20,6 +20,15 @@ export { formatPaintKey };
 export type ToolId = 'select' | 'floor' | 'wall' | 'place' | 'erase' | 'spawn' | 'region' | 'prefab' | 'kit';
 export type RegionRef = { kind: 'room' | 'pod'; id: string };
 
+/** Said in the history list's place when its first load got no answer (and as a message when an older list is still shown). */
+export const HISTORY_FAILED = 'Couldn’t load the list of versions. Open the tab again in a moment.';
+
+/** What the history tab says instead of a list: "Loading…" before the first answer, the failure when it got none, nothing once there is a list. */
+export function historyNote(s: { history: HistoryRow[] | null; historyFailed: boolean }): string | null {
+  if (s.history) return null;
+  return s.historyFailed ? HISTORY_FAILED : 'Loading…';
+}
+
 export interface HistoryRow {
   rev: number;
   by: string;
@@ -57,6 +66,8 @@ export interface PanelState {
   clashes: Clash[];
   resolve: Record<string, Side>;
   history: HistoryRow[] | null;
+  /** The first load of the history list got no answer. */
+  historyFailed: boolean;
   size: { w: number; h: number };
   publishedRev: number;
   busy: boolean;
@@ -381,7 +392,8 @@ export class BuilderPanel {
       this.renderCustom(grid, s);
     } else {
       grid.className = 'history';
-      if (!s.history) grid.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: 'Loading…' }));
+      const note = historyNote(s);
+      if (note) grid.append(Object.assign(document.createElement('div'), { className: 'bnote', textContent: note }));
       for (const r of s.history ?? []) {
         const row = document.createElement('div');
         row.className = 'hrow';

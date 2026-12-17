@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeNet, installFakeRtc, makePair, makeStar, setAnswerApplyDelay, uninstallFakeRtc, type RtcStats } from './fixtures/fake-rtc';
+import type { LinkKind } from '../../shared/protocol';
+import { tuneVoice } from '../../src/voice-sdp';
+import {
+  FakeNet,
+  FakePc,
+  Harness,
+  fakeTrack,
+  installFakeRtc,
+  makePair,
+  makeStar,
+  realText,
+  setAnswerApplyDelay,
+  uninstallFakeRtc,
+  type Desc,
+  type RtcStats,
+} from './fixtures/fake-rtc';
 
 let net: FakeNet;
 let stats: RtcStats;
@@ -487,5 +502,247 @@ describe('a call whose setup was lost connects again by itself', () => {
     };
     expect(await h.until(() => h.settled(A, B), FIRST_RETRY_BOUND_MS)).not.toBeNull();
     expect(stats.firstOfferRollbacks).toBe(1); // the old side's own rollback, as today
+  });
+});
+
+describe('the voice settings in a received description', () => {
+  beforeEach(() => {
+    FakePc.text = realText;
+  });
+
+  /** The text of every remote description this connection was given, in order. */
+  const given = (pc: FakePc | undefined) => (pc?.calls ?? []).flatMap((c) => (c.desc ? [c.desc.sdp] : []));
+  const results = (pc: FakePc | undefined) => (pc?.calls ?? []).filter((c) => c.op === 'remote').map((c) => `${c.desc?.type} ${c.result}`);
+  const mids = (pc: FakePc | undefined) => pc?.transceivers.map((t) => t.mid);
+  /** The texts sent from one side to the other since message number `since`, as they left. */
+  const sentText = (h: Harness, from: string, to: string, since = 0) =>
+    h.log.slice(since).flatMap((m) => {
+      const d = m.data.description as Desc | undefined;
+      return m.from === from && m.to === to && d ? [d.sdp] : [];
+    });
+  /** The lines of the section with this mid. */
+  const section = (text: string, mid: string) => text.split(/\r\nm=/).find((s) => s.includes(`\r\na=mid:${mid}\r\n`));
+  const isTuned = (d: Desc) => d.sdp.includes('usedtx=1');
+  /** Whether the voice in slot `mid` was asked for twice (red is the first format), once, or was not touched. */
+  const asked = (text: string | undefined, mid: string) => {
+    const s = section(text ?? '', mid) ?? '';
+    if (!s.includes('usedtx=1')) return 'untouched';
+    return /^audio \d+ \S+ 63 /.test(s) ? 'twice' : 'once';
+  };
+  /** What the transport remembers it asked for. Private, and the live switch reads it, so the test looks there. */
+  const remembered = (h: Harness, id: string, peer: string) =>
+    (h.t(id) as unknown as { peers: Map<string, { twice?: boolean; answerPending: boolean }> }).peers.get(peer);
+
+  it('a first offer is applied as it came; from the first answer on, each side tunes the slot its own voice leaves on', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+    const toB = sentText(h, A, B);
+    const toA = sentText(h, B, A);
+    const twice = { twice: true };
+    expect(given(h.pc(B, A))).toEqual([toB[0], tuneVoice(toB[1], '4', twice)]);
+    expect(given(h.pc(A, B))).toEqual([tuneVoice(toA[0], '0', twice), tuneVoice(toA[1], '0', twice)]);
+    expect(asked(given(h.pc(B, A))[1], '4')).toBe('twice');
+    expect(asked(given(h.pc(A, B))[0], '0')).toBe('twice');
+    expect(asked(given(h.pc(A, B))[1], '0')).toBe('twice');
+    expect(remembered(h, A, B)?.twice).toBe(true);
+    expect(remembered(h, B, A)?.twice).toBe(true);
+  });
+
+  it('the sound of a shared screen, and everything else outside that slot, is left as it was', async () => {
+    const { h, A, B } = makePair();
+    expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+    const all = ['0', '1', '2', '3', '4', '5', '6', '7'];
+    for (const [me, other, mine] of [[A, B, '0'], [B, A, '4']] as const) {
+      const came = sentText(h, other, me)[1];
+      const used = given(h.pc(me, other))[1];
+      for (const mid of all.filter((m) => m !== mine)) expect(section(used, mid)).toBe(section(came, mid));
+      expect(section(used, mine)).not.toBe(section(came, mine));
+    }
+  });
+
+  it('what is remembered is what was asked for, also when the other side cannot take voice twice', async () => {
+    FakePc.text = (type, n) => realText(type, n).replace(/a=rtpmap:63 red\/48000\/2\r\n/g, '');
+    const { h, A, B } = makePair();
+    await h.until(() => h.sent('offer', A) === 1, 100, 1);
+    expect(remembered(h, A, B)?.twice).toBeUndefined();
+    expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+    expect(asked(given(h.pc(A, B))[0], '0')).toBe('once');
+    expect(remembered(h, A, B)?.twice).toBe(true);
+  });
+
+  it('the first offer alone leaves nothing to remember: our slot had no number yet', async () => {
+    const { h, A, B } = makePair();
+    h.dropRule = (m, from) => from === B && m.kind === 'offer';
+    expect(await h.until(() => h.connected(A, B), 2000)).not.toBeNull();
+    expect(given(h.pc(B, A))).toHaveLength(1);
+    expect(remembered(h, B, A)?.twice).toBeUndefined();
+  });
+
+  it('the message itself is not changed, and one with nothing to tune is handed on as it is', async () => {
+    const h = new Harness(['2']);
+    h.setLinks('2', ['1']);
+    await h.advance(5);
+    const sdp = `fake:900:1\r\n${realText('answer', 4)}`;
+    const answer = Object.freeze({ type: 'answer', sdp });
+    await h.t('2').onSignal('1', { description: answer });
+    const plain = { type: 'offer', sdp: 'fake:900:1' };
+    await h.t('2').onSignal('1', { description: plain });
+    const calls = h.pc('2', '1')?.calls.filter((c) => c.op === 'remote') ?? [];
+    expect(answer.sdp).toBe(sdp);
+    expect(calls[0].desc).toEqual({ type: 'answer', sdp: tuneVoice(sdp, '0', { twice: true }) });
+    expect(calls[1].desc).toBe(plain);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const empty = { type: 'offer' };
+    await h.t('2').onSignal('1', { description: empty });
+    expect(h.pc('2', '1')?.calls.at(-1)?.desc).toBe(empty);
+  });
+
+  describe('twice or once', () => {
+    /** The centre's links: this many conversation partners, and perhaps a pod neighbour who overhears. */
+    async function group(partners: number, ambient: number) {
+      const ids = Array.from({ length: partners + ambient }, (_, i) => `p${i + 1}`);
+      const kind = (i: number): LinkKind => (i < partners ? 'conversation' : 'ambient');
+      const h = new Harness(['z', ...ids]);
+      h.t('z').setLinks(ids.map((peer, i) => ({ peer, kind: kind(i), context: 'open' })), 'z');
+      ids.forEach((id, i) => h.t(id).setLinks([{ peer: 'z', kind: kind(i), context: 'open' }], id));
+      expect(await h.until(() => ids.every((id) => h.settled('z', id)), 3000)).not.toBeNull();
+      return ids.map((id) => asked(given(h.pc('z', id)).at(-1), '0'));
+    }
+
+    it('two people: twice', async () => {
+      expect(await group(1, 0)).toEqual(['twice']);
+    });
+
+    it('eight people: twice, and a neighbour who only overhears gets it once and is not counted', async () => {
+      expect(await group(7, 1)).toEqual([...Array<string>(7).fill('twice'), 'once']);
+    });
+
+    it('nine people: once', async () => {
+      expect(await group(8, 0)).toEqual(Array<string>(8).fill('once'));
+    });
+  });
+
+  describe('a browser that refuses the changed text', () => {
+    // Refusing only answers is the hard case: the browser would take the waiting offer before our second try and roll ours back.
+    it.each([
+      ['answers only', (d: Desc) => d.type === 'answer' && isTuned(d)],
+      ['answers and offers', isTuned],
+    ])("with the other side's offer already waiting (%s): connects on the original, and our four slots keep their places", async (_name, refuse) => {
+      FakePc.refuse = refuse;
+      setAnswerApplyDelay(40); // the refusal comes 40 ms after the answer arrives, B's offer about 1 ms after it
+      const { h, A, B } = makePair();
+      expect(await h.until(() => h.sent('offer', B) === 1, 200, 1)).not.toBeNull();
+      await h.advance(h.delayMs + 5);
+      expect(results(h.pc(A, B))[0]).toBe('answer undefined'); // B's offer is here and the tuned answer is still busy
+      await h.advance(40);
+      expect(results(h.pc(A, B))[0]).toBe('answer failed');
+      expect(remembered(h, A, B)?.answerPending).toBe(true); // until the original is in too
+      expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+      expect(stats.firstOfferRollbacks).toBe(0);
+      expect(mids(h.pc(A, B))).toEqual(['0', '1', '2', '3']);
+      expect(mids(h.pc(B, A))).toEqual(['4', '5', '6', '7']);
+      expect(results(h.pc(A, B))).toEqual(['answer failed', 'answer ok', 'offer ok']);
+      expect(remembered(h, A, B)?.answerPending).toBe(false);
+      expect(stats.created).toBe(2);
+    });
+
+    it('with nothing waiting: the original is applied at once, and nothing is tuned any more, on the next call either', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      FakePc.refuse = isTuned;
+      const { h, A, B } = makePair();
+      expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+      const toA = sentText(h, B, A);
+      expect(given(h.pc(A, B))).toEqual([tuneVoice(toA[0], '0', { twice: true }), toA[0], toA[1]]);
+      expect(mids(h.pc(A, B))).toEqual(['0', '1', '2', '3']);
+      expect(remembered(h, A, B)?.twice).toBeUndefined();
+
+      const since = h.log.length;
+      h.setLinks(A, []);
+      h.setLinks(B, []);
+      h.setLinks(A, [B]);
+      h.setLinks(B, [A]);
+      expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+      expect(given(h.pc(A, B))).toEqual(sentText(h, B, A, since));
+      expect(given(h.pc(B, A))).toEqual(sentText(h, A, B, since));
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    /** Both sides link again from nothing; what A was asked for on the fresh connection. */
+    async function askedOnNextCall(h: Harness, A: string, B: string) {
+      h.setLinks(A, []);
+      h.setLinks(B, []);
+      h.setLinks(A, [B]);
+      h.setLinks(B, [A]);
+      expect(await h.until(() => h.settled(A, B), 2000)).not.toBeNull();
+      return asked(given(h.pc(A, B))[0], '0');
+    }
+
+    it.each([
+      ['a closed connection', (pc: FakePc) => pc.close()],
+      ['the wrong state', (pc: FakePc) => void (pc.signalingState = 'have-remote-offer')],
+    ])('an ordinary failure (%s) is not a refusal: the next call is tuned', async (_name, spoil) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      setAnswerApplyDelay(40);
+      const { h, A, B } = makePair();
+      const pc = h.pc(A, B);
+      expect(await h.until(() => results(pc).length === 1, 200, 1)).not.toBeNull();
+      if (pc) spoil(pc);
+      await h.advance(90);
+      expect(results(pc).slice(0, 2)).toEqual(['answer failed', 'answer failed']);
+      expect(warn).toHaveBeenCalledWith('call setup failed with', B, expect.objectContaining({ name: 'InvalidStateError' }));
+      expect(await askedOnNextCall(h, A, B)).toBe('twice');
+    });
+
+    it('when the original is refused as well it fails as any bad description does, and nothing is remembered', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      FakePc.refuse = (d) => d.type === 'answer';
+      const { h, A, B } = makePair();
+      h.dropRule = (m, from) => from === B && m.kind === 'offer';
+      await h.advance(200);
+      expect(results(h.pc(A, B))).toEqual(['answer failed', 'answer failed']);
+      expect(warn.mock.calls.filter((c) => c[0] === 'call setup failed with' && (c[2] as Error).message === 'description refused')).toHaveLength(1);
+      expect(remembered(h, A, B)?.answerPending).toBe(false);
+      expect(remembered(h, A, B)?.twice).toBeUndefined();
+      FakePc.refuse = null;
+      h.dropRule = undefined;
+      expect(await askedOnNextCall(h, A, B)).toBe('twice');
+    });
+
+    it('does not retry on a connection that was replaced meanwhile', async () => {
+      FakePc.refuse = isTuned;
+      setAnswerApplyDelay(40);
+      const { h, A, B } = makePair();
+      const old = h.pc(A, B);
+      expect(await h.until(() => results(old).length === 1, 200, 1)).not.toBeNull();
+      h.setLinks(A, []);
+      await h.advance(100);
+      expect(results(old)).toEqual(['answer failed']);
+    });
+  });
+
+  it('who is sent which track does not depend on any of this', async () => {
+    /** What A puts on its four slots for a conversation partner and for a neighbour who only overhears. */
+    async function sentTracks(text: typeof FakePc.text, refuse: typeof FakePc.refuse) {
+      installFakeRtc({ media: true });
+      FakePc.text = text;
+      FakePc.refuse = refuse;
+      const h = new Harness(['3', '2', '1']);
+      const a = h.t('3');
+      a.setLinks([{ peer: '2', kind: 'conversation', context: 'open' }, { peer: '1', kind: 'ambient', context: 'open' }], '3');
+      h.setLinks('2', ['3']);
+      h.t('1').setLinks([{ peer: '3', kind: 'ambient', context: 'open' }], '1');
+      await h.devices('3', { mic: true, cam: true });
+      const screen = [fakeTrack('video'), fakeTrack('audio')];
+      a.setScreen(screen[0], screen[1]);
+      expect(await h.until(() => h.settled('3', '2') && h.settled('3', '1'), 3000)).not.toBeNull();
+      const name = (t: unknown) => (t === null ? null : t === screen[0] ? 'screen' : t === screen[1] ? 'screen sound' : (t as MediaStreamTrack).kind);
+      const slots = ['2', '1'].map((p) => h.pc('3', p)?.transceivers.map((t) => name(t.sender.track)));
+      for (const t of h.transports.values()) t.close();
+      return slots;
+    }
+    const expected = [['audio', 'video', 'screen', 'screen sound'], ['audio', null, null, null]];
+    expect(await sentTracks(null, null)).toEqual(expected); // text that cannot be tuned
+    expect(await sentTracks(realText, null)).toEqual(expected);
+    expect(await sentTracks(realText, isTuned)).toEqual(expected);
   });
 });

@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { apply, ana, ben, idOf, started, view, withTickets } from './pointing-board-fixture';
 import { NOT_SENT_TEXT, modalStanding, moveChoices } from '../../src/pointing/task-modal';
 import { wrapFocusIndex } from '../../src/pointing/dom';
 import { tagChoices, nextColor } from '../../src/pointing/tags';
 import { TAG_COLORS } from '../../shared/pointing';
+import { contrast, cssRule, cssVars } from './pointing-css';
 
 describe('tagChoices', () => {
   it('lists the built-in tags first, then the custom ones, and marks the picked one', () => {
@@ -122,5 +124,91 @@ describe('modalStanding', () => {
 
   it('says why the text was not sent in plain words', () => {
     expect(NOT_SENT_TEXT).toBe('Not sent: the session ended');
+  });
+});
+
+describe('the ticket details: how they look', () => {
+  const modal = readFileSync('src/pointing/task-modal.ts', 'utf8');
+  const vars = cssVars();
+  const box = cssRule('#pointingBoard .pbDetails');
+
+  it('the head stays in view: the box does not scroll, its body does', () => {
+    expect(box).toMatch(/overflow:\s*hidden/);
+    expect(cssRule('#pointingBoard .pbModalBody')).toMatch(/overflow-y:\s*auto/);
+    expect(cssRule('#pointingBoard .pbModalBody')).toMatch(/min-height:\s*0/);
+    expect(cssRule('#pointingBoard .pbDetails .pbModalHead')).toMatch(/flex:\s*none/);
+    expect(modal).toMatch(/this\.box\.append\(head, this\.msg, this\.body\)/);
+  });
+
+  it('the key is small and muted over a larger title, and the close button is round', () => {
+    expect(modal).toMatch(/el\('span', 'pbModalKey'\)/);
+    expect(cssRule('#pointingBoard .pbModalKey')).toMatch(/color:\s*var\(--muted\)/);
+    expect(cssRule('#pointingBoard .pbDetails .pbModalTitle')).toMatch(/font:\s*800 18px/);
+    const close = cssRule('#pointingBoard .pbDetails .pbModalHead .pbClose');
+    expect(close).toMatch(/width:\s*32px/);
+    expect(close).toMatch(/border-radius:\s*50%/);
+  });
+
+  it('the head shows the key in its own span and the title without it', () => {
+    expect(modal).toMatch(/setText\(this\.key, task\.key\)/);
+    expect(modal).toMatch(/setText\(this\.heading, task\.title\)/);
+    expect(modal).toMatch(/headText\.append\(this\.key, this\.heading\)/);
+  });
+
+  it('"Add tag" is a button with its class pbTagAdd', () => {
+    expect(readFileSync('src/pointing/tags.ts', 'utf8')).toMatch(/el\('button', 'pbTagAdd', 'Add tag'\)/);
+  });
+
+  it('the sections are about 16 px apart, and the tag row and the New tag row are apart too', () => {
+    expect(cssRule('#pointingBoard .pbModalBody')).toMatch(/gap:\s*16px/);
+    expect(cssRule('#pointingBoard .pbTags')).toMatch(/flex-direction:\s*column/);
+    expect(cssRule('#pointingBoard .pbTags')).toMatch(/gap:\s*(1[2-9]|2\d)px/);
+  });
+
+  it('every button has a shape at rest, disabled or not: a fill that differs from the box and a border', () => {
+    const rest = cssRule(':where(#pointingBoard .pbModalBox) button');
+    expect(rest).toMatch(/border:\s*1px solid/);
+    const fill = /background:\s*var\((--[\w-]+)\)/.exec(rest)?.[1] ?? '';
+    expect(fill).not.toBe('');
+    expect(vars[fill]).not.toBe(vars['--raise']); // the box is --raise
+    const off = cssRule('#pointingBoard .pbModalBox button:disabled');
+    expect(off).toMatch(/opacity:\s*1/); // no see-through: the border and fill stay
+    expect(off).toMatch(/color:\s*var\(--muted\)/);
+    expect(contrast(vars['--muted'], vars['--raise2'])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the column the ticket is in is marked for everyone, not by colour alone', () => {
+    expect(modal).toMatch(/aria-current/);
+    expect(cssRule('#pointingBoard .pbMoveRow button.on')).toMatch(/box-shadow:/);
+    expect(cssRule('#pointingBoard .pbMoveRow button.on:disabled')).toMatch(/opacity:\s*1/);
+  });
+
+  it('"Add comment" is the main button under the box, at the right', () => {
+    expect(modal).toMatch(/el\('button', 'pbPrimary', 'Add comment'\)/);
+    expect(cssRule('#pointingBoard .pbModalSection > .pbPrimary')).toMatch(/align-self:\s*flex-end/);
+  });
+
+  it('"Delete ticket" is the last thing in the body, apart from the rest, in a quiet red that reads at 4.5:1', () => {
+    const append = /this\.body\.append\(([^)]*)\)/.exec(modal)?.[1] ?? '';
+    expect(append.trim().endsWith('this.del.root')).toBe(true);
+    expect(append.indexOf('this.commentSection')).toBeGreaterThan(-1);
+    expect(append.indexOf('this.commentSection')).toBeLessThan(append.indexOf('this.del.root'));
+    expect(modal).toMatch(/className: 'pbDelete'/);
+    const del = cssRule('#pointingBoard .pbDelete');
+    expect(del).toMatch(/color:\s*var\(--red-soft\)/);
+    expect(contrast(vars['--red-soft'], vars['--raise'])).toBeGreaterThanOrEqual(4.5);
+    expect(cssRule('#pointingBoard .pbModalBody > .pbConfirm')).toMatch(/border-top:/);
+  });
+
+  it('the Confirm step of Delete is kept (a question, the red confirm, Cancel)', () => {
+    expect(modal).toContain("'Delete this ticket and its comments for everyone?'");
+    expect(modal).toContain("'Delete ticket'");
+  });
+
+  it('the empty lines stay quiet one-liners, and a long description or 20 comments scroll inside', () => {
+    expect(modal).toContain("'No comments yet.'");
+    expect(modal).toContain("'No description.'");
+    expect(cssRule('#pointingBoard .pbDescription.muted')).toMatch(/color:\s*var\(--muted\)/);
+    expect(cssRule('#pointingBoard .pbComments')).toMatch(/overflow-y:\s*auto/);
   });
 });

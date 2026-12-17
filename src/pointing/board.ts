@@ -2,7 +2,7 @@
 // reach what while it is open, and the banner. It draws what `boardModel` says and sends nothing by itself; every button is
 // one op through the client, and the board changes only when the server's patch arrives.
 import type { Box } from '../hudLayout';
-import { boardBox, boardReserves, boxesOverlap } from './layout';
+import { boardBox, boardReserves } from './layout';
 import { boardModel, type BoardModel, type ControlId } from './model';
 import type { ChangeKind, PointingClient } from './client';
 import { Confirm, button, cancelConfirm, el, setText } from './dom';
@@ -16,6 +16,7 @@ import { CardPool, cardState } from './task-card';
 import { Importer } from './import';
 import { ResultsView, resultsPlan } from './results';
 import { RecentSessions } from './recent';
+import { coverInert } from './cover';
 
 export interface BoardDeps {
   /** A guest takes part but cannot start a session. Only this boolean comes from the member id, never the id. */
@@ -35,6 +36,8 @@ export interface BoardDeps {
   avatarOf(player: string): HTMLCanvasElement | undefined;
   /** What the board may cover: each one that the open board actually overlaps is made `inert`, so keys and focus cannot reach it. */
   covered(): HTMLElement[];
+  /** Which of those the page lies over the board right now (the chat once the person opened it): they stay usable, never inert. */
+  raised(): HTMLElement[];
   /** The board opened or closed: the page lets go of held keys and the mouse, folds a screen share, and gives them back. */
   onOpenChange(open: boolean): void;
   /** One line for the person while the board may be closed (the import's "Only the host can import."). */
@@ -290,9 +293,9 @@ export class PointingBoard {
     performance.measure('pointing-render', { start: t0 });
   }
 
-  /** The status line shows a refusal or note for six seconds; a timer clears it. */
+  /** The status line shows a refusal or note for six seconds, by the office's clock (they are stamped with it); a timer clears it. */
   private renderStatus() {
-    const now = Date.now();
+    const now = this.client.now();
     const text = statusText(this.client, now);
     setText(this.status, text);
     this.status.hidden = text === '';
@@ -328,7 +331,7 @@ export class PointingBoard {
   }
 
   /**
-   * Puts the board between the place chip row and the hint line over the bar, under the call panel, and (src/pointing/layout.ts) left of the top-right
+   * Puts the board between the place chip row and the bar (a gap over it), under the call panel, and (src/pointing/layout.ts) left of the top-right
    * column in first person or under the switch row in the map view, and left of the open side panel. Reads boxes only while the board is open and one of them changed.
    */
   place() {
@@ -353,15 +356,22 @@ export class PointingBoard {
     this.applyInert();
   }
 
-  /** Only what the board really sits on is switched off: an element it leaves uncovered (the people list above it) keeps working. */
+  /** Only what the board really sits on is switched off: an element it leaves uncovered (the people list above it) or one the page lies over it (an opened chat) keeps working. */
   private applyInert() {
     if (!this.opened) return;
     const r = this.root.getBoundingClientRect();
-    const board = { x: r.left, y: r.top, w: r.width, h: r.height };
-    for (const c of this.covered) {
+    const raised = this.deps.raised();
+    const items = this.covered.map((c) => {
       const cr = c.getBoundingClientRect();
-      c.inert = c.hidden ? false : boxesOverlap({ x: cr.left, y: cr.top, w: cr.width, h: cr.height }, board);
-    }
+      return { box: { x: cr.left, y: cr.top, w: cr.width, h: cr.height }, hidden: c.hidden, raised: raised.includes(c) };
+    });
+    const inert = coverInert(items, { x: r.left, y: r.top, w: r.width, h: r.height });
+    this.covered.forEach((c, i) => (c.inert = inert[i]));
+  }
+
+  /** The page raised or lowered one of the covered elements (the chat opened or closed): checked again at once. */
+  coverChanged() {
+    this.applyInert();
   }
 
   private helpLine(): HTMLElement {

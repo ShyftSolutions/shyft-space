@@ -24,6 +24,14 @@
  *   description, the next offer carries new creds, as if `restartIce()` had been called (`restartRequested`, not counted in
  *   `stats.restartIce`). `gatherings` records the servers in force each time a description starts gathering for creds not
  *   gathered before: a gathering already begun keeps the login it began with.
+ * - Each pc runs setLocalDescription, setRemoteDescription and addIceCandidate one at a time in call order, as the browser's
+ *   operations chain does: a call made after one was refused runs behind whatever was already queued. `calls` lists them in the
+ *   order they were made. `onnegotiationneeded` waits until the chain is empty. `FakePc.hold` makes one take longer, or for ever.
+ * - Slots have a `mid` once an offer named them (ours get the numbers after the ones in use). A rolled back offer takes the
+ *   mids it gave away again.
+ * - With `FakePc.text` set (`realText`), a real browser's description follows the fake line, with as many sections as the call
+ *   has slots, so code that edits a description has something to edit. `FakePc.refuse` makes a browser say no to a description
+ *   once it gets to it: the call fails and the state stays what it was.
  * - The relay JSON round-trips each message (as the WebSocket does), delivers in order after a delay and can drop any.
  *
  * - Media mode (`installFakeRtc({ media: true })`, off by default): remote tracks start muted, as in a browser, the voice slot
@@ -38,6 +46,7 @@
 import { vi } from 'vitest';
 import type { Link } from '../../../shared/protocol';
 import { MeshTransport } from '../../../src/media';
+import { eightAnswerFromA, eightOfferFromB, fourAnswerFromB, fourOfferFromA } from './voice-sdp';
 
 export interface Desc {
   type: 'offer' | 'answer';
@@ -53,9 +62,15 @@ export interface RtcStats {
 }
 
 function parseSdp(sdp: string): { pc: number; creds: number } {
-  const m = /^fake:(\d+):(\d+)$/.exec(sdp);
+  const m = /^fake:(\d+):(\d+)(?:\r\n|$)/.exec(sdp);
   if (!m) throw new Error(`bad fake sdp ${sdp}`);
   return { pc: Number(m[1]), creds: Number(m[2]) };
+}
+
+/** What Chromium writes for this kind of description with this many sections; for `FakePc.text`. */
+export function realText(type: Desc['type'], sections: number): string {
+  if (sections <= 4) return type === 'offer' ? fourOfferFromA : fourAnswerFromB;
+  return type === 'offer' ? eightOfferFromB : eightAnswerFromA;
 }
 
 function invalidState(msg: string): Error {
@@ -97,6 +112,7 @@ class FakeSender {
 
 class FakeTransceiver {
   readonly sender: FakeSender;
+  mid: string | null = null;
   /** The receiver's stats (media mode, where a pc gives its voice slot one); other slots have none. */
   receiver: { getStats: () => Promise<Map<string, Record<string, unknown>>> } | undefined;
   constructor(
@@ -186,8 +202,24 @@ export class FakeNet {
   }
 }
 
+export type PcOp = 'local' | 'remote' | 'candidate';
+
+export interface PcCall {
+  op: PcOp;
+  /** What `setRemoteDescription` was given. */
+  desc?: Desc;
+  /** Unset while it waits or runs. */
+  result?: 'ok' | 'failed';
+}
+
 export class FakePc {
   static net = new FakeNet();
+  /** A call waits for this promise (if any) when its turn comes; one that never settles is a call the browser never finishes. */
+  static hold: ((pc: FakePc, call: PcCall) => Promise<void> | undefined) | null = null;
+  /** The text that follows the fake line of every description made, if any. */
+  static text: ((type: Desc['type'], sections: number) => string) | null = null;
+  /** Remote descriptions the browser says no to. */
+  static refuse: ((d: Desc, pc: FakePc) => boolean) | null = null;
   /** Media mode (see `installFakeRtc`). */
   static media = false;
   /** Media mode: how long after a connection is `connected` its muted remote tracks unmute. */
@@ -221,6 +253,10 @@ export class FakePc {
   /** Candidates that arrived, as `<pcId>:<creds>` of the sender. */
   received = new Set<string>();
   readonly transceivers: FakeTransceiver[] = [];
+  /** Every queued browser call, in the order they were made. */
+  readonly calls: PcCall[] = [];
+  /** Sections in the description, counting an offer of ours that is still waiting for its answer. */
+  sections = 0;
   /** The ICE servers in force at the start of each gathering for creds not gathered before. */
   readonly gatherings: { creds: number; iceServers: RTCIceServer[] }[] = [];
   /** Media mode: the other side's tracks by slot (0 voice, 1 camera, 2 screen video), as `ontrack` handed them out. */
@@ -237,6 +273,8 @@ export class FakePc {
   private voiceFlowing = false;
   private busy = 0;
   private chain: Promise<unknown> = Promise.resolve();
+  /** The slots that only our waiting offer named. */
+  private offeredSlots: FakeTransceiver[] = [];
   private needsNegotiation = false;
   private checkPending = false;
   private restartRequested = false;
@@ -278,96 +316,120 @@ export class FakePc {
     if (changed && this.hadLocal) this.restartRequested = true;
   }
 
-  /** Descriptions are applied one after the other, as the browser's operations chain does. */
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.chain.then(fn);
+  /** The browser's operations chain: one call at a time, in call order, whether or not the one before it failed. */
+  private serial(call: PcCall, fn: () => Promise<void>): Promise<void> {
+    this.calls.push(call);
+    this.busy++;
+    const run = this.chain.then(async () => {
+      try {
+        await FakePc.hold?.(this, call);
+        await fn();
+        call.result = 'ok';
+      } catch (err) {
+        call.result = 'failed';
+        throw err;
+      } finally {
+        this.busy--;
+        if (this.busy === 0) this.scheduleCheck();
+      }
+    });
     this.chain = run.catch(() => {});
     return run;
   }
 
   setLocalDescription() {
-    return this.serial(() => this.applyLocal());
+    return this.serial({ op: 'local' }, () => this.applyLocal());
   }
 
   setRemoteDescription(d: Desc) {
-    return this.serial(() => this.applyRemote(d));
+    return this.serial({ op: 'remote', desc: d }, () => this.applyRemote(d));
+  }
+
+  addIceCandidate(c: { usernameFragment?: string }) {
+    return this.serial({ op: 'candidate' }, () => this.applyCandidate(c));
   }
 
   private async applyLocal() {
-    this.busy++;
-    try {
-      await Promise.resolve();
-      if (this.closed) throw invalidState('closed');
-      if (this.signalingState === 'stable') {
-        if (this.restartRequested) {
-          this.creds++;
-          this.restartRequested = false;
-        }
-        this.localDescription = { type: 'offer', sdp: this.sdp() };
-        this.signalingState = 'have-local-offer';
-      } else if (this.signalingState === 'have-remote-offer') {
-        if (this.remoteRestarted) {
-          this.creds++;
-          this.remoteRestarted = false;
-        }
-        this.localDescription = { type: 'answer', sdp: this.sdp() };
-        this.signalingState = 'stable';
-        if (!this.ownSlotsNegotiated) this.needsNegotiation = true;
-      } else {
-        throw invalidState(`cannot set a local description in ${this.signalingState}`);
+    await Promise.resolve();
+    if (this.closed) throw invalidState('closed');
+    if (this.signalingState === 'stable') {
+      if (this.restartRequested) {
+        this.creds++;
+        this.restartRequested = false;
       }
-      this.emitCandidates();
-      this.settled();
-    } finally {
-      this.busy--;
+      this.offeredSlots = this.transceivers.filter((t) => t.mid === null);
+      for (const t of this.offeredSlots) t.mid = String(this.sections++);
+      this.localDescription = { type: 'offer', sdp: this.sdp('offer') };
+      this.signalingState = 'have-local-offer';
+    } else if (this.signalingState === 'have-remote-offer') {
+      if (this.remoteRestarted) {
+        this.creds++;
+        this.remoteRestarted = false;
+      }
+      this.localDescription = { type: 'answer', sdp: this.sdp('answer') };
+      this.signalingState = 'stable';
+      if (!this.ownSlotsNegotiated) this.needsNegotiation = true;
+    } else {
+      throw invalidState(`cannot set a local description in ${this.signalingState}`);
     }
+    this.emitCandidates();
+    this.settled();
+  }
+
+  /** An offer that meets our own waiting offer takes ours back: the slots only that offer named lose their mids. */
+  private rollBack() {
+    if (!this.remoteDescription) FakePc.stats.firstOfferRollbacks++;
+    for (const t of this.offeredSlots) t.mid = null;
+    this.sections -= this.offeredSlots.length;
+    this.offeredSlots = [];
+    this.localDescription = null;
+    this.needsNegotiation = true;
   }
 
   private async applyRemote(d: Desc) {
-    this.busy++;
-    try {
-      await Promise.resolve();
-      if (d.type === 'answer' && FakePc.answerDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.answerDelayMs));
-      if (this.closed) throw invalidState('closed');
-      const parsed = parseSdp(d.sdp);
-      if (d.type === 'offer') {
-        if (this.signalingState === 'have-local-offer') {
-          if (!this.remoteDescription) FakePc.stats.firstOfferRollbacks++;
-          this.localDescription = null;
-          this.needsNegotiation = true;
-        }
-        const prev = this.remoteDescription ? parseSdp(this.remoteDescription.sdp) : null;
-        this.remoteRestarted = !!prev && prev.pc === parsed.pc && prev.creds !== parsed.creds;
-        this.remoteDescription = { type: d.type, sdp: d.sdp };
-        this.signalingState = 'have-remote-offer';
-      } else {
-        if (this.signalingState !== 'have-local-offer') throw invalidState(`cannot set an answer in ${this.signalingState}`);
-        const from = FakePc.net.byId(parsed.pc);
-        if (!from || from.closed) FakePc.stats.staleAnswers++;
-        this.remoteDescription = { type: d.type, sdp: d.sdp };
-        this.signalingState = 'stable';
-        this.ownSlotsNegotiated = true;
-      }
-      if (!this.gotTracks) {
-        this.gotTracks = true;
-        // The camera and the screen video of the other side, as Chrome reports them to `ontrack`. In media mode the voice
-        // comes too, and every remote track starts muted until its first packets.
-        const slots = FakePc.media ? [0, 1, 2] : [1, 2];
-        for (const i of slots) {
-          const track = new FakeTrack(i === 0 ? 'audio' : 'video', FakePc.media);
-          this.remoteTracks[i] = track;
-          const tx = this.transceivers[i];
-          if (i === 0 && FakePc.media) tx.receiver = { getStats: () => this.voiceStats() };
-          this.ontrack?.({ track, transceiver: tx });
-        }
-      }
-      this.settled();
-    } finally {
-      this.busy--;
+    await Promise.resolve();
+    if (d.type === 'answer' && FakePc.answerDelayMs > 0) await new Promise<void>((r) => setTimeout(r, FakePc.answerDelayMs));
+    if (this.closed) throw invalidState('closed');
+    if (FakePc.refuse?.(d, this)) {
+      const e = new Error('description refused');
+      e.name = 'OperationError';
+      throw e;
     }
+    const parsed = parseSdp(d.sdp);
+    if (d.type === 'offer') {
+      if (this.signalingState === 'have-local-offer') this.rollBack();
+      const prev = this.remoteDescription ? parseSdp(this.remoteDescription.sdp) : null;
+      this.remoteRestarted = !!prev && prev.pc === parsed.pc && prev.creds !== parsed.creds;
+      this.remoteDescription = { type: d.type, sdp: d.sdp };
+      this.signalingState = 'have-remote-offer';
+      // The sender's own count; an offer a test made by hand has the app's four slots.
+      this.sections = Math.max(this.sections, FakePc.net.byId(parsed.pc)?.sections ?? 4);
+    } else {
+      if (this.signalingState !== 'have-local-offer') throw invalidState(`cannot set an answer in ${this.signalingState}`);
+      const from = FakePc.net.byId(parsed.pc);
+      if (!from || from.closed) FakePc.stats.staleAnswers++;
+      this.remoteDescription = { type: d.type, sdp: d.sdp };
+      this.signalingState = 'stable';
+      this.ownSlotsNegotiated = true;
+      this.offeredSlots = [];
+    }
+    if (!this.gotTracks) {
+      this.gotTracks = true;
+      // The camera and the screen video of the other side, as Chrome reports them to `ontrack`. In media mode the voice
+      // comes too, and every remote track starts muted until its first packets.
+      const slots = FakePc.media ? [0, 1, 2] : [1, 2];
+      for (const i of slots) {
+        const track = new FakeTrack(i === 0 ? 'audio' : 'video', FakePc.media);
+        this.remoteTracks[i] = track;
+        const tx = this.transceivers[i];
+        if (i === 0 && FakePc.media) tx.receiver = { getStats: () => this.voiceStats() };
+        this.ontrack?.({ track, transceiver: tx });
+      }
+    }
+    this.settled();
   }
 
-  async addIceCandidate(c: { usernameFragment?: string }) {
+  private async applyCandidate(c: { usernameFragment?: string }) {
     await Promise.resolve();
     if (this.closed) throw invalidState('closed');
     if (!this.remoteDescription) throw invalidState('no remote description');
@@ -446,8 +508,9 @@ export class FakePc {
     return new Promise((resolve) => setTimeout(() => resolve(report()), FakePc.voiceStatsDelayMs));
   }
 
-  private sdp() {
-    return `fake:${this.id}:${this.creds}`;
+  private sdp(type: Desc['type']) {
+    const line = `fake:${this.id}:${this.creds}`;
+    return FakePc.text ? `${line}\r\n${FakePc.text(type, this.sections)}` : line;
   }
 
   private settled() {
@@ -531,6 +594,9 @@ const fakeDevices = {
  */
 export function installFakeRtc(opts: { media?: boolean } = {}): { net: FakeNet; stats: RtcStats } {
   FakePc.net = new FakeNet();
+  FakePc.hold = null;
+  FakePc.text = null;
+  FakePc.refuse = null;
   FakePc.answerDelayMs = 0;
   FakePc.media = opts.media === true;
   FakePc.mediaDelayMs = 0;

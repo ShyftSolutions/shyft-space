@@ -232,3 +232,79 @@ describe('Net.drop and Net.checkNow', () => {
     expect(status).toEqual([false, true]);
   });
 });
+
+describe('Net join: the page key and the try number', () => {
+  const PAGE_JOIN = { t: 'join', name: 'Ada', page: '3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f' } as unknown as ClientMsg;
+  const joinOf = (ws: FakeWebSocket) => JSON.parse(ws.sent[0]!) as { t: string; page?: string; pageTry?: number; name?: string };
+  const openAndLose = (net: Net, rounds: number) => {
+    for (let i = 0; i < rounds; i++) {
+      last().readyState = FakeWebSocket.OPEN;
+      last().onopen!();
+      const count = FakeWebSocket.instances.length;
+      last().onclose!();
+      vi.advanceTimersByTime(10_000);
+      expect(FakeWebSocket.instances.length).toBe(count + 1);
+    }
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    void net;
+  };
+
+  it('two reconnects send the same key and rising numbers', () => {
+    const net = new Net({ random: () => 1 });
+    net.connect(PAGE_JOIN);
+    openAndLose(net, 2);
+    const joins = FakeWebSocket.instances.map(joinOf);
+    expect(joins).toHaveLength(3);
+    expect(new Set(joins.map((j) => j.page))).toEqual(new Set([(PAGE_JOIN as { page: string }).page]));
+    expect(joins.map((j) => j.pageTry)).toEqual([1, 2, 3]);
+    expect(joins.every((j) => j.name === 'Ada')).toBe(true);
+  });
+
+  it('counts every socket it opens, also ones that never reached open, and a checkNow after drop', () => {
+    const net = new Net({ random: () => 1 });
+    net.connect(PAGE_JOIN);
+    const first = last();
+    net.drop(); // given up before it opened
+    first.onopen!(); // sends nothing
+    expect(first.sent).toHaveLength(0);
+    net.checkNow(); // socket 2
+    net.drop();
+    net.checkNow(); // socket 3
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    expect(joinOf(last()).pageTry).toBe(3);
+  });
+
+  it('takes no number for a socket held back while the close hook decides', async () => {
+    let settle!: (v: 'retry') => void;
+    const net = new Net({ random: () => 1 });
+    net.onClose = () => new Promise((resolve) => (settle = resolve));
+    net.connect(PAGE_JOIN);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    last().onclose!();
+    vi.advanceTimersByTime(60_000);
+    net.checkNow(); // held back
+    net.connect(PAGE_JOIN); // held back too
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    settle('retry');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    const page = (PAGE_JOIN as { page: string }).page;
+    expect(FakeWebSocket.instances.map(joinOf)).toMatchObject([{ page, pageTry: 1 }, { page, pageTry: 2 }]);
+  });
+
+  it('does not change the join it was given, and leaves other messages alone', () => {
+    const net = new Net();
+    net.connect(PAGE_JOIN);
+    last().readyState = FakeWebSocket.OPEN;
+    last().onopen!();
+    expect('pageTry' in (PAGE_JOIN as object)).toBe(false);
+    net.send({ t: 'chat', text: 'hi' });
+    expect(JSON.parse(last().sent[1]!)).toEqual({ t: 'chat', text: 'hi' });
+  });
+});

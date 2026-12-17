@@ -2,6 +2,8 @@ node_modules
 dist
 .DS_Store
 data/
+# The Quake files `npm run quake:setup` fetches (engine, free game data, licence texts); never committed.
+/quake/
 out/
 *.log
 .env*

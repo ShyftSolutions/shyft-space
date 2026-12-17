@@ -18,6 +18,7 @@ import { shareKeeps, validateShareMsg, type SharePlace } from '../shared/screen-
 import { awayText, cleanStatus, devicesOff, shownStatus } from '../shared/status';
 import { handleApi, type ApiContext } from './api';
 import { clientAddress, type TrustProxy } from './client-address';
+import { cleanName } from './clean-name';
 import { who } from './log-format';
 import { LayoutStore } from './layout-store';
 import { ObjectsStore } from './objects';
@@ -37,6 +38,7 @@ import { moveAllowed, type Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
 import { ShareRegistry } from './shares';
 import { OfficeState } from './office';
+import { loadQuake, quakeRoute } from './quake';
 import { loadSprites, noSprites, validateAvatarChoice } from './sprites';
 import { StateStore, loadState, refuseNewerState } from './store';
 import { loadCharacter } from './characters';
@@ -47,6 +49,11 @@ import { COMPANION_MESSAGES, Trail, type CompanionError } from '../shared/pets';
 import { CompanionBook, type PlantChange } from './companions';
 import { originAllowed } from './origin';
 import { relayIce, type TurnConfig } from './turn';
+import { renderPage, stripPrefix } from './page';
+import { appRoles, isOpenPath, meAnswer, overStay, SIGNED_OUT_CLOSE, type Identity, type SignInConfig } from './sign-in';
+import type { SignInRuntime } from './oidc';
+
+export { cleanName };
 
 export interface ServerOptions {
   port: number;
@@ -55,6 +62,8 @@ export interface ServerOptions {
   /** Persistent state (desk claims etc). */
   dataDir?: string;
   spritesDir?: string;
+  /** The folder `npm run quake:setup` filled. Unset, missing or empty: the game is not installed. */
+  quakeDir?: string;
   /** Opening the app with ?admin=<token> grants the admin role. Empty disables it. */
   adminToken?: string;
   ice?: { urls: string | string[]; username?: string; credential?: string }[];
@@ -131,6 +140,15 @@ export interface ServerOptions {
   characterIpPerMinute?: number;
   /** LOG_NAMES: join, leave and flood lines carry display names (default) or ids only. */
   logNames?: boolean;
+  /**
+   * SIGN_IN: who people are comes from a signed cookie (`oidc`; README, Signing in) or from the token a company portal
+   * sends with every request (`portal`; server/portal.ts). Unset = off, today's behaviour.
+   */
+  signIn?: SignInConfig & { now?: () => number; answerWaitMs?: number; /** How often pages past the longest stay are looked for. Default 60 s. */ sweepMs?: number };
+  /** Loads the sign-in module; tests replace it. Only called when `signIn` is set to `oidc`. */
+  signInLoader?: () => Promise<typeof import('./oidc')>;
+  /** The same for `portal`. */
+  portalLoader?: () => Promise<typeof import('./portal')>;
   /** PUBLIC_URL: when it is https, every answer also carries HSTS (server/safety-headers.ts). */
   publicUrl?: string;
   /** FRAME_ANCESTORS: origins besides the office itself that may show it in a frame. Default none. */
@@ -171,6 +189,11 @@ const MIME: Record<string, string> = {
  * With the socket's own 64 KB limit this bounds what one connection can make the server relay.
  */
 const MAX_RTC_BYTES = 48 * 1024;
+/** A refused socket behind a portal is cut this long after its goodbye, and at most this many wait at once. */
+const REFUSED_GRACE_MS = 2000;
+const MAX_REFUSED = 20;
+const NOT_SIGNED_IN_PAGE = "You're not signed in. Open the office from the portal to sign in.";
+const CANNOT_CHECK_PAGE = "Shyft sign-in can't be reached right now. Try again in a minute.";
 /** On close, how long pages get to answer the goodbye before they are cut (well inside the 10 s the process allows). */
 const CLOSE_GRACE_MS = 2000;
 /** A frame's size on the wire, in bytes: the size and weight limits count these, not decoded characters. */
@@ -216,6 +239,8 @@ const PER_SECOND = {
   /** Every message type without a line of its own. */
   other: { count: 20 },
 } satisfies Record<string, Limit>;
+/** The answer to a chat line from a connection whose place is not known yet (see `Conn.arrived`). */
+const NOT_ARRIVED = 'Still connecting. Send that again in a moment.';
 /** Most chat lines from one connection in a minute. */
 const CHAT_PER_MINUTE: Limit = { count: 60 };
 
@@ -261,24 +286,17 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
 };
 
 const cleanLook = (l: unknown): Look => validateLook(l, DEFAULT_LOOK);
-const NAME_MAX = 24;
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-/**
- * A display name: no control characters, no lone halves of an emoji (the page's own cut can leave one), no line or
- * paragraph separators, no direction characters (they can reverse the text after the name), at most 24 UTF-16 units, cut only between whole characters.
- */
-export function cleanName(n: unknown): string {
-  const s = String(n ?? '').replace(/[\p{Cc}\p{Cs}\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu, '').trim();
-  let out = '';
-  for (const { segment } of graphemes.segment(s)) {
-    if (out.length + segment.length > NAME_MAX) break;
-    out += segment;
-  }
-  return out.trim() || 'Guest';
-}
 const num = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+
+/** Which page a connection belongs to, and which of that page's connections it is (protocol.ts, `join`). */
+interface PageKey {
+  key: string;
+  attempt: number;
+}
+/** The page a join names. The key and the count only mean something together: with either one missing or wrong there is none. */
+const pageKey = (page: unknown, pageTry: unknown): PageKey | null =>
+  isUuid(page) && Number.isSafeInteger(pageTry) && (pageTry as number) >= 1 ? { key: page.toLowerCase(), attempt: pageTry as number } : null;
 
 interface Conn {
   ws: WebSocket;
@@ -292,6 +310,15 @@ interface Conn {
   allowance: Allowance;
   /** Whether the connection has made its first real move: that one is a placement (a reconnect keeps its spot). */
   placed: boolean;
+  /**
+   * Whether the server knows where this person is: it has accepted a first place from this connection, or put them
+   * somewhere itself for a match. Until then they stand where the server put a newcomer, which need not be where their
+   * page shows them, so they are in no call and their chat lines are refused: a line typed inside a private room must not
+   * be read from the spawn point by the whole office.
+   */
+  arrived: boolean;
+  /** The page this connection belongs to, when its join named one. Never passed on, saved or logged. */
+  page: PageKey | null;
   /** Places the server has just sent this person to (desk walk, ring): the browser's move there is a placement. */
   sentTo: { x: number; y: number; until: number }[];
   /** The status the member set (or Available). Automatic rules never change it; `p.status` is what everyone sees. */
@@ -325,6 +352,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const iceList = () => (opts.turn ? [...ice, relayIce(opts.turn, Date.now())] : ice);
 
   let sprites = opts.spritesDir ? loadSprites(opts.spritesDir) : noSprites();
+  const serveQuake = quakeRoute(opts.quakeDir ? loadQuake(opts.quakeDir) : null, opts.frameAncestors ?? []);
   const startedAt = Date.now();
   const logNames = opts.logNames ?? true;
   /** Set as the first step of close(): the office is stopping and takes no new work. */
@@ -352,7 +380,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Serves the sprite index, valid sheets, the guide template and the format doc. Nothing else. */
   function serveSprites(name: string, res: http.ServerResponse) {
     const send = (type: string, body: Buffer | string) => {
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' }).end(body);
+      res.writeHead(200, { 'content-type': type, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(body);
     };
     if (name === 'index.json') return send('application/json', JSON.stringify(sprites.index));
     if (name === 'template.png' || name === 'FORMAT.md') {
@@ -374,24 +402,40 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=31536000, immutable' }).end(bytes);
+    // With sign-in on they sit behind it, so no shared cache may keep them.
+    const cache = `${signIn ? 'private' : 'public'}, max-age=31536000, immutable`;
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': cache }).end(bytes);
   }
 
-  const safety = Object.entries(safetyHeaders({ publicUrl: opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
+  /** Set before the server listens, and only when sign-in is on (server/oidc.ts is loaded only then). */
+  let signIn: SignInRuntime | undefined;
+  /** Who a socket is, from the upgrade request's cookie, while sign-in is on. */
+  const upgradeIds = new WeakMap<http.IncomingMessage, Identity>();
+  const socketIds = new WeakMap<WebSocket, Identity>();
+  /** Behind a portal: its settings, and the office's path there. The path comes from the setting, never from a header. */
+  const portal = opts.signIn?.mode === 'portal' ? opts.signIn : undefined;
+  const prefix = portal ? `/apps/${portal.slug}` : '';
+  // No HSTS behind a portal: the header would speak for the portal's address and every other app on it.
+  const safety = Object.entries(safetyHeaders({ publicUrl: portal ? undefined : opts.publicUrl, frameAncestors: opts.frameAncestors ?? [] }));
 
   // Serves the built client in production; during development Vite serves it.
   const server = http.createServer((req, res) => {
     // First, so every answer has them: files, the API, the probes and errors alike.
     for (const [name, value] of safety) res.setHeader(name, value);
-    // One bad request must never take the office down for everyone.
+    req.url = stripPrefix(req.url ?? '/', prefix);
+    answer(res, () => serveHttp(req, res));
+  });
+
+  /** One bad request must never take the office down for everyone. */
+  function answer(res: http.ServerResponse, serve: () => void) {
     try {
-      serveHttp(req, res);
+      serve();
     } catch (err) {
       console.warn('http request failed:', (err as Error).message);
       if (!res.headersSent) res.writeHead(500);
       res.end();
     }
-  });
+  }
 
   function serveHttp(req: http.IncomingMessage, res: http.ServerResponse) {
     let urlPath: string;
@@ -403,8 +447,48 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // Before every other route: the page fallback below answers any path.
     if (urlPath === '/health' || urlPath === '/ready') return serveProbe(urlPath === '/health' ? 'health' : 'ready', req, res);
+    if (portal && urlPath === '/.well-known/app-roles') return serveAppRoles(req, res);
+    if (!signIn?.prepare) return serveKnown(req, res, urlPath);
+    // Behind a portal everything else needs its token, the page and its files too. Checking it may wait for the
+    // portal's keys; from then on this request's person is a lookup.
+    void signIn.prepare(req).then((check) => {
+      if (res.destroyed) return; // gone while it was checked
+      answer(res, () => (check === 'ok' ? serveKnown(req, res, urlPath) : refuseHttp(req, res, urlPath, check)));
+    });
+  }
+
+  function serveAppRoles(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, { allow: 'GET, HEAD' }).end();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify(appRoles(portal!.slug, portal!.adminRole)));
+  }
+
+  /** Behind a portal: no good token (401), or one that cannot be checked now (503, so nobody is told to sign in again). */
+  function refuseHttp(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string, check: 'refused' | 'unavailable') {
+    const status = check === 'refused' ? 401 : 503;
+    const forPage = isOpenPath(urlPath) && urlPath !== '/api/me';
+    const body = forPage
+      ? check === 'refused' ? NOT_SIGNED_IN_PAGE : CANNOT_CHECK_PAGE
+      : JSON.stringify(check === 'unavailable' ? { error: 'sign-in-unavailable' } : urlPath === '/api/me' ? meAnswer('on', null, undefined).body : { error: 'signed-out' });
+    res.writeHead(status, { 'content-type': forPage ? 'text/plain; charset=utf-8' : 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  /** Every route but the open ones above. */
+  function serveKnown(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string) {
+    if (urlPath === '/api/me' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const me = signIn ? signIn.me(req) : meAnswer('off', null, undefined);
+      res.writeHead(me.status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify(me.body));
+      return;
+    }
+    if (signIn?.route(req, res, urlPath)) return;
+    if (signIn && !isOpenPath(urlPath) && !signIn.identifyHttp(req)) {
+      res.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: 'signed-out' }));
+      return;
+    }
     if (urlPath.startsWith('/sprites/')) return serveSprites(urlPath.slice('/sprites/'.length), res);
     if (urlPath.startsWith('/objects/')) return serveObjects(urlPath.slice('/objects/'.length), res);
+    if (urlPath === '/quake' || urlPath.startsWith('/quake/')) return serveQuake(urlPath, req, res);
     if (urlPath.startsWith('/api/')) {
       // While stopping, reads still answer; a change would come after the last save and be lost.
       if (draining && req.method !== 'GET' && req.method !== 'HEAD') {
@@ -427,21 +511,48 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     // The page is always checked for a new version; Vite's hashed assets never change under their name.
     const headers: Record<string, string> = { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' };
-    if (file === path.join(distDir, 'index.html')) headers['cache-control'] = 'no-cache';
-    else if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = 'public, max-age=31536000, immutable';
+    if (file === path.join(distDir, 'index.html')) {
+      fs.readFile(file, 'utf8', (err, html) => {
+        if (err) return void res.destroy();
+        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
+      });
+      return;
+    }
+    // Behind a portal the files need its token too, so no shared cache may keep them.
+    if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = `${portal ? 'private' : 'public'}, max-age=31536000, immutable`;
     res.writeHead(200, headers);
     // A file that cannot be read (removed mid-request, a disk error) ends this one response, not the server.
     fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   // Only pages from the office's own address may connect (see server/origin.ts). Each refused origin is logged once.
-  const allowedOrigins = opts.allowedOrigins ?? [];
+  // Behind a portal pages come from the portal's address, and the portal rewrites Host.
+  const allowedOrigins = [...(opts.allowedOrigins ?? []), ...(portal ? [new URL(portal.issuerUrl).origin] : [])];
   const refusedOrigins = new Set<string>();
   // Open sockets, all and per client address. ws finishes an accepted upgrade at once, so the counts are exact.
   const maxSockets = opts.maxSockets ?? 500;
   const maxSocketsPerAddress = opts.maxSocketsPerAddress ?? 100;
   const socketsByAddress = new Map<string, number>();
-  const socketAddress = (req: http.IncomingMessage) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /** What the per-address limits count: the client's address or, behind a portal (which names none), the person. */
+  const limitKey = (req: http.IncomingMessage) =>
+    (portal && signIn?.identifyHttp(req)?.memberId) || clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy);
+  /**
+   * Behind a portal: upgrades without a good token. A browser cannot read why an upgrade was refused, so the socket is
+   * opened and closed with 4401. It does nothing else and does not count against the limits; only a few wait at once.
+   */
+  const refusedUpgrades = new WeakSet<http.IncomingMessage>();
+  const refusedSockets = new Set<WebSocket>();
+  function closeRefused(ws: WebSocket) {
+    ws.on('error', () => {}); // first: a broken or oversized frame must not reach the process or the log
+    refusedSockets.add(ws);
+    const cut = setTimeout(() => ws.terminate(), REFUSED_GRACE_MS);
+    cut.unref();
+    ws.on('close', () => {
+      clearTimeout(cut);
+      refusedSockets.delete(ws);
+    });
+    ws.close(SIGNED_OUT_CLOSE, 'sign in');
+  }
   /** One line per reason a minute at most. */
   const limitLog = new Cooldown(60_000);
   const verifyClient = (info: { origin?: string; req: http.IncomingMessage }, done: (ok: boolean, code?: number) => void) => {
@@ -455,20 +566,42 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       return done(false, 403);
     }
-    if (wss.clients.size >= maxSockets) {
+    if (!signIn?.prepare) return admit(info.req, done);
+    void signIn.prepare(info.req).then((check) => {
+      if (draining || check === 'unavailable') return done(false, 503);
+      if (check === 'ok') return admit(info.req, done);
+      if (refusedSockets.size >= MAX_REFUSED) return done(false, 401);
+      refusedUpgrades.add(info.req);
+      done(true);
+    });
+  };
+  /** The last step of an upgrade, all in one go: who it is, the limits, and the answer. */
+  const admit = (req: http.IncomingMessage, done: (ok: boolean, code?: number) => void) => {
+    if (signIn) {
+      const identity = signIn.identifyUpgrade(req);
+      if (!identity) return done(false, 401);
+      upgradeIds.set(req, identity);
+    }
+    if (wss.clients.size - refusedSockets.size >= maxSockets) {
       if (limitLog.ready('total')) console.warn(`connection refused: ${maxSockets} connections are open, the most MAX_SOCKETS allows (raise MAX_SOCKETS if the office needs more)`);
       return done(false, 503);
     }
-    const address = socketAddress(info.req);
+    const address = limitKey(req);
     if ((socketsByAddress.get(address) ?? 0) >= maxSocketsPerAddress) {
       if (limitLog.ready('address')) {
-        const from = logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
-        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)`);
+        const from = portal ? ` from one person (${address})` : logNames ? ` from ${JSON.stringify(address.slice(0, 100))}` : ' from one address';
+        const advice = portal ? '' : ' (raise MAX_SOCKETS_PER_ADDRESS if many people share one address, and set TRUST_PROXY behind a proxy)';
+        console.warn(`connection refused: ${maxSocketsPerAddress} connections are open${from}, the most MAX_SOCKETS_PER_ADDRESS allows${advice}`);
       }
       return done(false, 429);
     }
     done(true);
   };
+  // Before the WebSocket server's own listener, which compares the path: it must see the bare one.
+  const bareUpgrade = (req: http.IncomingMessage) => {
+    req.url = stripPrefix(req.url ?? '/', prefix);
+  };
+  if (prefix) server.on('upgrade', bareUpgrade);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, verifyClient });
   const conns = new Map<WebSocket, Conn>();
   const byId = new Map<string, Conn>();
@@ -566,8 +699,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const canBuild = (c: Conn) => !c.p.memberId.startsWith('eph-') && (c.isAdmin || office.buildingEnabled);
   const trustProxy = opts.trustProxy ?? null;
   const apiContext: ApiContext = {
-    clientAddress: (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustProxy),
+    clientAddress: limitKey,
     characterIpPerMinute: opts.characterIpPerMinute ?? 300,
+    signedInMember: opts.signIn ? (req) => signIn?.identifyHttp(req)?.memberId : undefined,
+    sessionOfSignedIn: Boolean(portal),
     layouts,
     objects,
     objectsChanged: () => {
@@ -605,13 +740,19 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     stopping: () => draining,
   };
   const shares = new ShareRegistry();
-  const links = new LinkEngine(() => [...conns.values()].map((c) => c.p), sendTo, {
+  const links = new LinkEngine(() => [...conns.values()].filter((c) => c.arrived).map((c) => c.p), sendTo, {
     office: () => office.linkInput(),
     shares: (members) => shares.sharesOf(members),
     coalesceMs: opts.linkCoalesceMs ?? 50,
     dwellMs: opts.linkDwellMs ?? LINK_DWELL_MS,
     now: opts.linkNow,
   });
+  /** The person's place is known from now on (`Conn.arrived`): they can be linked, and are always told their first links. */
+  const arrive = (c: Conn) => {
+    if (c.arrived) return;
+    c.arrived = true;
+    links.welcome(c.p.id);
+  };
   /** Where a player stands for the screen-share rules, or null once they are gone. */
   const placeOf = (id: string): SharePlace | null => {
     const p = byId.get(id)?.p;
@@ -698,6 +839,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     teleport: (id, x, y, a, back) => {
       const c = byId.get(id);
       if (!c) return;
+      arrive(c);
       c.p.x = x;
       c.p.y = y;
       c.p.a = a;
@@ -889,8 +1031,21 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 
   wss.on('connection', (ws, req) => {
+    if (refusedUpgrades.has(req)) return closeRefused(ws);
     const socketNo = ++socketCount;
-    const address = socketAddress(req);
+    const identity = upgradeIds.get(req);
+    if (signIn && !identity) {
+      // Fail closed: with sign-in on, a member id never comes from the page.
+      ws.close(SIGNED_OUT_CLOSE, 'sign in');
+      return;
+    }
+    if (signIn && identity) {
+      const runtime = signIn;
+      socketIds.set(ws, identity);
+      runtime.socketOpened(ws, identity);
+      ws.on('close', () => runtime.socketClosed(ws));
+    }
+    const address = limitKey(req);
     socketsByAddress.set(address, (socketsByAddress.get(address) ?? 0) + 1);
     ws.on('close', () => {
       const left = (socketsByAddress.get(address) ?? 1) - 1;
@@ -987,31 +1142,49 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
 
     if (msg.t === 'join') {
       if (conn) return;
+      // With sign-in on, the member id is the signed-in account's and the name defaults to its name; the page's id is ignored,
+      // also below, where a page key finds its old connection. Behind a portal the name is always the account's.
+      const identity = socketIds.get(ws);
+      // Members without a valid id are guests for this session and cannot claim desks.
+      const memberId = identity ? identity.memberId : isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`;
+      const page = pageKey(msg.page, msg.pageTry);
+      // The same page may be here already: after a network change it opens a new connection long before the old one is
+      // found dead. Both the page and the member must match, so a second tab or another member never takes a place over.
+      const earlier = page === null ? [] : [...conns.values()].filter((o) => o.page?.key === page.key && o.p.memberId === memberId);
+      // Two connections of one page can reach the server in the wrong order. The page has given this one up: it must not
+      // push out the newer one.
+      if (page && earlier.some((o) => o.page!.attempt >= page.attempt)) return ws.terminate();
+      const old = earlier.at(-1);
+      // It goes on where the old connection stood, except from a match that has begun: that one ends for the person, and it
+      // had moved them away from where they were. In the lobby nobody has been moved yet, so they are still at their place.
+      const moved = old && arena.isPlayer(old.p.id) && arena.summary().match?.phase !== 'lobby';
+      const place = old && !moved ? old.p : null;
       const look = cleanLook(msg.look);
       const p: PlayerState = {
         id: String(nextId++),
-        name: cleanName(msg.name),
+        name: cleanName(portal ? '' : msg.name, identity && cleanName(identity.name)),
         look,
-        // Members without a valid id are guests for this session and cannot claim desks.
-        memberId: isUuid(msg.memberId) ? msg.memberId.toLowerCase() : `eph-${nextEphemeral++}`,
+        memberId,
         avatar: validateAvatarChoice(msg.avatar, sprites.index, look),
         status: { kind: 'available' },
         mic: false,
         cam: false,
-        x: SPAWN.x,
-        y: SPAWN.y,
-        a: -Math.PI / 2,
-        mode: '2d',
+        x: place?.x ?? SPAWN.x,
+        y: place?.y ?? SPAWN.y,
+        a: place?.a ?? -Math.PI / 2,
+        mode: place?.mode ?? '2d',
         moving: false,
       };
       const c: Conn = {
         ws,
         p,
-        isAdmin: !!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken,
+        isAdmin: identity?.admin === true || (!!opts.adminToken && typeof msg.admin === 'string' && msg.admin === opts.adminToken),
         session: crypto.randomBytes(16).toString('hex'),
         moveFrom: { x: p.x, y: p.y, at: Date.now() },
         allowance: freshAllowance(p.x, p.y, Date.now()),
         placed: false,
+        arrived: false,
+        page,
         sentTo: [],
         chosen: { kind: 'available' },
         autoMeeting: true,
@@ -1019,53 +1192,78 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         trail: new Trail(),
       };
       c.trail.push(p.x, p.y, officeNow());
-      // A second tab of the same member starts with the status they chose in the first.
-      const otherTab = p.memberId.startsWith('eph-') ? undefined : [...conns.values()].find((o) => o.p.memberId === p.memberId);
+      // A second tab of the same member, and a page that comes back, starts with the status they chose in the first.
+      const otherTab = old ?? (p.memberId.startsWith('eph-') ? undefined : [...conns.values()].find((o) => o.p.memberId === p.memberId));
       if (otherTab) {
         c.chosen = otherTab.chosen;
         c.autoMeeting = otherTab.autoMeeting;
         p.status = shownStatus(c.chosen, false, c.autoMeeting, Date.now());
       }
+      // From here on no list, head count, broadcast or link rule sees an old connection of this page. It is cleaned up and
+      // closed at the end, whatever goes wrong in between: nothing else would close a socket that is in no list.
+      for (const o of earlier) conns.delete(o.ws);
       conns.set(ws, c);
-      office.saveCharacter(p.memberId, p.avatar);
-      byId.set(p.id, c);
-      sessions.set(c.session, c);
-      send(ws, {
-        t: 'welcome',
-        id: p.id,
-        players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
-        office: office.snapshot(),
-        sprites: sprites.index,
-        ice: iceList(),
-        isAdmin: c.isAdmin,
-        session: c.session,
-        layoutRev: layouts.current.rev,
-        deskLooks: office.looksByDesk(),
-        season: seasonNow(),
-        tzOffsetMin: -new Date(officeNow()).getTimezoneOffset(),
-        now: officeNow(),
-        canBuild: canBuild(c),
-        objects: objects.list(),
-        items: itemInfos(),
-        ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
-        companions: book.views(p.memberId),
-      });
-      sendAdminState(c);
-      // Back after being away: once, who looked after their pet and plants meanwhile.
-      if (!otherTab && !p.memberId.startsWith('eph-')) {
-        const entries = book.arrived(p.memberId, p.name);
-        if (entries.length) send(ws, { t: 'careSummary', entries });
+      try {
+        if (old && !place) {
+          // What depended on standing where they were (a lock at their desk, a let-in) ends, as when walking away.
+          office.noteMove(p.memberId, areaAt(old.p.x, old.p.y)?.id ?? null, areaAt(p.x, p.y)?.id ?? null);
+          office.afterMove(p);
+        }
+        // With sign-in on, a page left open by someone else (their id in the message, this cookie) joins as the signed-in account
+        // but must not save that person's look as the account's character.
+        const leftOpenByOther = identity !== undefined && isUuid(msg.memberId) && msg.memberId.toLowerCase() !== p.memberId;
+        if (!leftOpenByOther) office.saveCharacter(p.memberId, p.avatar);
+        byId.set(p.id, c);
+        sessions.set(c.session, c);
+        send(ws, {
+          t: 'welcome',
+          id: p.id,
+          players: [...conns.values()].map((o) => o.p).filter((o) => o !== p),
+          office: office.snapshot(),
+          sprites: sprites.index,
+          ice: iceList(),
+          isAdmin: c.isAdmin,
+          session: c.session,
+          layoutRev: layouts.current.rev,
+          deskLooks: office.looksByDesk(),
+          season: seasonNow(),
+          tzOffsetMin: -new Date(officeNow()).getTimezoneOffset(),
+          now: officeNow(),
+          canBuild: canBuild(c),
+          objects: objects.list(),
+          items: itemInfos(),
+          ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
+          companions: book.views(p.memberId),
+        });
+        sendAdminState(c);
+        // Back after being away: once, who looked after their pet and plants meanwhile.
+        if (!otherTab && !p.memberId.startsWith('eph-')) {
+          const entries = book.arrived(p.memberId, p.name);
+          if (entries.length) send(ws, { t: 'careSummary', entries });
+        }
+        // Someone who lost their desk when the office was redesigned or updated hears about it once, on their first join.
+        if (otherTab) send(ws, { t: 'presence', id: p.id, status: p.status });
+        const deskNotice = office.takeDeskNotice(p.memberId);
+        if (deskNotice) send(ws, { t: 'notify', kind: deskNotice === 'reset' ? 'deskReset' : 'deskRemoved', ...(deskNotice === 'removed' ? { text: REMOVED_TEXT(p.memberId) } : {}) });
+        broadcast({ t: 'join', player: p }, ws);
+        if (!earlier.length) broadcastOffice(); // a page that comes back is told of with its old connection gone, below
+        send(ws, arena.summary());
+        syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
+        syncPointing(c);
+        console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
+        for (const o of earlier) office.moveKnocks(o.p.id, p.id);
+      } finally {
+        try {
+          // After the new one has entered: the songs of a Jam Room go with its last listener, a Pointing Room's clock starts.
+          for (const o of earlier) retire(o);
+        } finally {
+          // Also when a step above failed: the others must not go on with the head counts and links of the old connection.
+          if (earlier.length) {
+            broadcastOffice();
+            links.update();
+          }
+        }
       }
-      // Someone who lost their desk when the office was redesigned or updated hears about it once, on their first join.
-      if (otherTab) send(ws, { t: 'presence', id: p.id, status: p.status });
-      const deskNotice = office.takeDeskNotice(p.memberId);
-      if (deskNotice) send(ws, { t: 'notify', kind: deskNotice === 'reset' ? 'deskReset' : 'deskRemoved', ...(deskNotice === 'removed' ? { text: REMOVED_TEXT(p.memberId) } : {}) });
-      broadcast({ t: 'join', player: p }, ws);
-      broadcastOffice();
-      send(ws, arena.summary());
-      syncJam(c); // a spawn inside a Jam Room makes them a listener straight away
-      syncPointing(c);
-      console.log(`+ ${who(p, logNames)} (${conns.size} online)`);
       return;
     }
     if (!conn) return;
@@ -1126,6 +1324,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       const before = areaAt(me.x, me.y)?.id ?? null;
       const deskBefore = deskAt(me.x, me.y)?.id ?? null;
       if (moved) conn.placed = true;
+      // A message that names no place leaves the person where the server had them: it does not say where they are.
+      if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) arrive(conn);
       if (allowance) {
         conn.allowance = allowance;
         conn.sentTo = conn.sentTo.filter((s) => Math.hypot(nx - s.x, ny - s.y) > 0.01);
@@ -1303,6 +1503,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!perMinute.take(`chat:${me.memberId}`, CHAT_PER_MINUTE)) return;
       const text = String(msg.text ?? '').trim().slice(0, 300);
       if (!text) return;
+      // Refused, not kept for later: the page chose who should read it before it knew of any conversation.
+      if (!conn.arrived) return void send(ws, { t: 'notify', kind: 'error', text: NOT_ARRIVED });
       // Chat follows where the sender stands, not who they are talking to: someone alone in a
       // meeting room still chats inside the room and never to the office. Nothing is stored, so
       // people who join later never see earlier messages.
@@ -1572,12 +1774,11 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }
 
-  function onClose(ws: WebSocket) {
-    const c = conns.get(ws);
-    if (!c) return;
+  /** Takes a connection out of everything that knows it by its player id. The member's own state (desk, let-ins) stays. */
+  function forget(c: Conn) {
     jam.leave(c.p.id, true);
     pointing.leave(c.p.id, true);
-    conns.delete(ws);
+    conns.delete(c.ws);
     byId.delete(c.p.id);
     perMinute.forget(`jam:${c.p.id}`);
     perMinute.forget(`jam-add:${c.p.id}`);
@@ -1597,6 +1798,26 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         lastWave.delete(key);
       }
     }
+  }
+
+  /**
+   * Ends a connection whose page has come back on a new one. The member is still here, so their desk, invitations and
+   * let-ins stay. Its socket is cut without a goodbye (nobody answers on it), and its `close` finds nothing left to do.
+   */
+  function retire(c: Conn) {
+    try {
+      forget(c);
+    } finally {
+      c.ws.terminate();
+      broadcast({ t: 'leave', id: c.p.id });
+      console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
+    }
+  }
+
+  function onClose(ws: WebSocket) {
+    const c = conns.get(ws);
+    if (!c) return;
+    forget(c);
     // Two tabs of one browser share a member id: only forget the member when their last tab goes.
     if (![...conns.values()].some((o) => o.p.memberId === c.p.memberId)) {
       office.leave(c.p.memberId);
@@ -1608,9 +1829,27 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     console.log(`- ${who(c.p, logNames)} (${conns.size} online)`);
   }
 
+  // With sign-in on: a page signed in more than a day ago is asked to sign in again, at the first sweep when its person
+  // is not in a call (a call is never cut). One sweep a minute over the open sockets; no timer with sign-in off.
+  const signInNow = opts.signIn?.now ?? Date.now;
+  const staySweep = opts.signIn
+    ? setInterval(guarded('sign-in stay', () => {
+        const t = signInNow();
+        for (const ws of wss.clients) {
+          const identity = socketIds.get(ws);
+          if (!identity || !overStay(identity, t)) continue;
+          const c = conns.get(ws);
+          if (c && links.conversationMembers(c.p.id).length > 0) continue;
+          ws.close(SIGNED_OUT_CLOSE, 'sign in again');
+        }
+      }), opts.signIn.sweepMs ?? 60_000)
+    : undefined;
+  staySweep?.unref();
+
   // Drop connections that stop answering pings (closed laptops, dead Wi-Fi).
   const pinger = setInterval(guarded('ping', () => {
     for (const ws of wss.clients) {
+      if (refusedSockets.has(ws)) continue; // closing already, and cut soon
       if (!alive.has(ws)) {
         ws.terminate();
         continue;
@@ -1633,6 +1872,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     links.stop();
     store?.flush(false); // the last attempt
     clearInterval(pinger);
+    clearInterval(staySweep);
     clearInterval(pruner);
     clearInterval(arenaTimer);
     clearInterval(jamTimer);
@@ -1657,15 +1897,17 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
     for (const ws of wss.clients) ws.terminate();
     server.closeAllConnections();
+    server.off('upgrade', bareUpgrade); // alone it would leave a late upgrade hanging
     await new Promise<void>((resolve) => wss.close(() => server.close(() => resolve())));
   }
 
   return new Promise((resolve, reject) => {
     // The WebSocket server re-emits the HTTP server's errors (listen failures included) and would throw
     // them if nobody listened, so listen there.
-    wss.once('error', (err) => {
+    const fail = (err: unknown) => {
       links.stop();
       clearInterval(pinger);
+      clearInterval(staySweep);
       clearInterval(pruner);
       clearInterval(arenaTimer);
       clearInterval(jamTimer);
@@ -1674,16 +1916,45 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(moveLogTimer);
       clearInterval(relayTimer);
       reject(err); // e.g. the port is already in use
-    });
-    server.listen(opts.port, () => {
-      const port = (server.address() as AddressInfo).port;
-      resolve({
-        port,
-        linkStats: () => links.stats(),
-        moveStats: () => ({ ...moveRefused }),
-        pointingStats: () => pointing.stats(),
-        close: () => (closing ??= shutDown()),
+    };
+    wss.once('error', fail);
+    const listen = () =>
+      server.listen(opts.port, () => {
+        const port = (server.address() as AddressInfo).port;
+        resolve({
+          port,
+          linkStats: () => links.stats(),
+          moveStats: () => ({ ...moveRefused }),
+          pointingStats: () => pointing.stats(),
+          close: () => (closing ??= shutDown()),
+        });
       });
-    });
+    if (!opts.signIn) {
+      listen();
+      return;
+    }
+    // Sign-in on: its module (and its library) is loaded now, before the first request can arrive.
+    const config = opts.signIn;
+    if (config.mode === 'portal') {
+      Promise.resolve()
+        .then(opts.portalLoader ?? (() => import('./portal')))
+        .then((mod) => {
+          signIn = mod.createPortal(config);
+          listen();
+        })
+        .catch(fail);
+      return;
+    }
+    const load = opts.signInLoader ?? (() => import('./oidc'));
+    Promise.resolve()
+      .then(load)
+      .then((mod) => {
+        signIn = mod.createSignIn({
+          ...config,
+          clientAddress: (req) => apiContext.clientAddress(req),
+          allowedOrigins,
+        });
+        listen();
+      }, fail);
   });
 }

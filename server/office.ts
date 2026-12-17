@@ -385,6 +385,11 @@ export class OfficeState {
     return knock;
   }
 
+  /** A page came back on a new connection: the answer to a knock its old one sent goes to the new one. */
+  moveKnocks(fromPlayerId: string, toPlayerId: string) {
+    for (const k of this.knocks.values()) if (k.playerId === fromPlayerId) k.playerId = toPlayerId;
+  }
+
   /**
    * An occupant answers a knock. Only someone standing in the area may answer, and only while
    * the knock is still pending. Returns the knock, or null when the answer is not valid.
