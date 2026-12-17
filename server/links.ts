@@ -66,7 +66,7 @@ export class LinkEngine {
   private shares: (members: string[]) => ShareInfo[];
 
   constructor(
-    /** Players in join order. */
+    /** Players who take part, in join order: those whose place is known. */
     private players: () => PlayerState[],
     private send: (id: string, msg: ServerMsg) => void,
     inputs: {
@@ -155,6 +155,14 @@ export class LinkEngine {
   /** Ids of everyone in the player's conversation, including the player. Empty when alone. */
   conversationMembers(id: string): string[] {
     return this.result.conversations.find((c) => c.members.includes(id))?.members ?? [];
+  }
+
+  /**
+   * `id` takes part from now on: the next recompute tells them their links also when they have none, so their page knows
+   * that it has been told. After that they hear only about changes.
+   */
+  welcome(id: string) {
+    this.sent.set(id, '');
   }
 
   /** Records who is talking, which decides who sends video in big area meetings. */
