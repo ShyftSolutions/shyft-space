@@ -17,6 +17,7 @@ import {
   chatEnter, chatTarget, conversationStarted, draftTyped, linkState, switchPressed, switchView, type ChatPlace, type ChatTo,
 } from './chat-target';
 import { presenceLine } from './presence-lines';
+import { OfficeCover } from './office-cover';
 import { SendGate, afterWelcomeFlow, welcomeFlow } from './send-gate';
 import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown } from './media';
 import { InkStore } from './inkModel';
@@ -481,7 +482,7 @@ function closeTopRightPanel(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (officeKeysQuiet({ quakeOpen: quakeView.isOpen, studioOpen: studio.isOpen })) return; // the studio and the Quake layer handle their own keys
-  if (!me || !$('join').hidden) return; // still joining, or choosing a character
+  if (!me || !$('join').hidden || officeCover.up) return; // still joining, or choosing a character
   if (document.activeElement === chatInput) {
     if (e.key === 'Escape') closeChat();
     return;
@@ -1796,20 +1797,40 @@ function onMessage(msg: ServerMsg) {
 
 let spawned = false;
 
+/** The notice about a first office that is late or did not load. */
+const OFFICE_LOAD_KEY = 'office-load';
+const officeCover = new OfficeCover(
+  (up) => {
+    $('officeCover').hidden = !up;
+    $('hud').inert = up;
+  },
+  () => notice('The office is taking long to load. Until it is here you see a basic one.', { key: OFFICE_LOAD_KEY, ttlMs: 60_000 }),
+);
+
 /** Loads the published office before our first position goes out, so we start at its spawn point, not an old one. */
 async function afterWelcome(token: number, rev: number | undefined, items: ItemInfo[]) {
   // The place goes out in a `finally` (see send-gate.ts): a load that throws must not leave a hidden tab, where no frame
   // runs, without calls. On a failed first load we carry on from the built-in spawn point.
+  let loaded = false;
   await afterWelcomeFlow(sendGate, token, {
     load: async () => {
       await syncItems(items); // before the office loads: it may place them
-      if (rev !== undefined && rev !== session.layoutRev) await loadLayout();
+      loaded = rev === undefined || rev === session.layoutRev || !!(await loadLayout());
     },
     settle: () => {
-      if (!spawned) {
-        me.x = SPAWN.x;
-        me.y = SPAWN.y;
-        spawned = true;
+      if (spawned) return;
+      if (!loaded && !sendGate.isCurrent(token)) return false; // the connection went with the load: the next one brings the office
+      me.x = SPAWN.x;
+      me.y = SPAWN.y;
+      spawned = true;
+      if (loaded) dropNotice(OFFICE_LOAD_KEY);
+      else notice('The office could not be loaded, so you see a basic one. Reload the page to try again.', { key: OFFICE_LOAD_KEY, ttlMs: 60_000 });
+      try {
+        if (officeCover.up) render(performance.now()); // painted before the cover goes; a hidden tab has no frames to wait for
+      } catch (err) {
+        console.error('first picture of the office failed', err);
+      } finally {
+        officeCover.lift();
       }
     },
     sendPlace: () => sendState(true),
@@ -2485,8 +2506,6 @@ async function start() {
   resize();
   window.addEventListener('resize', resize);
   watchPixelRatio();
-  // Paint the office behind the join card.
-  renderer2d.render(ctx, canvas.width, canvas.height, zoom, dpr, { x: SPAWN.x, y: SPAWN.y - 6 } as Player, [], 0);
 
   // Behind a company portal the account says who this is, before the join card (nothing is asked without a portal).
   // Where people sign in at a provider, the same question comes first, and a signed-out person meets one small card, never the join card.
@@ -2503,6 +2522,7 @@ async function start() {
     mic: false, cam: false, status: { kind: 'available' },
   };
   $('hud').hidden = false;
+  officeCover.raise();
   setMode('2d');
   systemLine(`Welcome, ${me.name}! Walk up to someone to start a conversation, or into a meeting room for a private one.`);
 
@@ -2590,6 +2610,10 @@ async function start() {
     const sinceLast = now - last;
     const dt = Math.min(0.05, sinceLast / 1000);
     last = now;
+    if (officeCover.up) {
+      requestAnimationFrame(frame); // nothing moves or is drawn in an office that is not the one being entered
+      return;
+    }
     const t0 = perf ? performance.now() : 0;
     update(dt);
     if (!quakeView.isOpen) render(now); // under the Quake layer nothing shows; update() goes on, so the call, hearing and people do too

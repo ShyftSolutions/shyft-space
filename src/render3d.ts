@@ -125,8 +125,7 @@ export class Raycaster {
   /** `bake: false` (the desk-look thumbnail) draws the plain cells and never bakes. */
   constructor(opts: { bake?: boolean } = {}) {
     [this.canvas, this.ctx] = makeCanvas(1, 1);
-    this.baker = new FloorBaker({ enabled: opts.bake ?? true });
-    this.rebuild();
+    this.baker = new FloorBaker({ enabled: opts.bake ?? true }); // the office itself is read by `rebuild`, or by the first picture
   }
 
   private matsFor(themeId: string): Record<string, Texture> {
@@ -157,10 +156,12 @@ export class Raycaster {
 
   /** The world this view draws; the office's own unless a caller handed in another (the desk preview). */
   private world: World = getWorld();
+  private read = false;
 
   /** Reads the current office again, or `world` when given (walls still come from the office). Call it after the world changes. */
   rebuild(world: World = getWorld()) {
     this.world = world;
+    this.read = true;
     this.floorCells = [];
     this.ceilCells = [];
     this.wallFaces = [];
@@ -214,6 +215,7 @@ export class Raycaster {
 
   /** Renders the view from `me` and returns where to draw name tags (framebuffer coords). */
   render(me: Player, others: Player[], now = 0, pitch = 0): Label[] {
+    if (!this.read) this.rebuild();
     const { w, h, pix, depth } = this;
     const eye = EYE_Z + hopHeight(me.jumpAt, now) - eyeDrop(me);
     depth.fill(Infinity);
