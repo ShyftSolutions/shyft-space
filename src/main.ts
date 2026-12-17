@@ -10,7 +10,7 @@ import { CATALOG } from '../shared/wardrobe';
 import { loadAvatar, makeAvatar } from './art';
 import { Builder } from './builder/builder';
 import { stepCarts } from './cart';
-import { CartDriver, ShiftTap, cartKeys, holdTogglesCart } from './cart-drive';
+import { CartDriver, ShiftTap, cartKeys, holdTogglesCart, shiftFocusFree } from './cart-drive';
 import { callDebugOn, startCallDebug } from './call-debug';
 import { CallPanel, ShareButton, type ShareControl, type TileInfo } from './callPanel';
 import { changeCharacter, getMemberId, newMemberUuid, showJoinScreen, useMemberId } from './join';
@@ -2215,9 +2215,16 @@ function cartKeyFree(): boolean {
   const el = document.activeElement;
   if (!(el instanceof HTMLElement) || el === document.body || el === canvas) return true;
   if (typingInField(el)) return false;
-  // In a panel, or on a button reached with Tab. The call panel's own buttons keep the focus after a click: that is no reason to keep you on foot.
-  return !(el.closest('.panel') && !el.closest('#callPanel')) && !el.matches(':focus-visible');
+  // A focused button of the bar leaves Shift to the game, like the walking keys (closing the keys card puts the focus on its button).
+  return shiftFocusFree({
+    inBar: hudFocusKind() === 'bar',
+    inPanel: !!el.closest('.panel'),
+    inCallPanel: !!el.closest('#callPanel'),
+    focusVisible: el.matches(':focus-visible'),
+  });
 }
+/** Someone moving through the bar's buttons with Tab may hold Shift a moment before the next Tab: only letting it go counts then. */
+const cartWaitsForRelease = () => hudFocusKind() === 'bar' && !!document.activeElement?.matches(':focus-visible');
 
 /** The cart stands still, at once. */
 function stopCart() {
@@ -2252,7 +2259,7 @@ function driveCart(dt: number) {
 }
 
 function update(dt: number) {
-  if (shiftTap.heldLongEnough(performance.now()) && cartKeyFree() && holdTogglesCart(!!me.cart)) toggleCart();
+  if (!cartWaitsForRelease() && shiftTap.heldLongEnough(performance.now()) && cartKeyFree() && holdTogglesCart(!!me.cart)) toggleCart();
   if (me.cart && arena.inMatch()) { // the server has put it away as well
     stopCart();
     me.cart = undefined;

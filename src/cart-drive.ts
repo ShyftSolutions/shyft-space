@@ -15,6 +15,15 @@ const isDriveKey = (code: string) => /^(Key[WASDQE]|Arrow(Up|Down|Left|Right))$/
 export const holdTogglesCart = (inCart: boolean) => !inCart;
 
 /**
+ * Whether the focused element leaves Shift to the game. A bar button does (closing the keys card leaves the focus there); an open panel
+ * and a button reached with Tab do not. The call panel's own buttons keep the focus after a click, which is no reason to keep you on foot.
+ */
+export function shiftFocusFree(f: { inBar: boolean; inPanel: boolean; inCallPanel: boolean; focusVisible: boolean }): boolean {
+  if (f.inBar) return true;
+  return !(f.inPanel && !f.inCallPanel) && !f.focusVisible;
+}
+
+/**
  * Shift on its own gets you into a go-cart and out of it: when it is let go, or after a moment of holding it. Another key in between
  * (`?`, Shift+Tab, a screenshot's Cmd+Shift+4) means Shift was for that key; the driving keys may be held.
  */
