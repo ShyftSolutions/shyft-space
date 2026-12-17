@@ -193,6 +193,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   viewSwitch: $('viewToggle'), // the view switch and the small map are never under the board
   minimap: $('minimap'),
   side: document.querySelector<HTMLElement>('[data-hud-zone="side"]')!, // a zone of the page's own markup: the board ends left of the open side panel
+  share: shareStage, // a running share is docked beside the board (or folded to its chip): Show and Hide are the board's (src/pointing/board.ts)
   notice: (text) => notice(text, { key: 'pointing-import', ttlMs: 4000 }),
   // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
   // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
@@ -493,8 +494,9 @@ window.addEventListener('keydown', (e) => {
     if (action === 'close') {
       // Esc closes the top-most thing first: an opened chat, then a side panel (Status, Admin, Pets, Arena, Keys), both above the board.
       if (!e.repeat) {
-        const step = e.key === 'Escape' ? boardEscapeStep({ chatOpen, sidePanel: hudPanels.sideOwner() !== null }) : 'board';
-        if (step === 'chat') closeChat();
+        const step = e.key === 'Escape' ? boardEscapeStep({ chatOpen, sidePanel: hudPanels.sideOwner() !== null, penOn: shareStage.penOn }) : 'board';
+        if (step === 'pen') shareStage.setPen(false);
+        else if (step === 'chat') closeChat();
         else if (step !== 'panel' || !closeTopRightPanel()) pointingBoard.escape();
       }
       e.preventDefault();
@@ -2527,7 +2529,6 @@ async function start() {
     refreshCallPanel();
   };
   shareStage.onScreenVolume = (sharer, value) => media.setScreenGain(sharer, value);
-  shareStage.onShowFolded = () => pointingBoard.close(); // Show closes the board and the share is shown as before
   shareStage.bindInk({
     store: inkStore,
     selfId: () => me.id,

@@ -810,6 +810,19 @@ body.building #deskCard, body.building #deskHint, body.building #deskCue { displ
 #shareStage .stagebtn span { margin-left: 4px; }
 .shareBanner .bannerActions { display: flex; gap: 6px; }
 #shareStage:fullscreen .stageFrame { flex: 1; height: auto; }
+/* Docked beside the Pointing board (src/pointing/layout.ts splitWithShare): the element stays where it is in the page and is only placed on the page,
+   so the video keeps playing; the box comes in custom properties (never inline sizes), which the full window rule below overrides. */
+#shareStage.docked { position: fixed; left: var(--dock-x, 0); top: var(--dock-y, 0); width: var(--dock-w, 420px); height: var(--dock-h, 300px); max-width: none; flex-basis: auto; gap: 8px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); z-index: var(--z-overlay); animation: dockIn 170ms ease-out; }
+#shareStage.docked .stageBar { flex: none; flex-wrap: wrap; gap: 6px 10px; min-height: 28px; }
+#shareStage.docked .stageLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#shareStage.docked .stageFrame { flex: 1; min-height: 0; height: auto; }
+#shareStage.docked .stageThumbs { flex: none; max-height: 72px; }
+#shareStage.docked .stageThumb { height: 68px; }
+#shareStage.docked.dockMoving { transition: left 180ms ease-out, top 180ms ease-out, width 180ms ease-out, height 180ms ease-out; }
+#shareStage.docked:fullscreen { left: 0; top: 0; width: 100vw; height: 100vh; border-radius: 0; box-shadow: none; animation: none; }
+#shareStage.docked:fullscreen .stageHide { display: none; }
+@keyframes dockIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #shareStage.docked { animation: none; } #shareStage.docked.dockMoving { transition: none; } }
 /* With the stage open the panel can outgrow a short window: it scrolls inside the room the call zone leaves (above the bottom band). */
 #callPanel { max-height: var(--hud-call-max-h, calc(100vh - 80px)); overflow-y: auto; }
 
@@ -975,15 +988,19 @@ body.building #pointingCue { display: none; }
    and not clickable. At rest the transform is `none`: the dragged ticket's ghost is `position: fixed` inside the board and must not be placed against it. */
 #pointingBoard[hidden] { opacity: 0; transform: translateY(6px); pointer-events: none; }
 @starting-style { #pointingBoard:not([hidden]) { opacity: 0; transform: translateY(6px); } }
+/* A share arriving, leaving or being picked lets the board's box glide for 200 ms (src/pointing/board.ts adds the class for that change only; resizes, side panels and drags never glide). */
+#pointingBoard.pbMoving { transition: opacity 170ms ease-out, transform 170ms ease-out, display 170ms allow-discrete, left 180ms ease-out, top 180ms ease-out, width 180ms ease-out, height 180ms ease-out; }
 /* The board changing between the columns and the results fades the new content in; its height never animates. */
 #pointingBoard .pbMain:not([hidden]), #pointingBoard .pbResults:not([hidden]) { animation: pbFadeIn 170ms ease-out; }
 @keyframes pbFadeIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  #pointingBoard { transition: none; }
+  #pointingBoard, #pointingBoard.pbMoving { transition: none; }
   #pointingBoard .pbMain:not([hidden]), #pointingBoard .pbResults:not([hidden]) { animation: none; }
 }
 /* No columns on show (results, or no session yet): a column of its own, as tall as its content up to the room there is; the body scrolls, the head, the buttons and the help stay. */
 #pointingBoard.pbCompact .pbBody { flex: 0 1 auto; }
+/* A share is shown under the board's head (a narrow window): the board is only its head, status, bar and banner. */
+#pointingBoard.pbStacked .pbBody, #pointingBoard.pbStacked .pbHelp { display: none; }
 /* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable. The closed log would stick out from under the board, so while the board shows it is
    invisible (and takes no clicks) but not removed: it keeps its role="log", and new lines are still read out. */
 :root:has(#pointingBoard:not([hidden])) #chat[data-open="true"] { z-index: var(--z-side); }
@@ -1225,7 +1242,7 @@ body.building #pointingCue { display: none; }
 #callPanel.compact .shareBanner video { display: none; }
 #callPanel.compact .shareBanner .bannerText { flex-direction: row; align-items: center; gap: 6px; font-size: 11px; }
 #callPanel.compact .shareBanner .bannerActions { gap: 4px; }
-#callPanel.compact .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }
+#callPanel.compact .stageFold .stagebtn, #callPanel.compact .shareBanner .sharebtn { padding: 1px 8px; font-size: 11px; }
 
 /* ---------------------------------------------------------------- Quake, played alone (src/quake/view.ts) */
 /* A full window over the office, level with the character screen: notices, rings and knocks (--z-notice) stay on top of it. */

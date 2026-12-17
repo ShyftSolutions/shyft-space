@@ -3,6 +3,7 @@ import { MAX_SHARES } from '../shared/screen-share';
 import { icon } from './icons';
 import { InkLayer, type InkOut } from './inkLayer';
 import type { InkStore } from './inkModel';
+import type { Box } from './hudLayout';
 
 // ------------------------------------------------------------------ the plan (pure)
 
@@ -100,6 +101,10 @@ export class ShareStage {
   onPick: (shareId: string) => void = () => {};
   /** Called when the viewer presses Show on the folded bar. */
   onShowFolded: () => void = () => {};
+  /** Called when the viewer presses Hide on the docked share (it goes back to the chip in the strip). */
+  onHideDocked: () => void = () => {};
+  /** Called when a share starts or stops being shown (there is something to show now, or nothing). */
+  onShowingChange: (showing: boolean) => void = () => {};
   /** Called with the sharer's peer id and a 0-1 level for their shared sound. */
   onScreenVolume: (sharer: string, value: number) => void = () => {};
 
@@ -121,6 +126,13 @@ export class ShareStage {
   /** Folded to one bar line (the Pointing board is open): the shares keep running, the stage is not shown. */
   private folded = false;
   private others = 0;
+  /** Docked beside the Pointing board: placed on the page by the board (`dock`), never moved in the DOM so the picture does not restart. */
+  private dockBox: Box | null = null;
+  private dockKey = '';
+  private dockTimer = 0;
+  private wasShowing = false;
+  private showBtn = document.createElement('button');
+  private hideBtn = document.createElement('button');
   private foldBar = document.createElement('div');
   private foldLabel = document.createElement('span');
   private lastFrameAt = 0;
@@ -159,12 +171,18 @@ export class ShareStage {
     this.thumbRow.className = 'stageThumbs';
     this.foldBar.className = 'stageFold';
     this.foldBar.hidden = true;
-    const show = document.createElement('button');
+    const show = this.showBtn;
     show.type = 'button';
     show.className = 'stagebtn';
     show.textContent = 'Show';
     show.onclick = () => this.onShowFolded();
     this.foldBar.append(this.foldLabel, show);
+    this.hideBtn.type = 'button';
+    this.hideBtn.className = 'stagebtn stageHide';
+    this.hideBtn.textContent = 'Hide';
+    this.hideBtn.title = 'Fold the shared screen back to one line in the call strip';
+    this.hideBtn.hidden = true;
+    this.hideBtn.onclick = () => this.onHideDocked();
 
     this.mute.type = 'button';
     this.mute.className = 'stagebtn';
@@ -207,7 +225,7 @@ export class ShareStage {
     this.inkTools.className = 'stageInk';
     this.inkTools.hidden = true;
     this.makeInkButtons();
-    bar.append(this.label, this.inkTools, this.sound, this.full);
+    bar.append(this.label, this.inkTools, this.sound, this.full, this.hideBtn);
     const frame = document.createElement('div');
     frame.className = 'stageFrame';
     frame.append(this.main, this.status, this.cue);
@@ -241,6 +259,10 @@ export class ShareStage {
     this.current = large;
     this.others = view.thumbs.length;
     this.syncFold();
+    if ((large !== null) !== this.wasShowing) {
+      this.wasShowing = large !== null;
+      this.onShowingChange(this.wasShowing);
+    }
     if (!large) {
       if (document.fullscreenElement === this.el) void document.exitFullscreen();
       this.main.srcObject = null;
@@ -290,11 +312,61 @@ export class ShareStage {
     this.syncFold();
   }
 
+  /** Something is showing (a share is running and has a stage), docked, folded or in the panel. */
+  get showing(): boolean {
+    return this.current !== null;
+  }
+
+  /**
+   * Docks the share in `box` (page pixels) beside the Pointing board while the board is open, or, with null, folds it to the chip again
+   * (or leaves it where the panel has it once the board is closed). The element never moves in the page: it only gets `position: fixed`
+   * through the `docked` class, so the video keeps playing. `animate` lets this one change glide (left, top, width, height).
+   */
+  dock(box: Box | null, animate = false) {
+    const key = box ? `${box.x},${box.y},${box.w},${box.h}` : '';
+    if (key === this.dockKey) return;
+    const was = this.dockBox !== null;
+    this.dockKey = key;
+    this.dockBox = box;
+    if (animate && was && box) {
+      this.el.classList.add('dockMoving');
+      clearTimeout(this.dockTimer);
+      this.dockTimer = window.setTimeout(() => this.el.classList.remove('dockMoving'), 220);
+    }
+    if (!box && was && this.folded) {
+      // Folded again (Hide or a narrow window): there is nothing to draw on and no full window to stay in.
+      if (document.fullscreenElement === this.el) void document.exitFullscreen();
+      if (this.penOn) this.setPen(false);
+    }
+    this.syncFold();
+    this.layer?.wake(); // the ink follows the frame's new size (its own observer refits it); draw what is waiting
+  }
+
+  /** The share is docked and showing. */
+  get docked(): boolean {
+    return this.folded && this.dockBox !== null && this.current !== null;
+  }
+
+  /** Moves keyboard focus to the Hide button (after Show) or to the chip's Show button (after Hide), so focus is never lost. */
+  focusCounterpart(docked: boolean) {
+    (docked ? this.hideBtn : this.showBtn).focus();
+  }
+
   private syncFold() {
     const c = this.current;
-    this.el.hidden = !c || this.folded;
+    const docked = this.docked;
+    this.el.hidden = !c || (this.folded && !docked);
     if (!this.foldBar.isConnected) this.el.before(this.foldBar);
-    this.foldBar.hidden = !c || !this.folded;
+    this.foldBar.hidden = !c || !this.folded || docked;
+    this.hideBtn.hidden = !docked;
+    this.el.classList.toggle('docked', docked);
+    if (docked && this.dockBox) {
+      const b = this.dockBox;
+      this.el.style.setProperty('--dock-x', `${b.x}px`);
+      this.el.style.setProperty('--dock-y', `${b.y}px`);
+      this.el.style.setProperty('--dock-w', `${b.w}px`);
+      this.el.style.setProperty('--dock-h', `${b.h}px`);
+    }
     if (c) this.foldLabel.textContent = foldText(c, this.others);
   }
 
@@ -488,6 +560,7 @@ export class ShareStage {
 
   destroy() {
     clearInterval(this.watchTimer);
+    clearTimeout(this.dockTimer);
     clearTimeout(this.cueTimer);
   }
 }
