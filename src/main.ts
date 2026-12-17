@@ -61,7 +61,7 @@ import { ArenaBoard } from './arena/board';
 import { ArenaShop } from './arena/shop';
 import { ArenaPanel } from './arena/panel';
 import { playArenaSound } from './arena/sound';
-import { freesMouse, type MyPhase } from './arena/mouse';
+import { MatchMouse, type MouseMove } from './arena/mouse';
 import { QuakeAvailability } from './quake/files';
 import { officeKeysQuiet } from './quake/keys';
 import { QuakeView } from './quake/view';
@@ -297,13 +297,14 @@ const arena = new ArenaClient({
 const arenaHud = new ArenaHud($('arenaHud'), arena, nameOfPlayer);
 initHudZones({ view: () => mode, mapSize: () => ({ w: MAP_W, h: MAP_H }) });
 const arenaBoard = new ArenaBoard($('arenaBoard'), arena, nameOfPlayer);
-const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m));
+const arenaShop = new ArenaShop($('arenaShop'), arena, (m) => net.send(m), () => moveMouse(matchMouse.onShopClose()));
 const arenaPanel = new ArenaPanel($('arenaPanel'), $('arenaBanner'), arena, {
   send: (m) => {
     // Remember how we were standing, so leaving puts us back the same way.
     if (m.t === 'arena' && (m.op === 'start' || m.op === 'join')) {
       arena.returnPose = { a: me.a, mode };
     }
+    if (m.t === 'arena' && m.op === 'begin') matchMouse.onBegin();
     net.send(m);
   },
   nameOf: nameOfPlayer,
@@ -360,8 +361,19 @@ function applyBar(force = false) {
   updateHints();
   scheduleHudLayout();
 }
-/** The phase of our match at the last update (null outside one): the mouse is freed when it changes, not on every shot. */
-let arenaPhase: MyPhase = null;
+/** Looks around with the mouse. The browser may say no (after Esc it wants a click first): then the "Click to look around" hint stays. */
+function captureMouse() {
+  canvas.requestPointerLock()?.catch(() => {}); // older browsers return nothing
+}
+const matchMouse = new MatchMouse();
+/** Does what the match decided about the mouse. It is taken back only when nothing on the page is waiting for it; the Arena panel and the keys card may stay open. */
+function moveMouse(move: MouseMove) {
+  if (move === 'free') document.exitPointerLock?.();
+  if (move !== 'take' || mode !== '3d' || document.pointerLockElement) return;
+  const side = hudPanels.sideOwner();
+  const busy = (side !== null && side !== 'arena' && side !== 'keys') || hudPanels.anyCentre() || isPeopleOpen() || chatOpen || selfLarge || shareStage.penOn || !!pets.menuFor || pointingBoard.isOpen;
+  if (!busy) captureMouse();
+}
 /** What a match closes while you are in it: building, the studio, the character and sharing your screen. */
 function refreshArenaLocks() {
   const locked = arena.inMatch();
@@ -374,9 +386,7 @@ function refreshArenaLocks() {
   const characterBtn = $<HTMLButtonElement>('characterBtn');
   characterBtn.disabled = locked;
   characterBtn.setAttribute('aria-label', locked ? `Change your character: ${why}` : 'Change your character');
-  const phase = locked ? arena.phase : null;
-  if (freesMouse(arenaPhase, phase)) document.exitPointerLock?.();
-  arenaPhase = phase;
+  moveMouse(matchMouse.onPhase(locked ? arena.phase : null));
   arenaPanel.update();
   updateHints();
   refreshShare();
@@ -560,7 +570,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB' && !e.repeat) {
       e.preventDefault();
       arenaShop.toggle();
-      if (arenaShop.isOpen) document.exitPointerLock(); // the shop has buttons, so free the mouse
+      if (arenaShop.isOpen) moveMouse(matchMouse.onShopOpen(document.pointerLockElement === canvas)); // the shop has buttons
       return;
     }
     if (e.code === 'KeyK') {
@@ -688,8 +698,10 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('click', (e) => {
   if (builder.active) return;
   if (mode === '3d') {
-    if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
-    else if (arena.spectating()) arena.nextSpectate();
+    if (document.pointerLockElement !== canvas) {
+      captureMouse();
+      arena.fire(me.a); // in a round this click is a shot too; anywhere else it does nothing more
+    } else if (arena.spectating()) arena.nextSpectate();
     else if (!arena.inMatch() && clickCompanion3d()) return;
     else if (!arena.inMatch() && clickPlayerCard3d()) return;
     else arena.fire(me.a);
@@ -824,7 +836,10 @@ invertBox.addEventListener('change', () => {
 });
 $('invertLookLabel').addEventListener('click', (e) => e.stopPropagation()); // ticking it must not capture the mouse
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) dropHudFocus(); // a locked mouse: nothing visible takes keys
+  if (document.pointerLockElement === canvas) {
+    matchMouse.onHeld();
+    dropHudFocus(); // a locked mouse: nothing visible takes keys
+  }
   document.body.toggleAttribute('data-locked', document.pointerLockElement === canvas); // and the bar shows no tip
   updateHints();
 });
