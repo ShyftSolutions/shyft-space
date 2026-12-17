@@ -28,7 +28,7 @@ import { walkFrame, type Player } from './types';
 import type { Companion } from './pets';
 import { petTexture } from './pets-art';
 import { bodyTexture, eyeDrop, inFront } from './seating';
-import { CART_EYE_DROP, CART_H, CART_HEADROOM, CART_W, cartDust, cartPicture, drawCockpit, dustAt, dustSize, dustTexture, markStrength, tyreMarks } from './cart';
+import { CART_EYE_DROP, CART_H, CART_HEADROOM, CART_W, CART_TILT, cartDust, cartPicture, cartPlane, cartWide, drawCockpit, dustAt, dustSize, dustTexture, markStrength, tyreMarks } from './cart';
 
 const FACE_INDEX = { n: 0, e: 1, s: 2, w: 3 } as const;
 const PLANE = 0.66; // camera plane half-width -> ~67 degree field of view
@@ -122,6 +122,8 @@ export class Raycaster {
   private meshTheme: string[] = [];
   /** Extra tint multiplied onto the theme's light: time of day and season. Set by the caller before each render. */
   extraLight = { r: 1, g: 1, b: 1 };
+  /** Less motion wanted: the cockpit neither trembles nor leans. */
+  still = false;
   /** Pets and plants to draw this frame (feature 014). */
   companions: Companion[] = [];
   /** Filled by each render: where each visible pet or plant landed on the (small) framebuffer, and how far it is. */
@@ -230,11 +232,13 @@ export class Raycaster {
     const { w, h, pix, depth } = this;
     const eye = EYE_Z + hopHeight(me.jumpAt, now) - eyeDrop(me) - (me.cart ? CART_EYE_DROP : 0);
     depth.fill(Infinity);
-    const K = w / (2 * PLANE); // projection scale: pixels per world unit at distance 1
-    const horizon = horizonRow(h, K, pitch); // the row where floor meets ceiling; the middle of the picture when level
+    // In a cart you sit low and look over the nose: the resting view is tilted down a little and the field of view opens with speed.
+    const plane = me.cart ? cartPlane(PLANE, cartWide(me)) : PLANE;
+    const K = w / (2 * plane); // projection scale: pixels per world unit at distance 1
+    const horizon = horizonRow(h, K, me.cart ? pitch - CART_TILT : pitch); // the row where floor meets ceiling; the middle of the picture when level
     const px = me.x, py = me.y;
     const dirX = Math.cos(me.a), dirY = Math.sin(me.a);
-    const planeX = -dirY * PLANE, planeY = dirX * PLANE;
+    const planeX = -dirY * plane, planeY = dirX * plane;
 
     const light = this.lightAt(px, py);
     const far = light.far;
@@ -308,7 +312,7 @@ export class Raycaster {
     }
 
     // Furniture: solid boxes, drawn face by face into the same depth buffer as the walls.
-    const cam = makeCam(px, py, me.a, PLANE);
+    const cam = makeCam(px, py, me.a, plane);
     const target = { pix, depth, w, h };
     for (let mi = 0; mi < this.meshes.length; mi++) {
       const m = this.meshes[mi];
@@ -409,7 +413,7 @@ export class Raycaster {
     if (this.fx) this.drawFx(this.fx, { px, py, invDet, dirX, dirY, planeX, planeY, K, horizon, eye });
 
     this.ctx.putImageData(this.img, 0, 0);
-    if (me.cart) drawCockpit(this.ctx, w, h, horizon - h / 2, me);
+    if (me.cart) drawCockpit(this.ctx, w, h, horizonRow(h, w / (2 * PLANE), pitch) - h / 2, me, frameNow, this.still); // where you look, not the tilt: the cockpit stays put
     return labels;
   }
 

@@ -1,7 +1,7 @@
 // How go-carts look (src/cart.ts): the picture of someone in one, the cockpit, tyre marks and dust.
 import { describe, expect, it } from 'vitest';
 import type { Dir, Texture } from '../../src/art';
-import { CART_H, CART_HEADROOM, CART_W, cartDust, cartTexture, cockpitTexture, cockpitTop, markStrength, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
+import { CART_H, CART_HEADROOM, CART_TILT, CART_W, CART_WIDEN, cartDust, cartPlane, cartTexture, cartWide, cockpitParts, cockpitTexture, cockpitTop, frontWheelTexture, markStrength, needleStep, needleTexture, rimTexture, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
 import type { Player } from '../../src/types';
 
 const HEAD = 0xff0000aa, BODY = 0xff00aa00, LEGS = 0xffaa0000;
@@ -54,9 +54,46 @@ describe('the picture of someone in a go-cart', () => {
 
 describe('your own cockpit', () => {
   it('has the cart in your colour and a steering wheel that turns', () => {
-    expect(count(cockpitTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(1000);
+    expect(count(cockpitTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(600);
+    expect(count(rimTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(600);
     expect(steeringTexture(0, SHIRT, SKIN).data).not.toEqual(steeringTexture(0.5, SHIRT, SKIN).data);
     expect(count(steeringTexture(0.5, SHIRT, SKIN), packed(SKIN))).toBeGreaterThan(60); // both hands
+  });
+  it('has a rim on each side that mirrors the other, and front wheels that turn in five steps', () => {
+    const l = rimTexture(SHIRT, false), r = rimTexture(SHIRT, true);
+    for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) expect(r.data[y * r.w + x]).toBe(l.data[y * l.w + l.w - 1 - x]);
+    expect(new Set([-2, -1, 0, 1, 2].map((n) => frontWheelTexture(n).data.join())).size).toBe(5);
+  });
+  it('has a needle that follows the speed in 16 steps', () => {
+    expect(needleStep(0)).toBe(0);
+    expect(needleStep(100)).toBe(15);
+    expect(needleStep(3.75)).toBeGreaterThan(5);
+    expect(needleTexture(0).data).not.toEqual(needleTexture(7.5).data);
+  });
+  const view = { shirt: SHIRT, skin: SKIN, steer: 0, speed: 0, now: 0, still: false };
+  it('covers everything below row 140 at any width, and has rims from the screen corners', () => {
+    for (const [w, h] of [[320, 180], [384, 180], [640, 180], [200, 180], [640, 360]]) {
+      const size = h / 180, { fill, parts } = cockpitParts(w, h, 0, view);
+      expect(fill).toEqual({ x: 0, y: Math.round(h - 40 * size), w, h: Math.round(40 * size) });
+      const l = parts.find((p) => p.key.startsWith('rimL'))!, r = parts.find((p) => p.key.startsWith('rimR'))!;
+      expect(l.x).toBeLessThanOrEqual(0);
+      expect(r.x + r.w).toBeGreaterThanOrEqual(w);
+    }
+  });
+  it('trembles by at most a row and leans at most three columns at speed (the cockpit slides toward the turn, so you lean against it), and not at all with less motion', () => {
+    const top = (v: Partial<typeof view>, now = 0) => cockpitParts(320, 180, 0, { ...view, ...v, now }).fill.y;
+    const nose = (v: Partial<typeof view>) => cockpitParts(320, 180, 0, { ...view, ...v }).parts.find((p) => p.key.startsWith('nose'))!.x;
+    expect(top({ speed: 7 }, 0)).toBe(top({ speed: 0 }));
+    expect(top({ speed: 7 }, 60)).toBe(top({ speed: 0 }) + 1);
+    expect(top({ speed: 7, still: true }, 60)).toBe(top({ speed: 0 }));
+    expect(nose({ speed: 7, steer: 1 }) - nose({ speed: 7, steer: 0 })).toBe(3);
+    expect(nose({ speed: 7, steer: -1 }) - nose({ speed: 7, steer: 0 })).toBe(-3);
+    expect(nose({ speed: 7, steer: 1, still: true })).toBe(nose({ speed: 0, steer: 0 }));
+  });
+  it('turns the front wheels and the steering wheel with the steering', () => {
+    const keys = (steer: number) => cockpitParts(320, 180, 0, { ...view, steer }).parts.map((p) => p.key).join();
+    expect(keys(0)).not.toBe(keys(1));
+    expect(keys(0.5)).not.toBe(keys(1));
   });
 });
 
@@ -137,6 +174,16 @@ describe('where your own cockpit sits', () => {
     expect(cockpitTop(h, -40)).toBeLessThan(level);
     expect(cockpitTop(h, -1000)).toBe(Math.round(h - 92 * size));
   });
+  it('stays in view when looking up: the rims and the fill still reach the bottom, at most 4 rows lower', () => {
+    const view = { shirt: SHIRT, skin: SKIN, steer: 0, speed: 7, now: 60, still: false };
+    for (const deg of [10, 25, 60]) {
+      const look = Math.tan((deg * Math.PI) / 180) * h * 0.9, { fill, parts } = cockpitParts(1280, h, look, view);
+      const base = cockpitParts(1280, h, 0, { ...view, speed: 0 }).fill.y;
+      expect(fill.y - base, `${deg} degrees`).toBeLessThanOrEqual(5 * size); // 4 rows and the tremble
+      expect(fill.y + fill.h).toBe(h);
+      expect(parts.every((p) => p.y < h)).toBe(true);
+    }
+  });
   it('drops at most 4 rows when you look up, at 10, 25 and 60 degrees', () => {
     for (const deg of [10, 25, 60]) {
       const look = Math.tan((deg * Math.PI) / 180) * h * 0.9; // the horizon well below the middle
@@ -145,5 +192,52 @@ describe('where your own cockpit sits', () => {
       expect(top - level, `${deg} degrees`).toBeLessThanOrEqual(4 * size);
       expect(top).toBeLessThan(h);
     }
+  });
+});
+
+describe('the camera in a cart', () => {
+  const person = (cart?: true) => ({ id: 'c', x: 5, y: 5, a: 0, cart }) as unknown as Player;
+  let now = 500_000;
+  const drive = (p: Player, still: boolean, seconds = 3) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      now += 1000 / 60;
+      p.x += 7.5 / 60;
+      stepCarts([p], now, still);
+    }
+  };
+  it('tilts about 6 degrees down', () => {
+    expect(CART_TILT).toBeCloseTo((6 * Math.PI) / 180, 5);
+  });
+  it('opens the field of view from 0.66 to about 0.76 as you speed up, smoothly', () => {
+    expect(cartPlane(0.66, 0)).toBe(0.66);
+    expect(cartPlane(0.66, 1)).toBeCloseTo(0.76, 5);
+    expect(cartPlane(0.66, 9)).toBeCloseTo(0.66 + CART_WIDEN, 5);
+    const p = person(true);
+    stepCarts([p], (now += 16), false);
+    const seen: number[] = [];
+    for (let i = 0; i < 120; i++) { drive(p, false, 1 / 60); seen.push(cartWide(p)); }
+    expect(seen[0]).toBeLessThan(0.1);
+    expect(seen[119]).toBeGreaterThan(0.8);
+    for (let i = 1; i < seen.length; i++) expect(seen[i] - seen[i - 1]).toBeLessThan(0.05);
+  });
+  it('does not widen with less motion', () => {
+    const p = person(true);
+    stepCarts([p], (now += 16), true);
+    drive(p, true);
+    expect(cartWide(p)).toBe(0);
+  });
+  it('changes nothing on foot: no widening, however fast', () => {
+    const p = person();
+    stepCarts([p], (now += 16), false);
+    drive(p, false);
+    expect(cartWide(p)).toBe(0);
+    expect(cartWide(person())).toBe(0);
+    p.cart = true;
+    stepCarts([p], (now += 16), false);
+    drive(p, false);
+    expect(cartWide(p)).toBeGreaterThan(0.5);
+    p.cart = undefined;
+    stepCarts([p], (now += 16), false);
+    expect(cartWide(p)).toBe(0);
   });
 });

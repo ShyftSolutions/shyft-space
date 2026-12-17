@@ -2516,6 +2516,7 @@ function render(now: number) {
       }),
     ];
     raycaster.fx = arenaFx3d();
+    raycaster.still = lessMotion.matches;
     // Tagged out, you watch through a teammate's eyes: their place and facing, with you as one of the people in view.
     const watched = arena.spectateTarget();
     const eyes = (watched && others.get(watched)) || me;
