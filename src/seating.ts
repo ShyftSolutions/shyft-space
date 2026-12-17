@@ -151,21 +151,31 @@ const ease = (t: number) => t * t * (3 - 2 * t);
 const progress = new WeakMap<Sit, number>();
 
 export interface SeatingOptions {
-  /** People who never sit (match players). */
-  never(id: string): boolean;
+  /** A match is on in the office: nobody is shown sitting, its players or anyone else. */
+  match: boolean;
+  /** Who plays in it. After it they stay standing until they have walked. */
+  playing(id: string): boolean;
   /** Less motion: no ease, seated or standing at once. */
   still: boolean;
 }
 
+/** People who played in a match and have not walked since: they are put back where they were, which may be a chair. */
+const played = new WeakSet<Player>();
+
 let last = 0;
 
 /** Works out who sits, and how everyone is drawn, for a frame at `now` (ms, a steady clock). Call it once a frame before drawing. */
-export function stepSeating(people: readonly Player[], world: World, now: number, { never, still }: SeatingOptions): void {
+export function stepSeating(people: readonly Player[], world: World, now: number, { match, playing, still }: SeatingOptions): void {
   const dt = Math.max(0, now - last);
   last = now;
   const resting: { id: string; rest: Rest }[] = [];
   for (const p of people) {
-    const rest = restStep(rests.get(p), { x: p.x, y: p.y, moving: p.moving || hopHeight(p.jumpAt, Date.now()) > 0 || never(p.id) }, now);
+    if (playing(p.id)) played.add(p);
+    else if (p.moving) played.delete(p);
+  }
+  const never = (p: Player) => match || played.has(p);
+  for (const p of people) {
+    const rest = restStep(rests.get(p), { x: p.x, y: p.y, moving: p.moving || hopHeight(p.jumpAt, Date.now()) > 0 || never(p) }, now);
     rests.set(p, rest);
     resting.push({ id: p.id, rest });
   }
@@ -179,7 +189,7 @@ export function stepSeating(people: readonly Player[], world: World, now: number
     const step = still ? 1 : dt / SIT_EASE_MS;
     const t = Math.min(1, Math.max(0, (progress.get(sit) ?? 0) + (seat ? step : -step)));
     progress.set(sit, t);
-    if (t === 0 && !seat || never(p.id)) {
+    if (t === 0 && !seat || never(p)) {
       p.sit = undefined;
       continue;
     }

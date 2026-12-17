@@ -2319,7 +2319,7 @@ const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function render(now: number) {
   const w = canvas.width, h = canvas.height;
   const people = [me, ...others.values()];
-  stepSeating(people, getWorld(), now, { never: (id) => arena.teamOf(id) !== null, still: lessMotion.matches });
+  stepSeating(people, getWorld(), now, { match: arena.match !== null, playing: (id) => arena.teamOf(id) !== null, still: lessMotion.matches });
   arena.prune();
   arenaHud.update(now);
   arenaBoard.update(now);

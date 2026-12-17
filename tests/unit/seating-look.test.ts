@@ -55,7 +55,7 @@ describe('the seated picture', () => {
 describe('sitting down and standing up', () => {
   const world = compileWorld(defaultLayout(), builtInCatalog());
   const chair = world.objects.find((o) => o.item.id === 'chair' && o.obj.rot === 2)!;
-  const opts = { never: () => false, still: false };
+  const opts = { match: false, playing: () => false, still: false };
   // Only what the module reads of a person.
   const person = (id = 'a'): Player => ({ id, x: chair.x + 0.3, y: chair.y + 0.6, a: 0, moving: false }) as Player;
 
@@ -96,13 +96,45 @@ describe('sitting down and standing up', () => {
     expect(p.sit).toBeUndefined();
   });
 
-  it('never seats a match player, and stands up someone who joins a match', () => {
+  const match = { ...opts, match: true, playing: (id: string) => id === 'a' };
+
+  it('seats nobody while a match is on: players and everyone else stand up at once, without the ease', () => {
     const p = person(), q = person('q');
-    for (const t of [20_000, 21_000, 22_000]) stepSeating([p, q], world, t, { ...opts, never: (id) => id === 'a' });
+    const other = world.objects.find((o) => o.item.id === 'chair' && o !== chair)!;
+    [q.x, q.y] = [other.x + 0.5, other.y + 0.5];
+    for (const t of [20_000, 21_000, 22_000]) stepSeating([p, q], world, t, opts);
+    expect([p.sit!.k, q.sit!.k]).toEqual([1, 1]);
+    stepSeating([p, q], world, 22_016, match);
+    expect([p.sit, q.sit]).toEqual([undefined, undefined]);
+    for (const t of [23_000, 24_000, 25_000]) stepSeating([p, q], world, t, match);
+    expect([p.sit, q.sit]).toEqual([undefined, undefined]);
+    expect([eyeDrop(p), eyeDrop(q)]).toEqual([0, 0]);
+  });
+
+  it('leaves a player standing after the match, back on their chair, until they have walked; everyone else sits again', () => {
+    const p = person(), q = person('q');
+    const other = world.objects.find((o) => o.item.id === 'chair' && o !== chair)!;
+    [q.x, q.y] = [other.x + 0.5, other.y + 0.5];
+    const home = { x: p.x, y: p.y };
+    [p.x, p.y] = [other.x + 3, other.y]; // away in the match
+    stepSeating([p, q], world, 40_000, match);
+    Object.assign(p, home); // put back
+    for (const t of [41_000, 42_000, 60_000]) stepSeating([p, q], world, t, opts);
     expect(p.sit).toBeUndefined();
     expect(q.sit!.k).toBe(1);
-    stepSeating([p, q], world, 22_016, { ...opts, never: () => true });
-    expect(q.sit).toBeUndefined();
+    p.moving = true;
+    stepSeating([p, q], world, 60_016, opts);
+    p.moving = false;
+    for (const t of [60_032, 61_000, 62_000]) stepSeating([p, q], world, t, opts);
+    expect(p.sit!.k).toBe(1);
+  });
+
+  it('keeps someone who left a running match standing too', () => {
+    const p = person();
+    stepSeating([p], world, 70_000, match);
+    for (const t of [71_000, 72_000]) stepSeating([p], world, t, { ...opts, match: true }); // left; the others play on
+    for (const t of [73_000, 74_000]) stepSeating([p], world, t, opts);
+    expect(p.sit).toBeUndefined();
   });
 
   it('stays seated through an office change that keeps the chair', () => {
