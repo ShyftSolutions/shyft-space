@@ -112,7 +112,7 @@ other than localhost the browser will not allow the camera, though chat and walk
   *Outfits* tab has 20+ whole-figure costumes grouped by season (snowman, Santa, scarecrow, zombie, leprechaun and
   more, all available all year), and **Back to my character** returns to the parts underneath. Members' characters
   are saved on the server and follow them to any device; guests' stay in their browser. Custom sheets are unchanged.
-- **Pets and plants.** Open **🐾 Pets** to adopt a pet (a cat, dog, rabbit or bird, in three colors, with a name) and
+- **Pets and plants.** Open **🐾 Pets** to adopt a pet (a cat, dog, rabbit or bird, in three colors, or four for cats, with a name) and
   to grow up to 3 plants (sunflower, tulip, cactus, fern) at your claimed desk. Your pet follows you around, and naps at
   your desk (or the pet corner near the entrance) while you're away, in a match or in a Jam Room. Anyone, guests included,
   can stand next to a pet or plant and press **X** (or click it) to **Pet**, **Feed**, **Play** or **Water**; everyone

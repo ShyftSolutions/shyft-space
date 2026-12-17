@@ -161,7 +161,7 @@ export function readCompanions(raw: unknown): Record<string, CompanionRecord> {
     if (!isUuid(id) || typeof r !== 'object' || r === null) continue;
     const rec: CompanionRecord = { ownerName: String(r.ownerName ?? 'Member').slice(0, 24) || 'Member', plants: [], lastSeen: time(r.lastSeen), away: [] };
     const p = r.pet as Partial<StoredPet> | undefined;
-    if (p && typeof p === 'object' && isPetKind(p.kind) && isPetColor(p.color)) {
+    if (p && typeof p === 'object' && isPetKind(p.kind) && isPetColor(p.kind, p.color)) {
       const care = readCare(p.lastCare);
       rec.pet = {
         kind: p.kind, color: p.color, name: cleanPetName(p.name, PET_KINDS[p.kind].name),
