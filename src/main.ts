@@ -76,6 +76,7 @@ import { Station } from './jam/station';
 import { PointingClient } from './pointing/client';
 import { PointingBoard, PointingCue } from './pointing/board';
 import { boardKey } from './pointing/keys';
+import { boardEscapeStep } from './pointing/cover';
 import { isGuestId } from './pointing/guest';
 import { DeskLookPanel } from './desk-look/panel';
 import { setSeason } from './surfaces';
@@ -190,6 +191,7 @@ const pointingBoard: PointingBoard = new PointingBoard($('pointingBoard'), point
   // What the board may cover: whichever of these it really sits on gets no key or Tab while it is open. The bar, the view switch, the small map,
   // the call panel and the notices are never under it (src/pointing/layout.ts), so they stay usable.
   covered: () => ['people', 'chat', 'keysCard', 'game', 'jamCard', 'pointingCue'].map((id) => $(id)),
+  raised: () => (chatOpen ? [chatBox] : []), // an opened chat lies over the board (src/style.css) and keeps its keys
   onOpenChange: (open) => {
     if (open) {
       keys.clear(); // held keys stop at once
@@ -486,8 +488,12 @@ window.addEventListener('keydown', (e) => {
     // While the board is open: Esc and P close it, M, C and V work as usual, and every other key is the board's (no walking, Tab moves focus inside it).
     const action = boardKey(e);
     if (action === 'close') {
-      // Esc closes the top-most thing first: a side panel (Status, Admin, Pets, Arena, Keys) sits above the board.
-      if (!e.repeat && !(e.key === 'Escape' && closeTopRightPanel())) pointingBoard.escape();
+      // Esc closes the top-most thing first: an opened chat, then a side panel (Status, Admin, Pets, Arena, Keys), both above the board.
+      if (!e.repeat) {
+        const step = e.key === 'Escape' ? boardEscapeStep({ chatOpen, sidePanel: hudPanels.sideOwner() !== null }) : 'board';
+        if (step === 'chat') closeChat();
+        else if (step !== 'panel' || !closeTopRightPanel()) pointingBoard.escape();
+      }
       e.preventDefault();
       return;
     }
@@ -1031,6 +1037,7 @@ function setChatOpen(open: boolean, by: 'button-key' | 'other' = 'other') {
     }
     chatLog.scrollTop = chatLog.scrollHeight; // the newest lines stay in view, closed (two lines) or open
     scheduleHudLayout(); // the bottom-left column's height is the notices' and the music card's floor
+    pointingBoard.coverChanged(); // an opened chat lies over an open board and takes keys; closed, the board covers it again
   }
   if (open) {
     keys.clear();
