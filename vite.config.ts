@@ -6,6 +6,7 @@ export default defineConfig({
       '/ws': { target: 'ws://localhost:3001', ws: true },
       '/sprites': 'http://localhost:3001',
       '/objects': 'http://localhost:3001',
+      '/quake': 'http://localhost:3001',
       '/api': 'http://localhost:3001',
     },
   },

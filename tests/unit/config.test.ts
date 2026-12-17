@@ -25,6 +25,7 @@ describe('server settings from the environment', () => {
     expect(config.port).toBe(3001);
     expect(config.dataDir).toBe(path.join(root, 'data'));
     expect(config.spritesDir).toBe(path.join(root, 'sprites'));
+    expect(config.quakeDir).toBe(path.join(root, 'quake'));
     expect(config.ice).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
     expect(config.hemisphere).toBe('north');
     expect(config.adminToken).toBeUndefined();
@@ -46,6 +47,12 @@ describe('server settings from the environment', () => {
     expect(ok({ PORT: '0' }).port).toBe(0);
     expect(ok({ PORT: '8080' }).port).toBe(8080);
     expect(ok({ PORT: '65535' }).port).toBe(65535);
+  });
+
+  it('resolves QUAKE_DIR; a folder that does not exist is no error, the game is optional', () => {
+    expect(ok({ QUAKE_DIR: '/no/such/quake' }).quakeDir).toBe('/no/such/quake');
+    expect(ok({ QUAKE_DIR: 'games/quake' }).quakeDir).toBe(path.resolve('games/quake'));
+    expect(ok({ QUAKE_DIR: '' }).quakeDir).toBe(path.join(root, 'quake'));
   });
 
   it('resolves DATA_DIR and SPRITES_DIR', () => {

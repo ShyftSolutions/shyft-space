@@ -17,6 +17,7 @@
     "items:template": "tsx tools/item-template.ts",
     "items:check": "tsx tools/item-check.ts",
     "finishes:sheet": "tsx tools/finishes-sheet.ts",
+    "quake:setup": "tsx tools/quake-setup.ts",
     "docker:smoke": "tsx tools/docker-smoke.ts",
     "backup": "node --import tsx server/backup.ts"
   },

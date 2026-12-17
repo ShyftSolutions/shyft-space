@@ -15,6 +15,11 @@ export interface SafetyHeaderOptions {
 
 const HSTS = 'max-age=15552000';
 
+/** The office's Content-Security-Policy, followed by the stricter rules a part of the office adds (server/quake.ts). */
+export function contentPolicy(frameAncestors: readonly string[], more: readonly string[] = []): string {
+  return [`frame-ancestors ${["'self'", ...frameAncestors].join(' ')}`, "base-uri 'self'", "object-src 'none'", ...more].join('; ');
+}
+
 /** The headers, by name. */
 export function safetyHeaders(opts: SafetyHeaderOptions): Record<string, string> {
   const headers: Record<string, string> = {
@@ -23,7 +28,7 @@ export function safetyHeaders(opts: SafetyHeaderOptions): Record<string, string>
     // no referrer at all the jam's video player refuses to play. A form posted to the office itself keeps its Origin.
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
-    'Content-Security-Policy': `frame-ancestors ${["'self'", ...opts.frameAncestors].join(' ')}; base-uri 'self'; object-src 'none'`,
+    'Content-Security-Policy': contentPolicy(opts.frameAncestors),
   };
   if (opts.publicUrl?.startsWith('https:')) headers['Strict-Transport-Security'] = HSTS;
   return headers;
