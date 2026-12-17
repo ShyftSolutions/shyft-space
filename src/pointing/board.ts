@@ -482,7 +482,8 @@ export class PointingBoard {
     this.choice = 'shown';
     this.animateNext = true;
     this.place();
-    if (this.mode !== 'alone') this.deps.share.focusCounterpart(true);
+    if (this.mode === 'alone') this.close(); // too little height for both: the board makes way, so Show always shows the share
+    else this.deps.share.focusCounterpart(true);
   }
 
   /** Hide on the docked stage: it folds back to the chip, and focus goes to the chip's Show. */
