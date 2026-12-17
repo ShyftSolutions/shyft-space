@@ -67,9 +67,14 @@ other than localhost the browser will not allow the camera, though chat and walk
   of three or more, or are in a private room with someone (turn it off in the Status menu). Nothing ever sets Away by
   itself. **Ctrl+U** (**⌘+U** on a Mac) toggles Do Not Disturb. People can still **ring** you (accept and you land
   next to them) or **wave**: use the buttons next to a name in the people list (click the chip at the top left to open it). They are told when you are away.
-  **Go to** in the same list walks you to that person (hold Shift to run; any move key or Esc stops you). It goes
+  **Go to** in the same list walks you to that person (a go-cart is put away first; any move key or Esc stops you). It goes
   round other meeting rooms and private desks, and stops at the door of the room or desk they are in: **Go in** then
   walks you in, and the server decides as usual (invited people only, locked desks). It works in both views.
+- **Go-carts.** Tap **Shift** (or hold it for a moment) and a go-cart in your shirt's colour appears under you; Shift again puts
+  it away. It is about twice as fast as walking, slides a little in fast turns, rolls out when you let go and bounces off walls.
+  Everyone sees you drive, in both views, with tyre marks and dust in a drift (neither with your system's *reduce motion* on). It is only for
+  show: meeting rooms, locked desks, calls, chat and pets work as on foot, and you are never shown on a chair while in one.
+  Shift with another key (`?`, Shift+Tab, a screenshot) leaves you on foot. Joining an Arena match puts the cart away.
 - **Notices while the tab is in the background.** When someone rings you, knocks at your private room or invites you to
   their desk, and this tab is behind another window or tab, you get a desktop notice and a short two-note chime, and the tab
   title shows what you missed (waves show in the title and the notice, without a chime). Clicking the notice brings you
@@ -127,7 +132,8 @@ other than localhost the browser will not allow the camera, though chat and walk
 |---|---|---|
 | Move | WASD / arrows | W/S forward/back, A/D strafe |
 | Look | n/a | mouse (click to lock): look around, up and down to about 60°; ←/→, Q/E turn |
-| Run | Shift | Shift |
+| Go-cart | Shift gets you in, Shift again puts it away (in a match, hold Shift to run) | the same |
+| Drive it | WASD / arrows give the direction | W gas, S brake and reverse; mouse, A/D, ←/→ or Q/E steer |
 | Jump | Space | Space |
 | Switch view | V (or the Map / First person switch) | V (or the switch) |
 | Move between the bar's buttons | Tab, Shift+Tab (Space or Enter presses the focused one) | Tab, Shift+Tab (not while the mouse is locked) |
@@ -733,6 +739,8 @@ carry it too).
 - `src/media.ts`: calls, one direct WebRTC connection per linked person, with per-person volume; a call that does not connect is rebuilt by itself, a few times (rules in `src/call-retry.ts`).
 - `src/art.ts`, `src/palette.ts`: built-in pixel art, 32 pixels per tile and per character, is generated in code with one shared
   palette; custom characters come from sheets. `src/scale.ts` keeps zoom to whole device pixels so the art stays crisp.
+- `shared/cart.ts`, `src/cart-drive.ts`, `src/cart.ts`: go-carts. How one drives (pure, in small steps that each ask the walls and doors),
+  when Shift summons yours, and how they look. The server only passes on who sits in one; its move checks are the same as on foot.
 - `src/render2d.ts`, `src/render3d.ts`: the two views. They share one avatar interface. First person draws furniture as solid
   boxes (`src/mesh3d.ts`) into a per-pixel depth buffer, so furniture and people hide each other correctly.
 - `src/builder/`: build mode (draft, tools, undo, panel). `src/studio/`: the furniture studio (model, previews, panel, helper).

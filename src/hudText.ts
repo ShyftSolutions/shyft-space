@@ -145,7 +145,7 @@ export function keysCardRows(view: '2d' | '3d', inMatch: boolean): KeyRow[] {
   return [
     { keys: ['WASD', 'Arrows'], what: 'Move' },
     ...(view === '3d' ? [{ keys: ['Mouse'], what: 'Look around' }, { keys: ['←', '→'], what: 'Turn' }] : []),
-    { keys: ['Shift'], what: 'Run' },
+    { keys: ['Shift'], what: 'Go-cart: get in, or put it away' },
     { keys: ['Space'], what: 'Jump' },
     { keys: ['V'], what: view === '2d' ? 'First person' : 'Map' },
     ...(view === '2d' ? [{ keys: ['+', '-'], what: 'Zoom' }] : []),
