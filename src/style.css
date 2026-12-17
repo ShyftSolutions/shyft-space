@@ -1050,6 +1050,7 @@ body.building #pointingCue { display: none; }
 #pointingBoard.pbNarrow .pbPeopleList { flex-direction: row; gap: 8px; }
 #pointingBoard.pbNarrow .pbPerson { flex: none; width: 168px; }
 #pointingBoard.pbNarrow .pbQueue { width: auto; }
+#pointingBoard.pbNarrow .pbCol { flex-basis: 160px; min-width: 160px; } /* two whole columns beside the queue at 640 px, the width next to a share */
 #pointingBoard .pbColumns { flex: 1; min-width: 0; overflow: auto; }
 #pointingBoard .pbStrip { display: flex; align-items: stretch; width: max-content; min-width: 100%; min-height: 100%; }
 #pointingBoard .pbCol { flex: 1 1 190px; min-width: 190px; max-width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
@@ -1195,12 +1196,12 @@ body.building #pointingCue { display: none; }
 #pointingBoard .pbCopyNote { font-size: 13px; color: var(--muted); }
 #pointingBoard .pbResEmpty, #pointingBoard .pbResNote { margin: 0; font-size: 13px; color: var(--muted); }
 /* A row per column: a fixed cell on the left (label, points, count), the tickets on the right, one to a line. */
-#pointingBoard .pbResCol { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px 16px; align-items: start; padding: 12px 0 0; border-top: 1px solid var(--line); }
+#pointingBoard .pbResCol { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px 16px; align-items: start; padding: 12px 0 0; border-top: 1px solid var(--line); }
 #pointingBoard .pbResColHead { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; min-width: 0; }
 #pointingBoard .pbResColName { margin: 0; font: 800 22px/1.1 var(--font); overflow-wrap: anywhere; }
 #pointingBoard .pbResColHead .pbColCount { font-size: 13px; }
 #pointingBoard .pbResPts { font-size: 14px; color: var(--accent-soft); }
-#pointingBoard .pbResPoints { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent-soft); }
+#pointingBoard .pbResPoints { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 #pointingBoard .pbResPoints input { width: 6ch; }
 #pointingBoard .pbResHead { margin: 0; font: 800 14px/1.3 var(--font); color: var(--muted); }
 #pointingBoard .pbResTickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 14px; }
