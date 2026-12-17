@@ -22,12 +22,13 @@ import { MeshTransport, shareScreen, shouldShowDeviceLine, type DeviceLineShown 
 import { InkStore } from './inkModel';
 import { ShareStage, shareFullControl, stagePlan, type StageItem } from './shareStage';
 import {
-  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
+  areaLabel, areaOccupants, blocked, closeDeskCard, refreshDeskCard, deskOwnerName, deskOwners, myDeskId, deskTitle, showDeskCue, notice, senderLeft, dropNotice, dropRings, deskCardOpen, deskMarkers, deskTags, facedDesk, initOfficeUi, onNotify,
   isPeopleOpen, onSprites, onWelcome, openDeskCard, predictEntry, setAdminState, setBuilding, setOffice, setPeopleOpen, setPlaceChip, showDeskHint, updateArea, walkToMyDesk,
   noticeShown, officeSnapshot, onOfficeChange,
 } from './office-ui';
 import { initReach } from './reach';
 import { initReachUi, offerCard } from './reach-ui';
+import { SpeakingReport } from './speaking-report';
 import { WalkTo, turnToward, turnsView, type WalkCancel, type WalkEndReason } from './walk-to';
 import { Net } from './net';
 import { createStatusDevices } from './status-devices';
@@ -871,6 +872,11 @@ function toggleBuild() {
     notice('Not during a match', { key: 'arena-build', ttlMs: 2000 });
     return;
   }
+  // The board is not closed for the person: a ticket or an import may be open in it.
+  if (!builder.active && pointingBoard.isOpen) {
+    notice('Close the Pointing board first', { key: 'hud-hold', ttlMs: 3000 });
+    return;
+  }
   if (!builder.active && !hudPanels.canOpen('builder')) return; // Customize desk is open: it says so
   keys.clear();
   pitch = 0;
@@ -1113,28 +1119,15 @@ function setMyStatus(status: PlayerStatus, opts: { byMe?: boolean } = {}) {
   refreshStatusUi();
   lastPeopleKey = ''; // redraw the list with the new dot
   renderPeople();
+  refreshShare(); // the Share screen button greys (or comes back) with the status
 }
 
-let speakingSent = false;
-let speakingWanted = false;
-let speakingAt = 0;
-let speakingTimer = 0;
-
-/** Tells the server when we start or stop talking, at most once a second. */
-function flushSpeaking() {
-  if (speakingWanted === speakingSent) return;
-  const wait = 1000 - (performance.now() - speakingAt);
-  if (wait > 0) {
-    speakingTimer ||= window.setTimeout(() => {
-      speakingTimer = 0;
-      flushSpeaking();
-    }, wait);
-    return;
-  }
-  speakingSent = speakingWanted;
-  speakingAt = performance.now();
-  net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking: speakingSent });
-}
+const speakingReport = new SpeakingReport({
+  send: (speaking) => net.send({ t: 'media', mic: me.mic, cam: me.cam, speaking }),
+  now: () => performance.now(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
 
 /** Flips the wanted state right away, then applies changes one at a time so quick toggles never act on stale state. */
 function toggleDevice(which: 'mic' | 'cam') {
@@ -1364,6 +1357,7 @@ const SHARE_ENDED: Record<string, string> = {
   dnd: 'Screen sharing stopped: Do Not Disturb is on.',
   full: '3 people are already sharing here.',
   arena: 'Screen sharing is closed during a match.',
+  status: "Screen sharing stopped because you're away.",
 };
 
 /** The Share screen button, the banner and the viewers' stage, as of now. */
@@ -1378,6 +1372,7 @@ function refreshShare() {
       atDeskOrRoom: !!deskView || !!roomView,
       shares: shares.length,
       inMatch: arena.inMatch(),
+      statusOff: devicesOff(me.status) ? (me.status.kind === 'dnd' ? 'dnd' : 'away') : null,
     });
     if (why) control = { unavailable: why };
   }
@@ -1500,6 +1495,7 @@ function onMessage(msg: ServerMsg) {
           setMyStatus(mine);
           if (mine.kind !== 'available' || mine.text) net.send({ t: 'status', ...mine, resume: true });
           net.send({ t: 'statusPrefs', autoMeeting: statusPrefs().autoMeeting });
+          speakingReport.reconnected(me.mic);
           if (me.mic || me.cam) net.send({ t: 'media', mic: me.mic, cam: me.cam });
         },
         rest: () => {
@@ -1511,6 +1507,7 @@ function onMessage(msg: ServerMsg) {
           onWelcome();
           applyBar(true); // your rights are known now: Build and Admin show for those who have them
           showKeysCardFirstTime();
+          dropRings();
           others.clear();
           for (const p of msg.players) {
             others.set(p.id, toPlayer(p));
@@ -2108,6 +2105,9 @@ function onWalkEnded(reason: WalkEndReason, moved: boolean) {
     case 'left':
       notice(`${name} left`, { key: 'walk', ttlMs: 3000 });
       break;
+    case 'gone':
+      // The list was cleared by a lost connection: "Connection lost" already says it, and they did not leave.
+      break;
     case 'stuck':
       notice(`Can't get through to ${name}`, { key: 'walk', ttlMs: 4000 });
       break;
@@ -2504,8 +2504,7 @@ async function start() {
   $('callPanel').addEventListener('pointerdown', () => document.exitPointerLock());
   media.onDeviceLost = onDeviceLost;
   media.onSpeaking = (speaking) => {
-    speakingWanted = speaking;
-    flushSpeaking();
+    speakingReport.want(speaking);
   };
   initStatus({
     send: (m) => net.send(m), current: () => me.status, apply: setMyStatus, statusOf: (id) => others.get(id)?.status,
