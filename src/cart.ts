@@ -255,13 +255,13 @@ export function cartPicture(p: Player, dir: Dir): Picture {
 // You sit low in the cart and look over its nose. Rows below are rows of a 180-row picture (at the usual height one picture row is
 // one art pixel): the nose from row 112 to the dash at 136, the front wheels beside it, the bodywork rim from row 140 at the
 // screen's own corners, the steering wheel at row 146. Everything is anchored to the middle or to a corner of the screen, so any
-// width works, and a dark fill under row 140 makes sure no floor ever shows there.
+// width works, and a dark fill under row 140 makes sure no floor ever shows there. The cockpit never moves with the mouse (the
+// view's up and down is limited in a cart instead, see src/look.ts); only a tremble of one row and a lean of three columns do.
 
-/** Picture row where the cockpit's texture starts at rest (its first art row). */
+/** Picture row where the cockpit's texture starts (its first art row); it reaches the bottom of the picture, row 180. */
 const TOP_ROW = 108;
-/** How many of the cockpit's rows show when you look straight ahead (rows 108 to 180); the rest is for looking down. */
 const COCKPIT_ROWS = 72;
-const COCKPIT_H = 92;
+const COCKPIT_H = COCKPIT_ROWS;
 /** The middle piece (nose and dash) is this wide, in art pixels; the middle of the screen is its column `MID`. */
 const COCKPIT_W = 260;
 const MID = COCKPIT_W / 2;
@@ -269,7 +269,7 @@ const MID = COCKPIT_W / 2;
 const STEER_STEPS = 8;
 const STEER_MAX = 1.1;
 const WHEEL_W = 260;
-const WHEEL_H = 80;
+const WHEEL_H = 62;
 /** The steering wheel's picture starts at this picture row (its centre is at row 146). */
 const WHEEL_ROW = 124;
 const WHEEL_CY = 146 - WHEEL_ROW;
@@ -277,7 +277,7 @@ const WHEEL_CY = 146 - WHEEL_ROW;
 const RIM_W = 88;
 const RIM_OVER = 4;
 const RIM_ROW = 128;
-const RIM_H = COCKPIT_H + TOP_ROW - RIM_ROW;
+const RIM_H = TOP_ROW + COCKPIT_H - RIM_ROW;
 /** Front wheel pictures: 5 turns, centred this far from the middle. */
 const FW_W = 26;
 const FW_H = 26;
@@ -299,7 +299,9 @@ export const TREMBLE_SPEED = 3;
 const DASH = pack(rgb('#24242d'));
 const DASH_MID = pack(rgb('#33343f'));
 const DASH_LIGHT = pack(rgb('#4d4f60'));
+const DASH_EDGE = pack(rgb('#8c90a8'));
 const DASH_HEX = '#24242d';
+const SHADOW = pack(rgb('#1b1b23'));
 const STRIPE_EDGE = pack(rgb('#c4c6d0'));
 const NEEDLE = pack(rgb('#ff5a4d'));
 const RUBBER = pack(rgb('#17161c'));
@@ -308,23 +310,54 @@ const RUBBER_LIGHT = pack(rgb('#8b8ea5'));
 
 const near = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** The front of the cart as its driver sees it: the nose in perspective with its stripe and bumper, the arms for the wheels and the dash. Pure. */
+interface CockpitPaint extends Paint { mid: number; deep: number; sleeve: number; sleeveLight: number; sleeveDark: number; cuff: number }
+/** The shirt's colour as paint, kept readable: a very dark shirt is lifted a little and a very light one toned down, so the shades and the outline still show. */
+function cockpitPaint(shirt: string, skin: string): CockpitPaint {
+  let c = rgb(HEX.test(shirt) ? shirt : '#e5484d');
+  const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  if (lum < 0.26) c = mix(c, [255, 255, 255], (0.26 - lum) / (1 - lum));
+  else if (lum > 0.72) c = mix(c, [0, 0, 0], 1 - 0.72 / lum);
+  const light = mix(c, [255, 255, 255], 0.4), dark = mix(c, [0, 0, 0], 0.35);
+  const grey = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]), sleeve = mix(mix(c, [grey, grey, grey], 0.45), [0, 0, 0], 0.4);
+  return {
+    main: pack(c), light: pack(light), dark: pack(dark), mid: pack(mix(c, dark, 0.5)), deep: pack(mix(dark, [0, 0, 0], 0.4)),
+    skin: paintOf('#000000', skin).skin,
+    sleeve: pack(sleeve), sleeveLight: pack(mix(sleeve, [255, 255, 255], 0.3)), sleeveDark: pack(mix(sleeve, [0, 0, 0], 0.35)), cuff: pack(mix(sleeve, [255, 255, 255], 0.65)),
+  };
+}
+
+/** A "7", 3 x 5, for the number plate. */
+const SEVEN = ['###', '..#', '.#.', '.#.', '.#.'];
+
+/** The front of the cart as its driver sees it: the curved nose with its stripe, panel line and number plate, the bumper, the arms for the wheels and the dash. Pure. */
 export function cockpitTexture(shirt: string): Texture {
-  const c = paintOf(shirt, ''), p = new Pixels(COCKPIT_W, COCKPIT_H), y0 = (row: number) => row - TOP_ROW;
+  const c = cockpitPaint(shirt, ''), p = new Pixels(COCKPIT_W, COCKPIT_H), y0 = (row: number) => row - TOP_ROW;
   for (const side of [-1, 1]) p.line(METAL_DARK, MID + side * 54, y0(124), MID + side * 36, y0(128), 2); // the arms that carry the wheels
-  for (let row = 112; row <= 142; row++) { // the nose: narrow at the tip, wide at the dash, sides a little curved
-    const t = (row - 112) / 24, half = 14 + 56 * t ** 1.25, flank = Math.max(2, Math.round(half * 0.3));
-    const x0 = Math.round(MID - half), w = Math.round(half * 2), y = y0(row);
-    p.rect(c.main, x0, y, w, 1);
-    p.rect(c.dark, x0, y, flank, 1);
-    p.rect(c.dark, x0 + w - flank, y, flank, 1);
-    p.dot(c.light, x0 + flank, y); // where the flank turns into the top
-    p.dot(c.light, x0 + Math.round(half * 0.58), y);
-    if (row < 115) p.rect(c.light, x0 + 2, y, w - 4, 1); // the lit top edge
-    const stripe = Math.max(1, Math.round(half * 0.13));
-    p.rect(WHITE, MID - stripe, y, stripe * 2, 1);
-    p.dot(STRIPE_EDGE, MID + stripe, y);
+  for (let row = 112; row <= 142; row++) { // the nose: narrow at the tip, wide at the dash, sides curved
+    const t = (row - 112) / 24, half = 14 + 56 * (1 - (1 - Math.min(1, t)) ** 1.35) + Math.max(0, t - 1) * 50, y = y0(row);
+    const x0 = Math.round(MID - half), x1 = Math.round(MID + half), stripe = Math.max(1, Math.round(half * 0.13));
+    for (let x = x0; x < x1; x++) {
+      const f = Math.abs(x + 0.5 - MID) / half, d = Math.abs(x + 0.5 - MID);
+      let col: number;
+      if (d < stripe) col = WHITE;
+      else if (d < stripe + 1) col = STRIPE_EDGE;
+      else if (f < 0.34 + stripe / half * 0.2 && d < stripe + 3) col = c.light; // the bright ridge beside the stripe
+      else if (f < 0.5) col = c.main;
+      else if (f < 0.74) col = c.mid;
+      else col = c.dark;
+      if (row < 115 && f < 0.85) col = col === c.dark ? c.mid : c.light; // the lit top edge at the tip
+      if (Math.abs(f - 0.5) < 0.03 && (x + row) % 2 === 0) col = col === c.main ? c.mid : col; // soft border between shades
+      if (Math.abs(f - 0.74) < 0.03 && (x + row) % 2 === 0) col = col === c.mid ? c.dark : col;
+      p.dot(col, x, y);
+    }
   }
+  for (let x = 0; x < COCKPIT_W; x++) { // a panel line across the nose, bending back toward the sides
+    const d = Math.abs(x + 0.5 - MID), t = (126 - 112) / 24, half = 14 + 56 * (1 - (1 - t) ** 1.35);
+    if (d < half - 1) p.dot(c.deep, x, y0(Math.round(126 + 2.5 * (d / half) ** 2)));
+  }
+  p.oval(INK, MID, y0(120), 6.5, 6.5); // the round number plate with its 7
+  p.oval(WHITE, MID, y0(120), 5.5, 5.5);
+  SEVEN.forEach((line, j) => [...line].forEach((ch, i) => { if (ch === '#') p.dot(INK, MID - 1 + i, y0(118) + j); }));
   p.rect(HUB, MID - 16, y0(110), 32, 1); // the bumper at the tip
   p.rect(METAL, MID - 16, y0(111), 32, 2);
   p.rect(METAL_DARK, MID - 16, y0(113), 32, 1);
@@ -332,9 +365,8 @@ export function cockpitTexture(shirt: string): Texture {
   const dash = new Pixels(COCKPIT_W, COCKPIT_H);
   for (let row = 136; row < TOP_ROW + COCKPIT_H; row++) { // the dash: a dark panel, shoulders widening beneath the rims
     const half = 74 + Math.max(0, row - 137) * 4, x0 = Math.max(0, MID - half), y = y0(row);
-    dash.rect(row === 136 ? DASH_LIGHT : row > 137 && row < 141 ? DASH_MID : DASH, x0, y, Math.min(COCKPIT_W, MID + half) - x0, 1);
+    dash.rect(row === 136 ? DASH_EDGE : row === 137 ? DASH_LIGHT : row < 141 ? DASH_MID : DASH, x0, y, Math.min(COCKPIT_W, MID + half) - x0, 1);
   }
-  dash.rect(DASH_LIGHT, MID - 70, y0(137), 140, 1);
   p.over(dash.outlined(), 0, 0);
   const gx = MID + GAUGE_X, gy = y0(GAUGE_Y); // the speed gauge: a pale face with ticks in a dark bezel
   p.oval(RUBBER, gx, gy, GAUGE_R + 1.5, GAUGE_R + 1.5);
@@ -365,53 +397,98 @@ export function needleTexture(speed: number, top = CART_TOP_SPEED): Texture {
 /** The picture a needle for `speed` is drawn from: one of `NEEDLES`. */
 export const needleStep = (speed: number) => Math.round(near(speed / CART_TOP_SPEED, 0, 1) * (NEEDLES - 1));
 
-/** A front wheel, small and far away; `turn` -2 to 2 (negative: to the left) narrows its tread and shows its side. Pure. */
+/**
+ * A front wheel, small and far away, as a tyre seen from behind: rounded shoulders, a lighter band along the top, darker sides and
+ * tread grooves that bend with the curve. `turn` -2 to 2 (negative: to the left) narrows the tread and shows the side, with rim and hub. Pure.
+ */
 export function frontWheelTexture(turn: number): Texture {
-  const p = new Pixels(FW_W, FW_H), n = Math.round(near(turn, -FRONT_TURNS, FRONT_TURNS)), k = Math.abs(n);
-  const tread = 20 - k * 3, x0 = Math.round((FW_W - tread - k * 3) / 2) + (n > 0 ? k * 3 : 0), y0 = 1, h = 22;
-  // the side you see is the one the wheel turns away from: the left one when it points right
-  const faceX = n > 0 ? x0 - k * 3 : x0 + tread;
-  const tx = x0 + (n > 0 ? 0 : 0);
-  p.block(RUBBER_MID, tx, y0, tread, h);
-  p.rect(RUBBER_LIGHT, tx + 1, y0, tread - 2, 1); // the top, lit
-  for (let y = y0 + 3; y < y0 + h - 1; y += 4) p.rect(RUBBER, tx + 1, y, tread - 2, 1); // the grooves
-  p.rect(RUBBER, tx, y0 + h - 2, tread, 2);
-  if (k) {
-    p.rect(RUBBER, faceX, y0 + 1, k * 3, h - 2); // the side
-    p.rect(RUBBER_MID, faceX + (n > 0 ? 0 : 1), y0 + 2, Math.max(1, k * 3 - 1), h - 4);
-    p.rect(METAL, faceX + (n > 0 ? k : 1), y0 + 8, Math.max(1, k * 3 - 2), 6); // the hub cap
-    p.rect(METAL_DARK, faceX + (n > 0 ? k : 1), y0 + 12, Math.max(1, k * 3 - 2), 2);
-  }
-  p.outlined();
-  return { w: p.w, h: p.h, data: p.data };
-}
-
-/** One bodywork rim, as the left one when `right` is false: rolled edge, lit top surface, darker wall, coming up from the screen's corner. Pure. */
-export function rimTexture(shirt: string, right = false): Texture {
-  const c = paintOf(shirt, ''), p = new Pixels(RIM_W, RIM_H, right), span = RIM_W - RIM_OVER - 2;
-  for (let x = 0; x < RIM_W - 1; x++) {
-    const u = near((x - RIM_OVER) / span, 0, 1);
-    const shoulder = Math.max(0, x - (RIM_W - 9)); // the inner end rounds off toward the dash
-    const edge = Math.round(140 - 8 * u ** 2.6 + shoulder * shoulder * 0.12) - RIM_ROW; // row 140 at the corner, up to the dash
-    const bottom = RIM_H;
-    for (let y = edge; y < bottom; y++) {
-      const d = y - edge;
-      p.dot(d < 2 ? c.light : d < 14 ? c.main : c.dark, x, y);
+  const p = new Pixels(FW_W, FW_H), n = Math.round(near(turn, -FRONT_TURNS, FRONT_TURNS)), k = Math.abs(n), face = k * 3;
+  const tread = 20 - k * 3, x0 = Math.round((FW_W - tread - face) / 2) + (n > 0 ? face : 0), y0 = 1, h = 22;
+  const tyre = (ox: number, w: number, side: 'none' | 'l' | 'r') => {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const cx = x < 5 ? 5 - x : x >= w - 5 ? x - (w - 6) : 0, cy = y < 5 ? 5 - y : y >= h - 2 ? y - (h - 3) : 0;
+        const r = y < 5 ? 5 : 2;
+        if (cx > 0 && cy > 0 && (cx - 0.5) ** 2 + (cy - 0.5) ** 2 > r * r * 0.9) continue; // rounded shoulders
+        const edge = Math.min(x, w - 1 - x);
+        const bend = Math.round(((x + 0.5 - w / 2) / (w / 2)) ** 2 * 2.5); // the grooves bend down toward the sides
+        let col = edge < 3 && side === 'none' || (side === 'l' && x < 2) || (side === 'r' && x >= w - 2) ? RUBBER : RUBBER_MID;
+        if (y < 3 + Math.round(bend / 2)) col = RUBBER_LIGHT;
+        else if ((y - 3 - bend) % 4 === 0) col = RUBBER;
+        if (y >= h - 3) col = RUBBER;
+        p.dot(col, ox + x, y0 + y);
+      }
     }
-    p.dot(c.dark, x, edge + 14); // the crease under the lit surface
-    if (x > RIM_W - 3) for (let y = edge; y < bottom; y++) p.dot(c.dark, x, y); // the inner seam
+  };
+  tyre(x0, tread, k ? (n > 0 ? 'l' : 'r') : 'none');
+  if (k) { // the side you see, the one the wheel turns away from: dark rubber with a rim and a hub
+    const fx = n > 0 ? x0 - face : x0 + tread;
+    for (let y = 1; y < h - 1; y++) for (let x = 0; x < face; x++) p.dot(y < 3 ? RUBBER_MID : RUBBER, fx + x, y0 + y);
+    p.oval(METAL, fx + face / 2, y0 + 11, Math.max(1.5, face / 2 - 0.3), 6);
+    p.oval(METAL_DARK, fx + face / 2, y0 + 11.5, Math.max(1, face / 2 - 1), 4.5);
+    p.dot(HUB, fx + face / 2 - 0.5, y0 + 10);
+    p.dot(HUB, fx + face / 2 - 0.5, y0 + 11);
   }
   p.outlined();
   return { w: p.w, h: p.h, data: p.data };
 }
 
-/** The steering wheel, seen at a slant, with both hands on it and the sleeves coming from the lower corners; turned by `angle` (radians, clockwise). Pure. */
+/**
+ * One bodywork rim, as the left one when `right` is false: a light rolled edge, a white stripe along it, four shades going down with a
+ * little dithering at the borders, a panel line, two bolts. Comes up from the screen's corner. Pure.
+ */
+export function rimTexture(shirt: string, right = false): Texture {
+  const c = cockpitPaint(shirt, ''), p = new Pixels(RIM_W, RIM_H, right), span = RIM_W - RIM_OVER - 2;
+  const edgeAt = (x: number) => {
+    const u = near((x - RIM_OVER) / span, 0, 1), shoulder = Math.max(0, x - (RIM_W - 9)); // the inner end rounds off toward the dash
+    return Math.round(140 - 8 * u ** 2.6 + shoulder * shoulder * 0.12) - RIM_ROW;
+  };
+  for (let x = 0; x < RIM_W - 1; x++) {
+    const edge = edgeAt(x);
+    for (let y = edge; y < RIM_H; y++) {
+      const d = y - edge, dither = (x + y) % 2 === 0;
+      let col: number;
+      if (d < 2) col = c.light; // the rolled edge
+      else if (d < 9) col = d >= 8 && dither ? c.mid : c.main;
+      else if (d < 17) col = d <= 9 && dither ? c.main : d >= 16 && dither ? c.dark : c.mid;
+      else col = d <= 17 && dither ? c.mid : c.dark;
+      if (d === 4 || d === 5) col = d === 4 ? WHITE : STRIPE_EDGE; // the stripe follows the edge
+      if (d === 13 && x > 8 && x < RIM_W - 12) col = c.deep; // the panel line
+      p.dot(col, x, y);
+    }
+    if (x > RIM_W - 3) for (let y = edge; y < RIM_H; y++) p.dot(c.dark, x, y); // the inner seam
+  }
+  for (const bx of [RIM_OVER + 14, RIM_OVER + 52]) { // two bolts below the stripe
+    const y = edgeAt(bx) + 9;
+    p.rect(METAL, bx, y, 2, 2);
+    p.dot(HUB, bx, y);
+    p.dot(c.deep, bx + 1, y + 2);
+  }
+  p.outlined();
+  return { w: p.w, h: p.h, data: p.data };
+}
+
+/**
+ * The steering wheel, seen at a slant, with both hands on it and the sleeves coming from the lower corners, turned by `angle`
+ * (radians, clockwise); the dash gets a soft shadow of it. Pure.
+ */
 export function steeringTexture(angle: number, shirt: string, skin: string): Texture {
-  const c = paintOf(shirt, skin), p = new Pixels(WHEEL_W, WHEEL_H), cx = WHEEL_W / 2, cy = WHEEL_CY, rx = 34, ry = 20, t = 4;
+  const c = cockpitPaint(shirt, skin), p = new Pixels(WHEEL_W, WHEEL_H), cx = WHEEL_W / 2, cy = WHEEL_CY, rx = 34, ry = 20, t = 4;
   const at = (a: number, d = 1) => [cx + Math.cos(a + angle) * rx * d, cy + Math.sin(a + angle) * ry * d] as const;
-  const column = new Pixels(WHEEL_W, WHEEL_H);
-  column.line(RUBBER, cx - 2, cy, cx - 2, cy + 22, 5);
-  p.over(column, 0, 0);
+  const dashRow = 138 - WHEEL_ROW; // the shadow falls on the dash only
+  const sh = new Pixels(WHEEL_W, WHEEL_H); // the shadow on the dash, under everything else
+  const shade = (col: number, ox: number, oy: number, ex: number, ey: number) => {
+    for (let y = Math.max(dashRow, Math.floor(oy - ey)); y <= oy + ey; y++) for (let x = Math.floor(ox - ex); x <= ox + ex; x++) {
+      if (((x + 0.5 - ox) / ex) ** 2 + ((y + 0.5 - oy) / ey) ** 2 <= 1) sh.dot(col, x, y);
+    }
+  };
+  shade(SHADOW, cx, cy + 7, rx + 3, ry + 1);
+  const hands = [-1, 1].map((side) => {
+    const a = (side < 0 ? Math.PI + 0.12 : -0.12) + angle * 0.3; // hands shuffle: they stay near nine and three while the wheel turns
+    return [side, cx + Math.cos(a) * rx, cy + Math.sin(a) * ry] as const;
+  });
+  for (const [, x, y] of hands) shade(SHADOW, x + 1, y + 8, 8, 6);
+  p.line(RUBBER, cx - 2, cy, cx - 2, cy + 22, 5); // the column
   for (const a of [Math.PI, 0, Math.PI / 2]) { // three spokes
     const [x, y] = at(a, 0.82);
     p.line(RUBBER_MID, cx, cy, x, y, 3);
@@ -432,22 +509,24 @@ export function steeringTexture(angle: number, shirt: string, skin: string): Tex
   p.oval(c.light, cx, cy - 1.5, 4, 2.2);
   p.outlined();
   const arms = new Pixels(WHEEL_W, WHEEL_H), skinDark = pack(mix(rgb(HEX.test(skin) ? skin : '#e8b48c'), [0, 0, 0], 0.3));
-  for (const side of [-1, 1]) {
-    const a = (side < 0 ? Math.PI + 0.12 : -0.12) + angle * 0.3; // hands shuffle: they stay near nine and three while the wheel turns
-    const x = cx + Math.cos(a) * rx, y = cy + Math.sin(a) * ry;
-    const ex = cx + side * (WHEEL_W / 2), ey = cy + 56; // the sleeve runs on, down and out, to the corner of the screen
-    arms.line(c.dark, x, y + 3, ex, ey, 12);
-    arms.line(c.main, x, y + 1, ex, ey - 2, 9);
-    arms.line(c.light, x - side * 2, y - 1, ex, ey - 5, 2);
-    arms.oval(c.main, x, y + 4, 8, 6); // the cuff
+  for (const [side, x, y] of hands) {
+    const ex = cx + side * 200, ey = cy + 78; // the sleeve runs on, down and out, past the corner of the screen
+    const len = Math.hypot(ex - x, ey - y), ux = (ex - x) / len, uy = (ey - y) / len, px = -uy, py = ux;
+    arms.line(c.sleeveDark, x, y + 3, ex, ey, 12);
+    arms.line(c.sleeve, x, y + 1, ex, ey - 2, 9);
+    arms.line(c.sleeveLight, x - side * 2, y - 1, ex, ey - 5, 2);
+    const fold = [x + ux * 24, y + uy * 24]; // one fold across the sleeve
+    arms.line(c.sleeveDark, fold[0] - px * 4, fold[1] - py * 4, fold[0] + px * 4, fold[1] + py * 4 - 1, 2);
+    const cuff = [x + ux * 7, y + uy * 7 + 3]; // the cuff at the wrist
+    arms.line(c.cuff, cuff[0] - px * 5.5, cuff[1] - py * 5.5, cuff[0] + px * 5.5, cuff[1] + py * 5.5, 3);
     const hx = Math.round(x), hy = Math.round(y - 3);
     arms.oval(c.skin, hx, hy, 6, 5); // the fist round the rim
-    for (let f = 0; f < 4; f++) arms.rect(skinDark, hx - 4 + f * 2.2, hy + 1 + (f % 2) * 0, 1, 4); // the fingers
+    for (let f = 0; f < 4; f++) arms.rect(skinDark, hx - 4 + f * 2.2, hy + 1, 1, 4); // the fingers
     arms.oval(c.skin, hx - side * 4, hy - 4, 2.6, 2.2); // the thumb, over the top
     arms.dot(skinDark, hx - side * 4, hy - 2);
   }
-  p.over(arms.outlined(), 0, 0);
-  return { w: p.w, h: p.h, data: p.data };
+  const out = new Pixels(WHEEL_W, WHEEL_H).over(sh, 0, 0).over(p, 0, 0).over(arms.outlined(), 0, 0);
+  return { w: out.w, h: out.h, data: out.data };
 }
 
 const cockpits = new Map<string, HTMLCanvasElement>();
@@ -460,13 +539,9 @@ function cockpitPart(key: string, make: () => Texture): HTMLCanvasElement {
   return c;
 }
 
-/** The cockpit lowers by at most this many picture rows (of 180) when you look up, so it never leaves the view. */
-const COCKPIT_DROP_MAX = 4;
-
-/** Where the cockpit's top edge is (px) in a picture `h` high; `look` is how far the horizon is below the middle (positive: looking up). Pure. */
-export function cockpitTop(h: number, look: number): number {
-  const size = h / 180;
-  return Math.round(h - COCKPIT_ROWS * size + Math.max(-(COCKPIT_H - COCKPIT_ROWS) * size, Math.min(COCKPIT_DROP_MAX * size, look)));
+/** Where the cockpit's top edge is (px) in a picture `h` high: always the same, whatever way you look. Pure. */
+export function cockpitTop(h: number): number {
+  return Math.round(h - COCKPIT_ROWS * (h / 180));
 }
 
 /** One piece of the cockpit: what to draw (`key` names it) and where, in picture pixels. */
@@ -475,14 +550,15 @@ export interface CockpitView { shirt: string; skin: string; steer: number; speed
 
 /**
  * The cockpit for a picture `w` x `h`: a dark fill from row 140 down (so no floor shows there, whatever the width) and the pieces in
- * drawing order. At speed it trembles by at most one row and leans up to three columns against the turn; `still` has neither. Pure.
+ * drawing order. At speed it trembles by at most one row and leans up to three columns toward the turn (so you lean against it);
+ * `still` has neither. It never moves with the mouse. Pure.
  */
-export function cockpitParts(w: number, h: number, look: number, v: CockpitView): { fill: { x: number; y: number; w: number; h: number }; parts: CockpitPart[] } {
+export function cockpitParts(w: number, h: number, v: CockpitView): { fill: { x: number; y: number; w: number; h: number }; parts: CockpitPart[] } {
   const size = h / 180, { shirt, skin } = v;
   const fast = !v.still && v.speed > TREMBLE_SPEED;
   const shake = fast && Math.floor(v.now / 55) % 2 ? 1 : 0; // rows
-  const lean = v.still ? 0 : Math.round(near(v.steer, -1, 1) * near(v.speed / 4, 0, 1) * COCKPIT_LEAN); // columns, against the turn
-  const top = cockpitTop(h, look) + Math.round(shake * size), dx = Math.round(lean * size), mid = Math.round(w / 2) + dx;
+  const lean = v.still ? 0 : Math.round(near(v.steer, -1, 1) * near(v.speed / 4, 0, 1) * COCKPIT_LEAN); // columns
+  const top = cockpitTop(h) + Math.round(shake * size), dx = Math.round(lean * size), mid = Math.round(w / 2) + dx;
   const at = (row: number) => top + Math.round((row - TOP_ROW) * size);
   const step = Math.round(near(v.steer, -1, 1) * STEER_STEPS), turn = Math.round(near(v.steer, -1, 1) * FRONT_TURNS);
   const part = (key: string, x: number, y: number, tw: number, th: number, make: () => Texture): CockpitPart => ({ key, x, y, w: Math.round(tw * size), h: Math.round(th * size), make });
@@ -499,10 +575,10 @@ export function cockpitParts(w: number, h: number, look: number, v: CockpitView)
   return { fill: { x: 0, y, w, h: Math.max(0, h - y) }, parts };
 }
 
-/** Draws your own cart over the first-person picture (`w` x `h`); `look` is how far the horizon is below the middle, `now` a steady clock (ms). */
-export function drawCockpit(ctx: CanvasRenderingContext2D, w: number, h: number, look: number, p: Player, now = 0, still = false) {
+/** Draws your own cart over the first-person picture (`w` x `h`); `now` is a steady clock (ms). */
+export function drawCockpit(ctx: CanvasRenderingContext2D, w: number, h: number, p: Player, now = 0, still = false) {
   const steer = tracks.get(p)?.steer ?? 0, speed = cartSpeedOf(p);
-  const { fill, parts } = cockpitParts(w, h, look, { shirt: p.look.shirt, skin: p.look.skin, steer, speed, now, still });
+  const { fill, parts } = cockpitParts(w, h, { shirt: p.look.shirt, skin: p.look.skin, steer, speed, now, still });
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = DASH_HEX;
   ctx.fillRect(fill.x, fill.y, fill.w, fill.h);

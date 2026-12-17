@@ -1,6 +1,7 @@
 // How go-carts look (src/cart.ts): the picture of someone in one, the cockpit, tyre marks and dust.
 import { describe, expect, it } from 'vitest';
 import type { Dir, Texture } from '../../src/art';
+import { CART_LOOK, CART_LOOK_DOWN, CART_LOOK_UP, easeIntoCart, mouseLook } from '../../src/look';
 import { CART_H, CART_HEADROOM, CART_TILT, CART_W, CART_WIDEN, cartDust, cartPlane, cartTexture, cartWide, cockpitParts, cockpitTexture, cockpitTop, frontWheelTexture, markStrength, needleStep, needleTexture, rimTexture, steeringTexture, stepCarts, tyreMarks } from '../../src/cart';
 import type { Player } from '../../src/types';
 
@@ -54,8 +55,8 @@ describe('the picture of someone in a go-cart', () => {
 
 describe('your own cockpit', () => {
   it('has the cart in your colour and a steering wheel that turns', () => {
-    expect(count(cockpitTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(600);
-    expect(count(rimTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(600);
+    expect(count(cockpitTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(400);
+    expect(count(rimTexture(SHIRT), packed(SHIRT))).toBeGreaterThan(300);
     expect(steeringTexture(0, SHIRT, SKIN).data).not.toEqual(steeringTexture(0.5, SHIRT, SKIN).data);
     expect(count(steeringTexture(0.5, SHIRT, SKIN), packed(SKIN))).toBeGreaterThan(60); // both hands
   });
@@ -73,7 +74,7 @@ describe('your own cockpit', () => {
   const view = { shirt: SHIRT, skin: SKIN, steer: 0, speed: 0, now: 0, still: false };
   it('covers everything below row 140 at any width, and has rims from the screen corners', () => {
     for (const [w, h] of [[320, 180], [384, 180], [640, 180], [200, 180], [640, 360]]) {
-      const size = h / 180, { fill, parts } = cockpitParts(w, h, 0, view);
+      const size = h / 180, { fill, parts } = cockpitParts(w, h, view);
       expect(fill).toEqual({ x: 0, y: Math.round(h - 40 * size), w, h: Math.round(40 * size) });
       const l = parts.find((p) => p.key.startsWith('rimL'))!, r = parts.find((p) => p.key.startsWith('rimR'))!;
       expect(l.x).toBeLessThanOrEqual(0);
@@ -81,8 +82,8 @@ describe('your own cockpit', () => {
     }
   });
   it('trembles by at most a row and leans at most three columns at speed (the cockpit slides toward the turn, so you lean against it), and not at all with less motion', () => {
-    const top = (v: Partial<typeof view>, now = 0) => cockpitParts(320, 180, 0, { ...view, ...v, now }).fill.y;
-    const nose = (v: Partial<typeof view>) => cockpitParts(320, 180, 0, { ...view, ...v }).parts.find((p) => p.key.startsWith('nose'))!.x;
+    const top = (v: Partial<typeof view>, now = 0) => cockpitParts(320, 180, { ...view, ...v, now }).fill.y;
+    const nose = (v: Partial<typeof view>) => cockpitParts(320, 180, { ...view, ...v }).parts.find((p) => p.key.startsWith('nose'))!.x;
     expect(top({ speed: 7 }, 0)).toBe(top({ speed: 0 }));
     expect(top({ speed: 7 }, 60)).toBe(top({ speed: 0 }) + 1);
     expect(top({ speed: 7, still: true }, 60)).toBe(top({ speed: 0 }));
@@ -91,7 +92,7 @@ describe('your own cockpit', () => {
     expect(nose({ speed: 7, steer: 1, still: true })).toBe(nose({ speed: 0, steer: 0 }));
   });
   it('turns the front wheels and the steering wheel with the steering', () => {
-    const keys = (steer: number) => cockpitParts(320, 180, 0, { ...view, steer }).parts.map((p) => p.key).join();
+    const keys = (steer: number) => cockpitParts(320, 180, { ...view, steer }).parts.map((p) => p.key).join();
     expect(keys(0)).not.toBe(keys(1));
     expect(keys(0.5)).not.toBe(keys(1));
   });
@@ -169,29 +170,19 @@ describe('tyre marks and dust', () => {
 
 describe('where your own cockpit sits', () => {
   const h = 720, size = h / 180;
-  const level = cockpitTop(h, 0);
-  it('rises when you look down, as before', () => {
-    expect(cockpitTop(h, -40)).toBeLessThan(level);
-    expect(cockpitTop(h, -1000)).toBe(Math.round(h - 92 * size));
+  const view = { shirt: SHIRT, skin: SKIN, steer: 0, speed: 0, now: 0, still: false };
+  it('is the same at every pitch: it only depends on the picture height, and reaches the bottom', () => {
+    expect(cockpitTop(h)).toBe(h - 72 * size);
+    expect(cockpitTop(180)).toBe(108);
+    const { fill, parts } = cockpitParts(1280, h, view);
+    expect(fill.y + fill.h).toBe(h);
+    expect(parts.every((p) => p.y < h)).toBe(true);
+    for (const q of parts.filter((p) => /^(nose|rim)/.test(p.key))) expect(q.y + q.h).toBe(h); // the dash and the rims end at the bottom edge
+    expect(cockpitParts.length).toBe(3); // no `look` any more: width, height and the view
   });
-  it('stays in view when looking up: the rims and the fill still reach the bottom, at most 4 rows lower', () => {
-    const view = { shirt: SHIRT, skin: SKIN, steer: 0, speed: 7, now: 60, still: false };
-    for (const deg of [10, 25, 60]) {
-      const look = Math.tan((deg * Math.PI) / 180) * h * 0.9, { fill, parts } = cockpitParts(1280, h, look, view);
-      const base = cockpitParts(1280, h, 0, { ...view, speed: 0 }).fill.y;
-      expect(fill.y - base, `${deg} degrees`).toBeLessThanOrEqual(5 * size); // 4 rows and the tremble
-      expect(fill.y + fill.h).toBe(h);
-      expect(parts.every((p) => p.y < h)).toBe(true);
-    }
-  });
-  it('drops at most 4 rows when you look up, at 10, 25 and 60 degrees', () => {
-    for (const deg of [10, 25, 60]) {
-      const look = Math.tan((deg * Math.PI) / 180) * h * 0.9; // the horizon well below the middle
-      const top = cockpitTop(h, look);
-      expect(top, `${deg} degrees`).toBeGreaterThanOrEqual(level);
-      expect(top - level, `${deg} degrees`).toBeLessThanOrEqual(4 * size);
-      expect(top).toBeLessThan(h);
-    }
+  it('keeps every piece within its place when looking at speed: at most one row down', () => {
+    const still = cockpitParts(1280, h, view), fast = cockpitParts(1280, h, { ...view, speed: 7, now: 60 });
+    fast.parts.forEach((q, i) => expect(q.y - still.parts[i].y).toBe(size));
   });
 });
 
@@ -239,5 +230,32 @@ describe('the camera in a cart', () => {
     p.cart = undefined;
     stepCarts([p], (now += 16), false);
     expect(cartWide(p)).toBe(0);
+  });
+});
+
+describe('looking up and down in a cart', () => {
+  const deg = (r: number) => (r * 180) / Math.PI;
+  it('is limited to 14 degrees up and 10 down, and moves back at once', () => {
+    const up = mouseLook(0, -1e6, false, undefined, CART_LOOK), down = mouseLook(0, 1e6, false, undefined, CART_LOOK);
+    expect(deg(up)).toBeCloseTo(14, 5);
+    expect(deg(down)).toBeCloseTo(-10, 5);
+    expect(mouseLook(up, 10, false, undefined, CART_LOOK)).toBeLessThan(up); // no dead zone
+    expect(mouseLook(down, -10, false, undefined, CART_LOOK)).toBeGreaterThan(down);
+    expect(deg(mouseLook(0, 1e6, true, undefined, CART_LOOK))).toBeCloseTo(14, 5); // inverted
+  });
+  it('is unchanged on foot: 60 degrees either way', () => {
+    expect(deg(mouseLook(0, -1e6, false))).toBeCloseTo(60, 5);
+    expect(deg(mouseLook(0, 1e6, false))).toBeCloseTo(-60, 5);
+  });
+  it('eases a steeper view into the range in about 200 ms, and at once with less motion', () => {
+    const start = (50 * Math.PI) / 180;
+    expect(easeIntoCart(CART_LOOK_UP / 2, 16, false)).toBe(CART_LOOK_UP / 2); // inside: untouched
+    let p = start;
+    for (let ms = 16; ms < 100; ms += 16) { const next = easeIntoCart(p, 16, false); expect(next).toBeLessThan(p); p = next; }
+    expect(p).toBeGreaterThan(CART_LOOK_UP);
+    for (let ms = 100; ms <= 224; ms += 16) p = easeIntoCart(p, 16, false);
+    expect(p).toBe(CART_LOOK_UP);
+    expect(easeIntoCart(start, 16, true)).toBe(CART_LOOK_UP);
+    expect(easeIntoCart(-start, 16, true)).toBe(-CART_LOOK_DOWN);
   });
 });

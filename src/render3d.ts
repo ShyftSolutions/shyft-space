@@ -413,7 +413,7 @@ export class Raycaster {
     if (this.fx) this.drawFx(this.fx, { px, py, invDet, dirX, dirY, planeX, planeY, K, horizon, eye });
 
     this.ctx.putImageData(this.img, 0, 0);
-    if (me.cart) drawCockpit(this.ctx, w, h, horizonRow(h, w / (2 * PLANE), pitch) - h / 2, me, frameNow, this.still); // where you look, not the tilt: the cockpit stays put
+    if (me.cart) drawCockpit(this.ctx, w, h, me, frameNow, this.still); // fixed on the screen, whatever way you look
     return labels;
   }
 
