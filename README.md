@@ -400,11 +400,12 @@ can enter. Switch it on with five settings (see Settings): `SIGN_IN=oidc`, `OIDC
   switched on still count for whoever signs in first on that device.)
 - **Staying in and removing someone.** An open page is asked to sign in again after 1 day, never during a call (the notice
   above shows instead, and the page asks once the call ends: quietly back in if the person signed in again, else the
-  card). Disabling an account at the provider stops new sign-ins only: a page that is open stays in, and it can reconnect,
-  also after a restart or a release, until 12 hours after the person signed in. To remove someone now, disable their
-  account at the provider, change `SESSION_SECRET`, then restart the office: every page must sign in again, which the
-  others can and the removed person cannot. Signed-out sign-ins are remembered in memory only, so after a restart a copied
-  cookie works again until its 12 hours end.
+  card). Disabling an account at the provider stops new sign-ins only. A page that is open stays in for up to a day after
+  the person signed in (longer if they are in a call then), and for the first 12 hours it can also reconnect, even after a
+  restart or a release. To remove someone now, disable their account at the provider, change `SESSION_SECRET`, then
+  restart the office: every page must sign in again, which the others can and the removed person cannot. This interrupts
+  everyone: each page goes to the sign-in card and every call ends. Signed-out sign-ins are remembered in memory only, so
+  after a restart a copied cookie works again until its 12 hours end.
 - **Limits.** The sign-in routes allow 120 requests a minute per address.
 - **Starting fresh.** Ids change when sign-in is switched on, so desks claimed before belong to the old browser ids. Use a
   fresh data volume when you switch it on.
