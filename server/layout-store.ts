@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { bigOfficeLayout } from '../shared/big-office';
 import { currentCatalog, parseLayoutWith, type Catalog } from '../shared/catalog';
 import { defaultLayout } from '../shared/default-layout';
 import { cloneLayout, type Layout } from '../shared/layout';
@@ -21,6 +22,10 @@ export interface Draft {
   layout: Layout;
   savedAt: number;
 }
+
+/** The ready-made offices a new data folder can start with (START_OFFICE). */
+export const START_OFFICES = ['default', 'big'] as const;
+export type StartOffice = (typeof START_OFFICES)[number];
 
 const FILE = 'layout.json';
 const DRAFTS = 'drafts';
@@ -64,29 +69,40 @@ function dropUnknownObjects(raw: unknown, catalog: Catalog): unknown {
 export class LayoutStore {
   /** The current revision first, then older ones, newest to oldest. */
   private revs: Revision[];
+  /** The office this start put in a folder that had none; undefined when there was already one. */
+  startedWith?: StartOffice;
 
   private constructor(private dir: string, private catalog: () => Catalog, revs: Revision[]) {
     this.revs = revs;
   }
 
   /**
-   * Reads data/layout.json. A missing file starts the built-in office as revision 1 and saves it at once. A
+   * Reads data/layout.json. A missing file starts the office named by `startOffice` as revision 1 and saves it at once;
+   * with a file there, readable or not, `startOffice` is never looked at. A
    * broken file is renamed aside (never deleted) and the built-in office is used. A file a newer build wrote (a higher
    * `format`) stops the server starting, untouched: replacing it would lose that office and every desk in it.
    */
-  static load(dir: string, catalog: () => Catalog = currentCatalog): LayoutStore {
+  static load(dir: string, catalog: () => Catalog = currentCatalog, startOffice: StartOffice = 'default'): LayoutStore {
     const file = path.join(dir, FILE);
     let raw: string | undefined;
+    let missing = false;
     try {
       raw = fs.readFileSync(file, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`Ignoring unreadable ${FILE}:`, (err as Error).message);
+      missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      if (!missing) console.warn(`Ignoring unreadable ${FILE}:`, (err as Error).message);
     }
-    const fresh = () => {
-      const store = new LayoutStore(dir, catalog, [{ rev: 1, layout: defaultLayout(), by: SYSTEM, at: Date.now() }]);
+    const fresh = (office: StartOffice = 'default') => {
+      const layout = office === 'big' ? bigOfficeLayout(catalog()) : defaultLayout();
+      const store = new LayoutStore(dir, catalog, [{ rev: 1, layout, by: SYSTEM, at: Date.now() }]);
       store.save();
       return store;
     };
+    if (missing) {
+      const store = fresh(startOffice);
+      store.startedWith = startOffice;
+      return store;
+    }
     if (raw === undefined) return fresh();
     const format = LayoutStore.formatOf(raw);
     if (typeof format === 'number' && format > FORMAT) {

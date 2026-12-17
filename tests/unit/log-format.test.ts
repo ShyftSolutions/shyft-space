@@ -28,6 +28,13 @@ describe('the start line', () => {
     expect(line).not.toContain('\n');
   });
 
+  it('names the office a new folder was given only when it is not the default one', () => {
+    const run = { port: 3001, version: '1', helper: false };
+    expect(formatStartLine(config({}), { ...run, startedWith: 'big' })).toContain(' · new office big · ');
+    expect(formatStartLine(config({}), { ...run, startedWith: 'default' })).toBe(formatStartLine(config({}), run));
+    expect(formatStartLine(config({ START_OFFICE: 'big' }), run)).not.toContain('new office');
+  });
+
   it('uses the actual port and PUBLIC_URL when set', () => {
     expect(formatStartLine(config({ PORT: '0' }), { port: 41234, version: '1', helper: false })).toContain('http://localhost:41234');
     const line = formatStartLine(config({ PUBLIC_URL: 'https://office.example', TRUST_PROXY: '1', LOG_NAMES: '0', APP_REVISION: 'abc123' }), {

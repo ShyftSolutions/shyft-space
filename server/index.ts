@@ -52,6 +52,7 @@ try {
     dataDir: config.dataDir,
     spritesDir: config.spritesDir,
     quakeDir: config.quakeDir,
+    startOffice: config.startOffice,
     adminToken: config.adminToken,
     allowedOrigins: config.allowedOrigins,
     ice: config.ice,
@@ -73,7 +74,7 @@ try {
 } catch (err) {
   cannotStart((err as Error).message);
 }
-console.log(formatStartLine(config, { port: server.port, version, helper: Boolean(helper.drafter), ignored: ignoredSettings(process.env) }));
+console.log(formatStartLine(config, { port: server.port, version, helper: Boolean(helper.drafter), startedWith: server.startedWith, ignored: ignoredSettings(process.env) }));
 
 // Once the office is running, an unexpected error is logged and the office keeps serving: nothing would restart it.
 // (Here and not in startServer: tests start many servers in one process and must still see real errors.)
