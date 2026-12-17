@@ -58,10 +58,18 @@ export interface NewSessionButton {
   carry: string | null;
 }
 
+/** One block of the header: a big number and a small word under it ("3" / "tickets"). */
+export interface StatBlock {
+  value: string;
+  label: string;
+}
+
 export interface ResultsPlan {
   mode: ResultsMode;
-  /** "12 tickets, 47 points, 38 minutes, 3 people" */
+  /** "12 tickets, 47 points, 38 minutes, 3 people": the header's accessible name. */
   totals: string;
+  /** The same totals as blocks (tickets, points, people, time), made from the report's numbers, never by taking the sentence apart. */
+  stats: StatBlock[];
   /** Only the columns that hold tickets, in board order. */
   columns: PlanColumn[];
   /** Host only: change the scale or one column's points. */
@@ -76,6 +84,19 @@ export interface ResultsPlan {
   close: boolean;
   newSession: NewSessionButton | null;
   note: string | null;
+}
+
+/** The header's blocks: tickets, points, people, and how long it took. */
+export function statBlocks(s: PointingReport['stats']): StatBlock[] {
+  const minutes = Math.floor(Math.max(0, s.durationMs) / 60_000);
+  const time: StatBlock =
+    minutes < 1 ? { value: '<1', label: 'minute' } : minutes < 60 ? { value: String(minutes), label: minutes === 1 ? 'minute' : 'minutes' } : { value: `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`, label: 'hours' };
+  return [
+    { value: String(s.tasksPointed), label: s.tasksPointed === 1 ? 'ticket' : 'tickets' },
+    { value: String(s.totalPoints), label: s.totalPoints === 1 ? 'point' : 'points' },
+    { value: String(s.participants), label: s.participants === 1 ? 'person' : 'people' },
+    time,
+  ];
 }
 
 /** Whether `report` is the room's newest ended session in the server's list (an older one cannot carry its tickets twice). */
@@ -110,6 +131,7 @@ export function resultsPlan(report: PointingReport, mode: ResultsMode, mayEdit: 
   return {
     mode,
     totals: statsLine(report.stats),
+    stats: statBlocks(report.stats),
     columns,
     edit: editable ? { scale: report.scale, scales: SCALE_IDS.map((id) => ({ id, label: SCALE_LABEL[id] })) } : null,
     leftover: { count, text: `${plural(count, 'ticket')} left in the queue`, tickets: report.queue.map((t) => ({ id: t.id, key: t.key, title: t.title })) },
@@ -200,8 +222,7 @@ export class ResultsView {
     this.fields.clear();
     this.select = null;
     // The actions sit right under the totals so a long list of tickets never pushes them below the fold.
-    const parts: HTMLElement[] = [el('p', 'pbResTotals', plan.totals), this.buttons(plan, report)];
-    if (plan.edit) parts.push(this.scaleRow(plan.edit, report.id));
+    const parts: HTMLElement[] = [this.statRow(plan), this.buttons(plan, report)];
     if (plan.columns.length === 0) parts.push(el('p', 'pbResEmpty', 'No tickets were sized.'));
     for (const c of plan.columns) parts.push(this.column(c, plan.edit !== null, report.id));
     if (plan.leftover.count > 0) parts.push(this.leftover(plan.leftover));
@@ -215,6 +236,20 @@ export class ResultsView {
         f.focus();
       }
     }
+  }
+
+  /** The totals as blocks. The group's name is the whole sentence; the blocks are only the picture of it. */
+  private statRow(plan: ResultsPlan): HTMLElement {
+    const row = el('div', 'pbResStats');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', plan.totals);
+    for (const b of plan.stats) {
+      const block = el('div', 'pbResStat');
+      block.setAttribute('aria-hidden', 'true');
+      block.append(el('b', 'pbResStatNum', b.value), el('span', 'pbResStatLabel', b.label));
+      row.append(block);
+    }
+    return row;
   }
 
   private scaleRow(edit: NonNullable<ResultsPlan['edit']>, session: string): HTMLElement {
@@ -237,10 +272,11 @@ export class ResultsView {
     return row;
   }
 
+  /** One row per column: the label, points and ticket count on the left, the tickets on the right, one to a line. */
   private column(c: PlanColumn, editable: boolean, session: string): HTMLElement {
     const box = el('section', 'pbResCol');
-    const head = el('h3', 'pbResColHead');
-    head.append(el('b', undefined, c.label));
+    const head = el('div', 'pbResColHead');
+    head.append(el('h3', 'pbResColName', c.label));
     if (editable) {
       const label = el('label', 'pbResPoints');
       label.append('Points ');
@@ -253,8 +289,8 @@ export class ResultsView {
     const list = el('ul', 'pbResTickets');
     for (const t of c.tickets) {
       const li = el('li');
-      li.append(el('b', 'pbResKey', t.key), ' ', el('span', 'pbResTitle', t.title));
-      if (t.tag) li.append(' ', el('span', `pbTagChip${(TAG_COLORS as readonly string[]).includes(t.tag.color) ? ` tagc-${t.tag.color}` : ''}`, t.tag.name));
+      li.append(el('b', 'pbResKey', t.key), el('span', 'pbResTitle', t.title));
+      if (t.tag) li.append(el('span', `pbTagChip${(TAG_COLORS as readonly string[]).includes(t.tag.color) ? ` tagc-${t.tag.color}` : ''}`, t.tag.name));
       list.append(li);
     }
     box.append(head, list);
@@ -291,40 +327,43 @@ export class ResultsView {
   }
 
   private leftover(l: ResultsPlan['leftover']): HTMLElement {
-    const box = el('section', 'pbResLeft');
-    box.append(el('h3', 'pbResHead', l.text));
+    const box = el('section', 'pbResLeft pbResCol');
+    const head = el('div', 'pbResColHead');
+    head.append(el('h3', 'pbResHead', l.text));
     const list = el('ul', 'pbResTickets');
     for (const t of l.tickets.slice(0, LEFT_SHOWN)) {
       const li = el('li');
-      li.append(el('b', 'pbResKey', t.key), ' ', el('span', 'pbResTitle', t.title));
+      li.append(el('b', 'pbResKey', t.key), el('span', 'pbResTitle', t.title));
       list.append(li);
     }
     if (l.tickets.length > LEFT_SHOWN) list.append(el('li', 'pbResMore', `and ${l.tickets.length - LEFT_SHOWN} more`));
-    box.append(list);
+    box.append(head, list);
     return box;
   }
 
-  /** Small, muted and last: nobody is graded on this. */
+  /** Small, muted and last: nobody is graded on this. A small table: name, time, placed. */
   private turnTime(people: PlanPerson[]): HTMLElement {
     const box = el('section', 'pbResTurns');
     box.append(el('h4', 'pbResTurnHead', 'Turn time'));
     const list = el('ul', 'pbResTurnList');
     for (const p of people) {
       const li = el('li');
-      li.append(el('span', 'pbResTurnName', p.name), ' ', el('span', 'pbTime', p.time), ' ', el('span', 'pbResTurnPlaced', p.placed));
+      li.append(el('span', 'pbResTurnName', p.name), el('span', 'pbTime', p.time), el('span', 'pbResTurnPlaced', p.placed));
       list.append(li);
     }
     box.append(list);
     return box;
   }
 
+  /** One row: Export CSV, Copy, New session, Close, and (for the host) the Scale at the right end. */
   private buttons(plan: ResultsPlan, report: PointingReport): HTMLElement {
     const row = el('div', 'pbEndedButtons');
     if (plan.export) row.append(button('Export CSV', () => download(report), 'pbPrimary'));
     if (plan.copy) row.append(button('Copy', () => void this.copy()), this.copyNote);
-    if (plan.close) row.append(button('Close', () => this.deps.onClose(plan.mode)));
     const n = plan.newSession;
     if (n) row.append(button(n.label, () => this.deps.act(n.carry === null ? { op: 'new' } : { op: 'new', carry: n.carry })));
+    if (plan.close) row.append(button('Close', () => this.deps.onClose(plan.mode)));
+    if (plan.edit) row.append(this.scaleRow(plan.edit, report.id));
     return row;
   }
 

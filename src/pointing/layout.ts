@@ -71,3 +71,38 @@ export function boxesOverlap(a: Box, b: Box): boolean {
   if (a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return false;
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// How wide the board is.
+
+/** The live board (people, columns, queue) is never wider than this; wider rooms leave the sides empty. */
+export const LIVE_MAX_W = 1680;
+/** Results and "no session yet" (no columns) read best in a column this wide. */
+export const COMPACT_MAX_W = 860;
+/** `area` narrowed to `maxW`, centred on the page where that fits inside the area, else pushed inside it. Top and height stay the area's. */
+export function capBox(area: Box, pageW: number, maxW: number): Box {
+  const w = Math.max(0, Math.min(area.w, maxW));
+  const ideal = Math.floor((pageW - w) / 2);
+  const x = Math.max(area.x, Math.min(ideal, area.x + area.w - w));
+  return { x, y: area.y, w, h: area.h };
+}
+
+/** Where a board without columns (results, no session yet) sits: a column of at most 860 px, centred on the page where the area allows. Its height is the most it may take. */
+export function compactBox(area: Box, pageW: number): Box {
+  return capBox(area, pageW, COMPACT_MAX_W);
+}
+
+/** Where the live board sits: the whole area, but never wider than 1680 px (centred on the page where the area allows). */
+export function liveBox(area: Box, pageW: number): Box {
+  return capBox(area, pageW, LIVE_MAX_W);
+}
+
+/** Below this board width the results put a column's label, points and count on top of its tickets. */
+export const RESULTS_STACK_W = 560;
+
+export type BoardSize = 'narrow' | 'normal' | 'wide';
+
+/** The live board's own width class: narrow puts the people in a row on top, wide gives the people and the queue more room. */
+export function boardSize(w: number): BoardSize {
+  return w < 860 ? 'narrow' : w >= 1400 ? 'wide' : 'normal';
+}

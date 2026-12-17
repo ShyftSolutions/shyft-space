@@ -2,7 +2,7 @@
 // reach what while it is open, and the banner. It draws what `boardModel` says and sends nothing by itself; every button is
 // one op through the client, and the board changes only when the server's patch arrives.
 import type { Box } from '../hudLayout';
-import { boardBox, boardReserves } from './layout';
+import { RESULTS_STACK_W, boardBox, boardReserves, boardSize, compactBox, liveBox } from './layout';
 import { boardModel, type BoardModel, type ControlId } from './model';
 import type { ChangeKind, PointingClient } from './client';
 import { Confirm, button, cancelConfirm, el, setText } from './dom';
@@ -84,6 +84,10 @@ export class PointingBoard {
   private covered: HTMLElement[] = [];
   private coverWatch: ResizeObserver | null = null;
   private lastBox = '';
+  /** No columns on show (results, or no session yet): the board is a column and its height is its content's. */
+  private compact = false;
+  /** The box the board was last given: the cover check reads this, never a rect read in the middle of its motion. */
+  private box: Box | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -173,6 +177,7 @@ export class PointingBoard {
     const active = document.activeElement;
     this.returnTo = active instanceof HTMLElement && active !== document.body ? active : null;
     this.covered = this.deps.covered();
+    this.lastBox = '';
     this.root.hidden = false;
     this.place();
     this.applyInert();
@@ -200,6 +205,8 @@ export class PointingBoard {
     for (const c of this.covered) c.inert = false;
     this.covered = [];
     this.root.hidden = true;
+    this.lastBox = '';
+    this.box = null;
     const back = this.returnTo;
     this.returnTo = null;
     if (back?.isConnected) back.focus();
@@ -271,6 +278,10 @@ export class PointingBoard {
     const view = this.client.view;
     const results = this.client.results;
     this.main.hidden = !view || results?.mode === 'past'; // an opened past report takes the place of the columns
+    if (this.compact !== this.main.hidden) {
+      this.compact = this.main.hidden; // results (and "no session yet") are a column of their own width, as tall as their content
+      this.place();
+    }
     if (view) {
       this.people.render(view, this.client.me, model.controls);
       const stackTopId = viewStackTop(view)?.id ?? null;
@@ -332,7 +343,8 @@ export class PointingBoard {
 
   /**
    * Puts the board between the place chip row and the bar (a gap over it), under the call panel, and (src/pointing/layout.ts) left of the top-right
-   * column in first person or under the switch row in the map view, and left of the open side panel. Reads boxes only while the board is open and one of them changed.
+   * column in first person or under the switch row in the map view, and left of the open side panel. Live boards are never wider than 1680 px; the
+   * results (no columns) are a column of at most 860. Reads boxes only while the board is open and one of them changed.
    */
   place() {
     if (!this.opened) return;
@@ -348,18 +360,34 @@ export class PointingBoard {
       minimap: rect(this.deps.minimap),
       side: rect(this.deps.side),
     });
-    const b = boardBox({ w: window.innerWidth, h: window.innerHeight }, rect(this.deps.callPanel), reserves);
-    const key = `${b.x},${b.y},${b.w},${b.h}`;
+    const page = { w: window.innerWidth, h: window.innerHeight };
+    const area = boardBox(page, rect(this.deps.callPanel), reserves);
+    const b = this.compact ? compactBox(area, page.w) : liveBox(area, page.w);
+    const size = boardSize(b.w);
+    const key = [b.x, b.y, b.w, b.h, this.compact, size].join(',');
     if (key === this.lastBox) return;
     this.lastBox = key;
-    Object.assign(this.root.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+    this.box = b;
+    this.root.classList.toggle('pbCompact', this.compact);
+    this.root.classList.toggle('pbNarrow', size === 'narrow');
+    this.root.classList.toggle('pbWide', size === 'wide');
+    this.root.classList.toggle('pbSlim', b.w < RESULTS_STACK_W);
+    Object.assign(this.root.style, {
+      left: `${b.x}px`,
+      top: `${b.y}px`,
+      width: `${b.w}px`,
+      height: this.compact ? 'auto' : `${b.h}px`, // results are as tall as their content, up to the room there is
+      maxHeight: `${b.h}px`,
+    });
     this.applyInert();
   }
 
   /** Only what the board really sits on is switched off: an element it leaves uncovered (the people list above it) or one the page lies over it (an opened chat) keeps working. */
   private applyInert() {
     if (!this.opened) return;
-    const r = this.root.getBoundingClientRect();
+    // The box the board was given, not a rect read while it fades or glides (its height is its own, which a content-sized board has by itself).
+    const g = this.box;
+    const r = g ? { left: g.x, top: g.y, width: g.w, height: this.root.offsetHeight } : this.root.getBoundingClientRect();
     const raised = this.deps.raised();
     const items = this.covered.map((c) => {
       const cr = c.getBoundingClientRect();

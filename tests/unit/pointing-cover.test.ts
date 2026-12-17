@@ -33,11 +33,16 @@ describe('boardEscapeStep', () => {
 
 describe('the chat over the board (src/style.css)', () => {
   const css = readFileSync('src/style.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  it('an opened chat lies over the board while the board shows; the closed log stays under it', () => {
+  it('an opened chat lies over the board while the board shows; the closed log is invisible under it (never removed: it is a log)', () => {
     const rule = css.match(/#pointingBoard:not\(\[hidden\]\)[^{]*#chat\[data-open="true"\][^{]*\{([^}]*)\}/);
     expect(rule, 'rule for an opened chat while the board shows').not.toBeNull();
     expect(rule![1]).toContain('z-index: var(--z-side)');
     expect(css).not.toMatch(/#chat\[data-open="false"\][^{]*\{[^}]*z-index/);
+    const closed = css.match(/#pointingBoard:not\(\[hidden\]\)[^{]*#chat\[data-open="false"\][^{]*\{([^}]*)\}/);
+    expect(closed, 'rule for the closed log while the board shows').not.toBeNull();
+    expect(closed![1]).toMatch(/opacity:\s*0\b/);
+    expect(closed![1]).toMatch(/pointer-events:\s*none/);
+    expect(closed![1]).not.toMatch(/display:\s*none|visibility:/);
   });
 });
 
