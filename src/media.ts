@@ -1,10 +1,12 @@
 import { deviceHelp } from './deviceHelp';
 import type { Link, LinkKind } from '../shared/protocol';
 import { screenBitrate } from '../shared/screen-share';
-import { CallTimings, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
-import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type CallSignal, type IncomingSignal } from './call-retry';
-import { sendsCamera, sendsScreen } from './send-rules';
+import { CallTimings, formatMicGrant, routeKind, voiceBytes, type LinkTiming, type RouteKind, type TileCallState, type TimingStep } from './call-timings';
+import { FollowLimit, RebuildQueue, acceptSignal, MAX_REBUILDS, makeGen, retryDelay, tagSignal, watchdogStep, type AcceptVerdict, type CallSignal, type IncomingSignal } from './call-retry';
+import { sendsCamera, sendsScreen, voiceTwice } from './send-rules';
 import { HIGHLIGHT, SPEAKING, VoiceDetector, heardTalking, rmsLevel } from './voice';
+import { hasRed, tuneVoice } from './voice-sdp';
+import { VoiceSwitch } from './voice-switch';
 
 /**
  * Everything about live audio/video between linked people. The rest of the client only
@@ -74,6 +76,14 @@ const LOST_AFTER_MS = 5000;
 const FIRST_OFFER_WAIT_MS = 1500;
 /** How often a connection that is up reads the voice receiver's bytes, while no voice has been heard on the link. */
 const VOICE_POLL_MS = 1000;
+/** Clean sound from the microphone. Plain wishes, never `exact`: a browser that lacks one still opens the microphone. */
+const MIC_WISHES: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+/** One message from the other side, waiting for the ones before it; `done` settles its `onSignal` promise. */
+interface Waiting {
+  data: object;
+  done: () => void;
+}
 
 interface Peer {
   id: string;
@@ -88,7 +98,7 @@ interface Peer {
   legacy: boolean;
   /** A connection built to follow the other side's rebuild: it answers before it offers, like the polite side. */
   answering: boolean;
-  /** The answer to my own offer is being applied (the signaling state is still `have-local-offer`). */
+  /** The answer to my own offer is being applied, a second try included (the signaling state is still `have-local-offer`). */
   answerPending: boolean;
   /** Restarts and rebuilds tried for this link so far; carried over a rebuild, reset when the call connects. */
   attempt: number;
@@ -110,6 +120,17 @@ interface Peer {
   offerRepeats: number;
   makingOffer: boolean;
   ignoreOffer: boolean;
+  /** Makes a normal offer on this connection and sends it, then watches for its answer. Never throws. */
+  offer: () => Promise<void>;
+  /**
+   * Messages not looked at yet, oldest first. The list belongs to the connection, not the person: a call the browser never
+   * finishes on a closed connection must not hold up the next one.
+   */
+  waiting: Waiting[];
+  /** A message is being applied, so the next one waits. */
+  stepping: boolean;
+  /** Whether my voice was last asked to go twice, whether or not the other side can take it so; unset until it was asked. */
+  twice?: boolean;
   audioTx: RTCRtpTransceiver;
   videoTx: RTCRtpTransceiver;
   /** Screen slots, added after voice and camera on both sides. A share is a `replaceTrack` on them, never a renegotiation. */
@@ -239,6 +260,12 @@ export class MeshTransport implements MediaTransport {
   /** Connections the watchdog wants rebuilt, released a few a second so a big room does not re-offer to everyone at once. */
   private rebuilds = new RebuildQueue();
   private drainTimer?: number;
+  /** This browser refused a description with my voice settings in it but took the original: from then on none is changed. */
+  private voiceTuningOff = false;
+  /** Since when each person's voice setting has differed from the rule, and who is due a normal offer to bring it up to date. */
+  private voiceSwitch = new VoiceSwitch();
+  /** The one timer for the whole page; set only while someone differs. */
+  private switchTimer?: number;
   /** Connect steps per linked person. Kept here, not on `Peer`, so a rebuilt connection does not lose them. */
   private timings = new CallTimings();
   /** The one timer that brings the "Connecting…" text up, and the time (on `performance.now()`) it is set for. */
@@ -278,15 +305,83 @@ export class MeshTransport implements MediaTransport {
     }
     this.applyTracks();
     this.tuneScreen();
+    this.watchVoice();
     this.onChange();
   }
 
-  async onSignal(from: string, data: unknown) {
-    let peer = this.peers.get(from);
-    if (!peer || typeof data !== 'object' || !data) return;
-    // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
+  onSignal(from: string, data: unknown): Promise<void> {
+    const peer = this.peers.get(from);
+    if (!peer || typeof data !== 'object' || !data) return Promise.resolve();
+    return new Promise((done) => {
+      const entry = { data, done };
+      if (peer.stepping && this.isFreshOffer(peer, data) && this.follows.allow(peer.id, Date.now())) {
+        this.followAtOnce(peer, entry);
+        return;
+      }
+      peer.waiting.push(entry);
+      void this.takeWaiting(peer);
+    });
+  }
+
+  /**
+   * An offer from a connection of theirs that is not the one this connection knows, while a step on this one is still running.
+   * It is the other side's fresh connection (the verdict is `acceptSignal`'s, the same one `judge` reaches when its turn comes).
+   * Before their tag is known the offer queues as before: it may be this connection's first.
+   */
+  private isFreshOffer(peer: Peer, data: object): boolean {
     const incoming = data as IncomingSignal;
-    const verdict = acceptSignal({
+    return peer.remoteGen !== undefined && incoming.gen !== peer.remoteGen && this.verdictOf(peer, incoming) === 'follow';
+  }
+
+  /**
+   * Follows the other side's rebuild without waiting for a step that may never finish: what waited in front of this offer was
+   * for the connection they have closed, so it is settled and thrown away. The offer is the first step on the fresh connection
+   * and whatever arrives later waits behind it. The old connection's loop ends by itself when its browser call returns: its list is empty.
+   */
+  private followAtOnce(peer: Peer, entry: Waiting) {
+    this.noteSender(peer, entry.data as IncomingSignal);
+    for (const w of peer.waiting.splice(0)) w.done();
+    const fresh = this.rebuild(peer.id, { answering: true });
+    fresh.waiting.push(entry);
+    void this.takeWaiting(fresh);
+  }
+
+  /**
+   * Takes a connection's messages one after the other, each judged when its turn comes; with nothing busy the first starts at
+   * once. Without this the browser runs an offer that is already queued before the second half of the step ahead of it.
+   */
+  private async takeWaiting(peer: Peer) {
+    if (peer.stepping) return;
+    peer.stepping = true;
+    // A connection that was dropped or replaced has an empty list, so its loop ends here by itself.
+    for (let next = peer.waiting.shift(); next; next = peer.waiting.shift()) {
+      const verdict = this.judge(peer, next.data);
+      if (verdict === 'follow') {
+        // The other side rebuilt. Build mine again to match and answer on the fresh one (never roll back: see `open`).
+        // This loop goes on there, with this offer first and then whatever waited behind it.
+        peer = this.rebuild(peer.id, { answering: true });
+        peer.stepping = true;
+      }
+      if (verdict !== 'drop' && verdict !== 'ignore') await this.applySignal(peer, verdict, next.data);
+      next.done();
+    }
+    peer.stepping = false;
+  }
+
+  /** What to do with a message, by the connection's state right now; also keeps what the message tells about the sender. */
+  private judge(peer: Peer, data: object): AcceptVerdict {
+    const incoming = data as IncomingSignal;
+    const verdict = this.verdictOf(peer, incoming);
+    this.noteSender(peer, incoming);
+    if (verdict === 'ignore') peer.ignoreOffer = true;
+    if (verdict === 'follow' && !this.follows.allow(peer.id, Date.now())) return 'drop';
+    return verdict;
+  }
+
+  /** `acceptSignal`'s verdict by the connection's state right now; keeps nothing. */
+  private verdictOf(peer: Peer, incoming: IncomingSignal): AcceptVerdict {
+    // The payload came from another client through the server: nothing about its shape is known until `acceptSignal` looked.
+    return acceptSignal({
       myGen: peer.gen,
       remoteGen: peer.remoteGen,
       polite: peer.polite,
@@ -296,24 +391,22 @@ export class MeshTransport implements MediaTransport {
       answerPending: peer.answerPending,
       msg: incoming,
     });
+  }
+
+  /** Notes whether the sender tags its messages (a new client) or never has (an old tab). */
+  private noteSender(peer: Peer, incoming: IncomingSignal) {
     if (typeof incoming.gen === 'string') {
       peer.tagged = true;
       peer.legacy = false;
     } else if (!peer.tagged) {
       peer.legacy = true;
     }
-    if (verdict === 'drop') return;
-    if (verdict === 'ignore') {
-      peer.ignoreOffer = true;
-      return;
-    }
-    if (verdict === 'follow') {
-      // The other side rebuilt. Build mine again to match and answer on the fresh one (never roll back: see `open`).
-      if (!this.follows.allow(from, Date.now())) return;
-      peer = this.rebuild(from, { answering: true });
-    }
-    // A tag was checked above, so it is a short string here; an untagged message has none.
-    const remoteGen = verdict === 'legacy' ? undefined : (incoming.gen as string);
+  }
+
+  /** Applies one message that was taken; an offer's step includes our answer. Never throws. */
+  private async applySignal(peer: Peer, verdict: AcceptVerdict, data: object) {
+    // `acceptSignal` checked the tag, so it is a short string here; an untagged message has none.
+    const remoteGen = verdict === 'legacy' ? undefined : (data as CallSignal).gen;
     // `description` and `candidate` are only used as the browser's own init objects, which `setRemoteDescription` and
     // `addIceCandidate` validate themselves.
     const { description, candidate } = data as CallSignal;
@@ -337,13 +430,14 @@ export class MeshTransport implements MediaTransport {
         const isAnswer = description.type === 'answer';
         if (isAnswer) peer.answerPending = true;
         try {
-          await pc.setRemoteDescription(description);
+          await this.applyDescription(peer, description);
         } finally {
           if (isAnswer) peer.answerPending = false;
         }
+        if (this.peers.get(peer.id) !== peer) return;
         if (description.type === 'offer') {
           await pc.setLocalDescription();
-          this.send(peer, { description: pc.localDescription });
+          this.send(peer, { description: pc.localDescription }); // only if this is still their connection
         }
       } else if (candidate) {
         try {
@@ -354,8 +448,88 @@ export class MeshTransport implements MediaTransport {
       }
     } catch (err) {
       // A connection that was replaced meanwhile fails its pending steps; that is not worth a warning.
-      if (this.peers.get(from) === peer) console.warn('call setup failed with', from, err);
+      if (this.peers.get(peer.id) === peer) console.warn('call setup failed with', peer.id, err);
     }
+  }
+
+  /**
+   * Gives the browser a received description, changed so that my voice costs almost nothing in silence and goes twice in a
+   * small group (`tuneVoice`). Before my slot has a number (a first offer) there is nothing to change. If the browser refuses
+   * the changed text, the original is applied instead, so the call connects as it would without any of this.
+   */
+  private async applyDescription(peer: Peer, description: RTCSessionDescriptionInit) {
+    const pc = peer.pc;
+    const mid = peer.audioTx.mid;
+    if (this.voiceTuningOff || mid === null) return pc.setRemoteDescription(description);
+    const twice = this.wantsTwice(peer);
+    const sdp = description.sdp && tuneVoice(description.sdp, mid, { twice });
+    if (sdp === description.sdp) {
+      await pc.setRemoteDescription(description);
+    } else {
+      try {
+        await pc.setRemoteDescription({ ...description, sdp });
+      } catch (err) {
+        if (this.peers.get(peer.id) !== peer) throw err;
+        await pc.setRemoteDescription(description);
+        // Only now is it known that the change was the problem: an ordinary failure fails the original too.
+        this.voiceTuningOff = true;
+        this.watchVoice();
+        return;
+      }
+    }
+    peer.twice = twice;
+    this.watchVoice();
+  }
+
+  /** Whether the voice sent to this person should go twice: they are in my conversation, and it has at most 8 people with me. */
+  private wantsTwice(peer: Peer): boolean {
+    const people = 1 + [...this.kinds.values()].filter((k) => k === 'conversation').length;
+    return voiceTwice(this.kinds.get(peer.id), people);
+  }
+
+  /**
+   * Whether this person's voice setting is out of date: it was asked for one way and the rule now says the other. No description
+   * is exchanged when a group grows past eight or a pod neighbour walks up, so nothing else would bring it up to date. Never
+   * when the browser refused the change, and never when the last description received for my voice slot has no red to switch.
+   */
+  private voiceDiffers(peer: Peer): boolean {
+    if (peer.twice === undefined || this.voiceTuningOff) return false;
+    // The cheap comparison first: nearly always it settles this, and `hasRed` reads the whole description text.
+    if (this.wantsTwice(peer) === peer.twice) return false;
+    return hasRed(peer.pc.remoteDescription?.sdp ?? '', peer.audioTx.mid);
+  }
+
+  /** A switch offer may go only on a call that is up and idle: connected, stable, nothing being made or applied or waiting. */
+  private readyToSwitch(peer: Peer | undefined): boolean {
+    if (!peer) return false;
+    const ice = peer.pc.iceConnectionState;
+    return (ice === 'connected' || ice === 'completed') && peer.pc.signalingState === 'stable' && !peer.makingOffer && !peer.stepping && peer.waiting.length === 0;
+  }
+
+  /** Looks at everyone again and sets the one timer for the next time somebody is due. Call it when a rule input or `twice` changed. */
+  private watchVoice() {
+    this.syncVoice();
+    this.armVoice();
+  }
+
+  private syncVoice() {
+    const now = Date.now();
+    for (const peer of this.peers.values()) this.voiceSwitch.set(peer.id, this.voiceDiffers(peer), peer.polite, now);
+  }
+
+  private armVoice() {
+    clearTimeout(this.switchTimer);
+    const wait = this.voiceSwitch.nextIn(Date.now());
+    this.switchTimer = wait === null ? undefined : window.setTimeout(() => this.voiceTick(), wait);
+  }
+
+  /** The timer fired: at most one person gets a normal offer, which switches both directions at once. */
+  private voiceTick() {
+    this.switchTimer = undefined;
+    this.syncVoice();
+    const id = this.voiceSwitch.release(Date.now(), (who) => this.readyToSwitch(this.peers.get(who)));
+    if (id !== null) void this.peers.get(id)?.offer();
+    this.armVoice();
   }
 
   async setLocal(state: { mic: boolean; cam: boolean }) {
@@ -370,14 +544,13 @@ export class MeshTransport implements MediaTransport {
     if (state.mic && !this.audioTrack) {
       const asked = performance.now();
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const s = await navigator.mediaDevices.getUserMedia({ audio: MIC_WISHES });
         const ready = performance.now();
         this.audioTrack = s.getAudioTracks()[0] ?? null;
         this.watch(this.audioTrack, 'mic');
         void this.audioContext().resume();
-        // After the device is kept: a failing debug render must not leave an opened microphone untracked.
         this.timings.mic(asked, ready);
-        this.timingsChanged(null);
+        this.showMic(this.audioTrack);
       } catch (err) {
         error = (err as Error).name || 'Error';
       }
@@ -490,6 +663,9 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(this.drainTimer);
     this.drainTimer = undefined;
     this.rebuilds.clear();
+    clearTimeout(this.switchTimer);
+    this.switchTimer = undefined;
+    this.voiceSwitch.clear();
     clearInterval(this.levelsTimer);
     this.levelsTimer = 0;
     this.stopMeter();
@@ -521,6 +697,17 @@ export class MeshTransport implements MediaTransport {
   /** Tells `onTimings` about a record that is due, or (only with `debugTimings`) that some timing changed. */
   private timingsChanged(due: LinkTiming | null) {
     if (due || this.debugTimings) this.onTimings(due);
+  }
+
+  /** Only with `?calldebug`: redraws the readout and says what the browser granted. A failure here never reaches the microphone. */
+  private showMic(track: MediaStreamTrack | null) {
+    if (!this.debugTimings) return;
+    try {
+      if (typeof track?.getSettings === 'function') console.info('[calldebug] ' + formatMicGrant(track.getSettings()));
+      this.timingsChanged(null);
+    } catch (err) {
+      console.warn('microphone debug output failed', err);
+    }
   }
 
   /** Stamps one connect step, if this connection is still the person's current one. */
@@ -755,16 +942,19 @@ export class MeshTransport implements MediaTransport {
   /**
    * Replaces a connection with a fresh one to the same person, same kind of link and same politeness. `answering` is for
    * following the other side's rebuild: the fresh connection waits for their offer like the polite side does.
+   * Messages that still waited move to the fresh connection; the caller takes them there (`takeWaiting`).
    */
   private rebuild(id: string, opts: { answering: boolean }): Peer {
     const old = this.peers.get(id);
     if (!old) throw new Error(`no connection to rebuild for ${id}`);
     const kind = this.kinds.get(id);
+    const waiting = old.waiting.splice(0);
     this.drop(id); // forgets the kind, which decides what camera and screen this person gets
     if (kind) this.kinds.set(id, kind);
     const fresh = this.open(id, old.polite, { answering: opts.answering, legacy: old.legacy, tagged: old.tagged, attempt: old.attempt });
     // The same linked person, so the same volume: a running call must not go silent until the next frame.
     fresh.gainTarget = old.gainTarget;
+    fresh.waiting = waiting;
     this.timings.rebuilt(id, performance.now());
     this.onChange(); // the panel and the share stage pick up the new streams
     return fresh;
@@ -787,6 +977,21 @@ export class MeshTransport implements MediaTransport {
       offerRepeats: 0,
       makingOffer: false,
       ignoreOffer: false,
+      offer: async () => {
+        peer.offerTimer = undefined;
+        try {
+          peer.makingOffer = true;
+          await pc.setLocalDescription();
+          this.send(peer, { description: pc.localDescription });
+          this.armOfferWatch(peer);
+        } catch (err) {
+          if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
+        } finally {
+          peer.makingOffer = false;
+        }
+      },
+      waiting: [],
+      stepping: false,
       // Both media slots always exist, so toggling the mic or camera never renegotiates.
       audioTx: pc.addTransceiver('audio', { direction: 'sendrecv' }),
       videoTx: pc.addTransceiver('video', { direction: 'sendrecv' }),
@@ -807,26 +1012,13 @@ export class MeshTransport implements MediaTransport {
     this.preferCodecs(peer.screenVideoTx);
     this.prioritizeVoice(peer);
 
-    const offer = async () => {
-      peer.offerTimer = undefined;
-      try {
-        peer.makingOffer = true;
-        await pc.setLocalDescription();
-        this.send(peer, { description: pc.localDescription });
-        this.armOfferWatch(peer);
-      } catch (err) {
-        if (this.peers.get(id) === peer) console.warn('could not offer a call to', id, err);
-      } finally {
-        peer.makingOffer = false;
-      }
-    };
     // Both sides add the same four slots and both want to offer at once. When the polite side's offer is rolled back, Chrome
     // answers the other offer with new slots instead of the ones it added, which leaves two sets and breaks the screen slots.
     // So the polite side waits to answer first, and offers on its own only if nothing arrives. A connection built to follow
     // the other side's rebuild waits the same way, whichever side it is.
     pc.onnegotiationneeded = () => {
-      if ((polite || peer.answering) && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void offer(), FIRST_OFFER_WAIT_MS);
-      else void offer();
+      if ((polite || peer.answering) && !pc.remoteDescription) peer.offerTimer ??= window.setTimeout(() => void peer.offer(), FIRST_OFFER_WAIT_MS);
+      else void peer.offer();
     };
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.send(peer, { candidate });
@@ -874,6 +1066,9 @@ export class MeshTransport implements MediaTransport {
         peer.wasConnected = true;
         peer.attempt = 0;
         peer.restarted = false;
+        // An offer still unanswered when the path comes back may have been lost while it was down, and the offer watch gave up
+        // while it was: look at it again, or this call waits for an answer for good (does nothing if a watch is already set).
+        if (pc.signalingState === 'have-local-offer') this.armOfferWatch(peer);
         // Settings made before the connection was negotiated may not have taken: set them again once it is up.
         if (!peer.tuned) {
           peer.tuned = true;
@@ -980,7 +1175,7 @@ export class MeshTransport implements MediaTransport {
         const ice = peer.pc.iceConnectionState;
         if (ice === 'connected' || ice === 'completed') continue;
         peer.attempt++;
-        this.rebuild(id, { answering: false });
+        void this.takeWaiting(this.rebuild(id, { answering: false }));
       }
       if (this.rebuilds.size > 0) this.drainTimer = window.setTimeout(run, 250);
     };
@@ -1071,6 +1266,7 @@ export class MeshTransport implements MediaTransport {
     const peer = this.peers.get(id);
     if (!peer) return;
     this.peers.delete(id);
+    for (const w of peer.waiting.splice(0)) w.done(); // thrown away: they were for this link
     clearTimeout(peer.lostTimer);
     clearTimeout(peer.offerTimer);
     clearTimeout(peer.retryTimer);
@@ -1078,6 +1274,11 @@ export class MeshTransport implements MediaTransport {
     clearTimeout(peer.voiceTimer);
     peer.voiceTimer = undefined;
     this.rebuilds.remove(id);
+    this.voiceSwitch.forget(id);
+    if (this.voiceSwitch.size === 0) {
+      clearTimeout(this.switchTimer);
+      this.switchTimer = undefined;
+    }
     peer.pc.onnegotiationneeded = peer.pc.onicecandidate = peer.pc.ontrack = peer.pc.oniceconnectionstatechange = peer.pc.onconnectionstatechange = null;
     peer.pc.close();
     peer.source?.disconnect();
