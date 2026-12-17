@@ -129,6 +129,15 @@ describe('sitting down and standing up', () => {
     expect(p.sit!.k).toBe(1);
   });
 
+  it('in the lobby and when the match is over, stands up the players only', () => {
+    const p = person(), q = person('q');
+    const other = world.objects.find((o) => o.item.id === 'chair' && o !== chair)!;
+    [q.x, q.y] = [other.x + 0.5, other.y + 0.5];
+    for (const t of [80_000, 81_000, 82_000]) stepSeating([p, q], world, t, { ...match, match: false });
+    expect(p.sit).toBeUndefined();
+    expect(q.sit!.k).toBe(1);
+  });
+
   it('keeps someone who left a running match standing too', () => {
     const p = person();
     stepSeating([p], world, 70_000, match);

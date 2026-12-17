@@ -151,9 +151,9 @@ const ease = (t: number) => t * t * (3 - 2 * t);
 const progress = new WeakMap<Sit, number>();
 
 export interface SeatingOptions {
-  /** A match is on in the office: nobody is shown sitting, its players or anyone else. */
+  /** Rounds are being played in the office: nobody is shown sitting, its players or anyone else. */
   match: boolean;
-  /** Who plays in it. After it they stay standing until they have walked. */
+  /** Who is in a match, its lobby and its end included: they stand, and after it until they have walked. */
   playing(id: string): boolean;
   /** Less motion: no ease, seated or standing at once. */
   still: boolean;
