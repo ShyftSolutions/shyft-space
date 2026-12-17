@@ -13,7 +13,8 @@ export class ArenaShop {
   private open = false;
   private key = '';
 
-  constructor(private root: HTMLElement, private arena: ArenaClient, private send: (m: ClientMsg) => void) {
+  /** `onClose`: the open shop closed, by a key or because the round began. */
+  constructor(private root: HTMLElement, private arena: ArenaClient, private send: (m: ClientMsg) => void, private onClose: () => void = () => {}) {
     hudPanels.registerCentre('shop', root.id, () => this.close()); // the centre slot shows it (hidden under the scoreboard)
   }
 
@@ -30,8 +31,10 @@ export class ArenaShop {
   }
 
   close() {
+    const was = this.open;
     this.open = false;
     hudPanels.setCentre('shop', false);
+    if (was) this.onClose();
   }
 
   /** Call every frame. */
