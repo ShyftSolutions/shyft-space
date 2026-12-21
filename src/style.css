@@ -1343,9 +1343,12 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvChip { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--raise); border-left: 3px solid var(--green); }
 #reservePanel .rvChip.busy { border-left-color: var(--accent-soft); }
 #reservePanel .rvChipApp { font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#reservePanel .rvChipMain { font: 800 13px/1.3 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The first line is a name and the time after it: a time is never cut with "...", only a name is (the page picks the wording that fits, src/reservations/panel.ts). */
+#reservePanel .rvChipMain { display: flex; min-width: 0; font: 800 13px/1.3 var(--font); overflow: hidden; white-space: nowrap; }
+#reservePanel .rvChipName { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#reservePanel .rvChipTime { flex: none; }
 #reservePanel .rvChip.free .rvChipMain { color: var(--green); }
-#reservePanel .rvChipSub { min-height: 1.3em; font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvChipSub { min-height: 1.3em; font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: clip; white-space: nowrap; }
 #reservePanel .rvGlance, #reservePanel .rvNav { flex: none; }
 #reservePanel .rvNav { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #reservePanel .rvArrow { width: 32px; padding: 3px 0; font-size: 18px; line-height: 1; }
