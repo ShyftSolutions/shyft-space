@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 /** A way of its own, so these tests stand on the class and not on either real way. */
-function makeWay(other?: () => void, lines: (string | null)[] = []): Way<Card> {
+function makeWay(other?: (home: string) => void, lines: (string | null)[] = []): Way<Card> {
   return {
     hasBody: (status) => status === 200 || status === 401,
     read: () => ({ kind: 'unknown' }),
@@ -92,7 +92,7 @@ function signOutRequest() {
   return { calls, settle: (r: 'ok' | 'fail' | 'error') => settle(r) };
 }
 
-function build(answers: Probe[], other?: () => void) {
+function build(answers: Probe[], other?: (home: string) => void, extra: Partial<SignInDeps<Card>> = {}) {
   const asked: number[] = [];
   const cards: { card: Card; before: (() => void) | undefined }[] = [];
   const notices: { text: string; key: string }[] = [];
@@ -112,6 +112,7 @@ function build(answers: Probe[], other?: () => void) {
       asked.push(Date.now());
       return answers[Math.min(i++, answers.length - 1)]!;
     },
+    ...extra,
   };
   const s = new SignInSession(deps, makeWay(other, lines));
   const before = vi.fn();
@@ -469,5 +470,89 @@ describe('sign out (row 6)', () => {
     const made = count();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(count()).toBe(made);
+  });
+});
+
+describe('a page that is not the office (the reservation board page)', () => {
+  it('another account loads the page again at its own address; the office default is /', async () => {
+    const a = vi.fn();
+    const first = build([IN('m-1'), IN('m-2')], a);
+    await first.s.start();
+    first.net.connect(JOIN);
+    last().open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a).toHaveBeenCalledWith('/');
+
+    const b = vi.fn();
+    const page = build([IN('m-1'), IN('m-2')], b, { home: '/reservations' });
+    await page.s.start();
+    page.net.connect(JOIN);
+    last().open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b).toHaveBeenCalledWith('/reservations');
+  });
+
+  it('shows the page\'s own waiting line and not the way\'s', async () => {
+    vi.useFakeTimers();
+    const mine: (string | null)[] = [];
+    const { s } = build([{ kind: 'unknown' }, IN()], undefined, { waitLine: (t) => void mine.push(t) });
+    const started = s.start(() => 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mine).toEqual(['Connecting…']);
+    await vi.advanceTimersByTimeAsync(600);
+    await started;
+    expect(mine).toEqual(['Connecting…', null]);
+  });
+
+  it('uses the way\'s line when the page gives none', async () => {
+    const { s, lines } = build([{ kind: 'unknown' }, IN()]);
+    const started = s.start(() => 1);
+    await vi.advanceTimersByTimeAsync(600);
+    await started;
+    expect(lines).toEqual(['Connecting…', null]);
+  });
+
+  it('a start card for a signed-out page goes through the page\'s card', async () => {
+    const { s, cards } = build([OUT]);
+    void s.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards.map((c) => c.card)).toEqual(['start']);
+  });
+});
+
+describe('the "back to your call" mark', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    store.set('shyft-office:signing-in-again', String(Date.now()));
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+  });
+
+  const run = async (extra: object) => {
+    const { openOidcSession } = await import('../../src/oidc-client');
+    const cards: unknown[] = [];
+    const s = openOidcSession({ notice() {}, card: (c) => void cards.push(c), ask: async () => IN(), ...extra }, true)!;
+    let me: unknown;
+    void s.start().then((m) => (me = m));
+    await vi.advanceTimersByTimeAsync(0);
+    return { me, cards };
+  };
+
+  it('is used up by an office tab and shows the back-to-call card', async () => {
+    const { me, cards } = await run({});
+    expect(me).toBeUndefined();
+    expect(cards).toHaveLength(1);
+    expect(store.size).toBe(0);
+  });
+
+  it('is left alone by the board page (plain): it gets the person and no card, and the mark stays for the call tab', async () => {
+    const { me, cards } = await run({ plain: true });
+    expect(me).toEqual({ memberId: 'm-1', name: 'Alex' });
+    expect(cards).toEqual([]);
+    expect(store.has('shyft-office:signing-in-again')).toBe(true);
   });
 });

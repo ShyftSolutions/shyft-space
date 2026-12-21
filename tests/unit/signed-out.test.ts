@@ -119,3 +119,35 @@ describe('the card', () => {
     expect(off).not.toHaveBeenCalled();
   });
 });
+
+// The board page asks for its own address: the module shows one card per page, so each case loads it again.
+describe('the portal card\'s button goes to the page that asked', () => {
+  async function press(kind: 'signed-out' | 'no-access' | { title: string; text: string; button: string; href: string; role: 'dialog' }, home?: string) {
+    vi.resetModules();
+    const { applyOfficeTag: tag } = await import('../../src/base');
+    tag({ base: '/apps/office', portal: true });
+    const { showSignedOut: show } = await import('../../src/signed-out');
+    assigned.length = 0;
+    const before = body.children.length;
+    if (home === undefined) show(kind);
+    else show(kind, undefined, home);
+    const card = body.children[body.children.length - 1]!;
+    expect(body.children.length).toBe(before + 1);
+    card.find((e) => e.tagName === 'BUTTON')!.listeners.click![0]!({});
+    return [...assigned];
+  }
+
+  it('is the office by default, as before', async () => {
+    expect(await press('signed-out')).toEqual(['/apps/office/']);
+  });
+
+  it('is /reservations when the page passes it, for both portal cards, with the prefix put on', async () => {
+    expect(await press('signed-out', '/reservations')).toEqual(['/apps/office/reservations']);
+    expect(await press('no-access', '/reservations')).toEqual(['/apps/office/reservations']);
+  });
+
+  it('leaves a card that brings its own address alone (a provider card)', async () => {
+    const own = { title: 'Welcome', text: 't', button: 'Sign in', href: '/auth/start', role: 'dialog' as const };
+    expect(await press(own, '/reservations')).toEqual(['/apps/office/auth/start']);
+  });
+});

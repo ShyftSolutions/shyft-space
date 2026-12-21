@@ -7,8 +7,11 @@ import type { Me } from './portal-session';
 import { SignInSession, type SignInDeps, type Way } from './sign-in-client';
 import { takeMark } from './signed-out-answers';
 
-/** What the page shows; the answer to a question may be replaced in tests. */
-export type OidcDeps = SignInDeps<CardWords>;
+/**
+ * What the page shows; the answer to a question may be replaced in tests. `plain` leaves the "back to your call" mark alone: the
+ * mark belongs to the office tab a call is in, and the reservation board page has no call and must not use it up.
+ */
+export type OidcDeps = SignInDeps<CardWords> & { plain?: true };
 
 let waitBox: HTMLElement | null = null;
 
@@ -37,7 +40,7 @@ const oidcWay: Way<CardWords> = {
   startCard: oidcStartCard,
   endCard: () => OIDC_CARDS['signed-out'], // an ended visit is never "no access" here
   waitLine,
-  onOtherAccount: () => location.assign(at('/')),
+  onOtherAccount: (home) => location.assign(at(home)),
 };
 
 /** One visit with a provider sign-in. */
@@ -65,7 +68,7 @@ export class OidcSession extends SignInSession<CardWords> {
    */
   override async start(random?: () => number): Promise<Me> {
     const me = await super.start(random);
-    if (!takeMark((this.wrapped.now ?? Date.now)())) return me;
+    if (this.wrapped.plain || !takeMark((this.wrapped.now ?? Date.now)())) return me;
     this.wrapped.card(OIDC_CARDS['back-to-call']);
     return new Promise<Me>(() => {});
   }
