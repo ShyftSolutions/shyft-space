@@ -228,7 +228,7 @@ describe('a board connection is not a person in the office', () => {
     await boot();
     const A = await join('Ana');
     const B = await board({ memberId: newMemberId(), name: 'Ben' });
-    B.send({ t: 'join', name: 'Sneaky', look: {}, memberId: newMemberId() });
+    B.send({ t: 'join', name: 'Sneaky', look: { shirt: '#111111', hair: '#111111', skin: '#8d5524' }, memberId: newMemberId() });
     await wait(200);
     expect(B.log().filter((m) => m.t === 'welcome')).toEqual([]);
     expect(A.all('join')).toEqual([]);
