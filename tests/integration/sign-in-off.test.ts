@@ -49,7 +49,7 @@ describe('sign-in off is today', () => {
     const welcome = a.all('welcome')[0];
     expect(Object.keys(welcome).sort()).toEqual([
       'canBuild', 'companions', 'deskLooks', 'helper', 'ice', 'id', 'isAdmin', 'items', 'layoutRev', 'now', 'objects', 'office',
-      'players', 'season', 'session', 'sprites', 't', 'tzOffsetMin',
+      'players', 'reservations', 'season', 'session', 'sprites', 't', 'tzOffsetMin',
     ]);
     const b = await join('Bo', { memberId: newMemberId() });
     const ana = b.all('welcome')[0].players.find((p) => p.id === a.id)!;

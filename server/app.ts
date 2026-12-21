@@ -10,7 +10,7 @@ import {
   AREAS, MAP_H, MAP_W, SPAWN, areaAt, areaById, deskAt, deskById, getWorld, isBlocking, nearestFreeTile, nearestFreeTileNear, setWorld, validateOffice,
 } from '../shared/map';
 import { compileWorld } from '../shared/world';
-import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ServerMsg } from '../shared/protocol';
+import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ReserveRefusal, ServerMsg } from '../shared/protocol';
 import { isMemberId, isUuid } from '../shared/member';
 import { LINK_DWELL_MS, positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
@@ -34,7 +34,8 @@ import { seasonOf } from '../shared/season';
 import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
 import { PointingEngine, type PointingTimings } from './pointing';
 import { PointingStore } from './pointing-store';
-import type { ReservationApp } from '../shared/reservations';
+import { DEFAULT_APPS, firstName, readReserve, type ReservationApp } from '../shared/reservations';
+import { ReservationBoard, ReservationStore } from './reservations';
 import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
 import type { Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
@@ -131,6 +132,8 @@ export interface ServerOptions {
   reservationApps?: ReservationApp[] | null;
   /** The clock the reservation board uses, in ms; tests drive it. Default `Date.now`. */
   reservationsNow?: () => number;
+  /** How often ended bookings are dropped from the reservation board; tests shorten it. Default 60 s. */
+  reservationsSweepMs?: number;
   /** The office's clock: where it starts (default: now) and which hemisphere the seasons follow. */
   clock?: { startAt?: number; hemisphere?: 'north' | 'south'; now?: () => number; seasonCheckMs?: number };
   /**
@@ -255,6 +258,10 @@ const PER_SECOND = {
 const NOT_ARRIVED = 'Still connecting. Send that again in a moment.';
 /** Most chat lines from one connection in a minute. */
 const CHAT_PER_MINUTE: Limit = { count: 60 };
+/** Most reservation requests (books and cancels, answered or refused) from one member in a minute. */
+const RESERVE_PER_MINUTE: Limit = { count: 30 };
+/** The name the sign-in gives an account without one (server/sign-in.ts); on the board it reads as this. */
+const ACCOUNT_PLACEHOLDER = 'shyft colleague';
 
 /**
  * Which PER_SECOND line each message type is counted against before it is handled. Kinds with a limit of their own in their
@@ -946,6 +953,29 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   const pointingTimer = setInterval(guarded('pointing tick', () => pointing.tick()), pointing.tickMs);
   pointingTimer.unref();
+
+  // Reservation board: bookings in data/reservations.json, the same board for everyone; off with RESERVATION_APPS=off.
+  // (`book` is the pets' book, so this one is the reservation board.)
+  const reservationApps = opts.reservationApps === undefined ? DEFAULT_APPS : opts.reservationApps;
+  const reservationsNow = opts.reservationsNow ?? Date.now;
+  const reservationBoard = reservationApps
+    ? (() => {
+        const { store: resStore, bookings } = ReservationStore.load(dataDir, reservationsNow());
+        return new ReservationBoard({ apps: reservationApps, store: resStore, bookings, now: reservationsNow });
+      })()
+    : null;
+  /** The first name a member books under: the signed-in account's name, else the name they joined with. */
+  const bookingName = (c: Conn): string => {
+    const full = socketIds.get(c.ws)?.name ?? c.p.name;
+    return full.trim().toLowerCase() === ACCOUNT_PLACEHOLDER ? 'Colleague' : firstName(full);
+  };
+  const reservationTimer = reservationBoard
+    ? setInterval(guarded('reservations sweep', () => {
+        const ids = reservationBoard.sweep();
+        if (ids.length) broadcast({ t: 'reservationsGone', ids });
+      }), opts.reservationsSweepMs ?? 60_000)
+    : undefined;
+  reservationTimer?.unref();
   /** Rings waiting for an answer, keyed `<ringer>><recipient>`, and when each was last sent. */
   const rings = new Map<string, number>();
   const lastWave = new Map<string, number>();
@@ -1249,6 +1279,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           items: itemInfos(),
           ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
           companions: book.views(p.memberId),
+          ...(reservationBoard
+            ? {
+                reservations: {
+                  apps: reservationBoard.apps,
+                  bookings: reservationBoard.views(),
+                  me: p.memberId.startsWith('eph-') ? null : bookingName(c),
+                  ...(reservationBoard.readOnly ? { readOnly: true as const } : {}),
+                },
+              }
+            : {}),
         });
         sendAdminState(c);
         // Back after being away: once, who looked after their pet and plants meanwhile.
@@ -1527,6 +1567,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         office.setAreaAllowed(msg.areaId, ids.map((m) => m.toLowerCase()));
         sendAdminState(conn);
       }
+    } else if (msg.t === 'reserve') {
+      handleReserve(ws, conn, msg);
     } else if (msg.t === 'chat') {
       // Per member, kept after they leave (swept once old), so reconnecting does not start a new minute. A guest gets a new
       // id with each connection, so for guests this stays per connection.
@@ -1777,6 +1819,37 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
    * Pen ink on a share. The server keeps no stroke: it checks who may draw, and passes the ink on to the other members of the
    * sharer's conversation at once (not on the link tick).
    */
+  /**
+   * A book or cancel on the reservation board. Malformed requests are dropped; every other one is answered with its `req`.
+   * Check, change, save and broadcast happen in this one synchronous turn, so two overlapping books can never both win.
+   */
+  function handleReserve(ws: WebSocket, conn: Conn, raw: Extract<ClientMsg, { t: 'reserve' }>) {
+    const op = readReserve(raw);
+    if (!op) return;
+    const me = conn.p;
+    const refuse = (code: ReserveRefusal) => send(ws, { t: 'reserveResult', req: op.req, ok: false, code });
+    // Per member, kept after they leave (swept once old), so a reconnect or a second tab does not start a new minute.
+    if (!perMinute.take(`reserve:${me.memberId}`, RESERVE_PER_MINUTE)) return refuse('limit');
+    if (!reservationBoard) return refuse('off');
+    if (me.memberId.startsWith('eph-')) return refuse('guest');
+    if (reservationBoard.readOnly) return refuse('read-only');
+    if (op.op === 'book') {
+      const result = reservationBoard.book(me.memberId, bookingName(conn), op);
+      if (!result.ok) {
+        return send(ws, { t: 'reserveResult', req: op.req, ok: false, code: result.code, ...(result.conflict ? { conflict: result.conflict } : {}) });
+      }
+      broadcast({ t: 'reservation', booking: result.booking });
+      send(ws, { t: 'reserveResult', req: op.req, ok: true, id: result.booking.id });
+      console.log(`reservation: ${who(me, logNames)} booked ${op.app} from ${new Date(op.start).toISOString()} for ${op.hours} h`);
+    } else {
+      const result = reservationBoard.cancel(me.memberId, op.id);
+      if (!result.ok) return refuse(result.code);
+      broadcast({ t: 'reservationsGone', ids: [op.id] });
+      send(ws, { t: 'reserveResult', req: op.req, ok: true, id: op.id });
+      console.log(`reservation: ${who(me, logNames)} cancelled a booking`);
+    }
+  }
+
   function handleInk(ws: WebSocket, me: PlayerState, msg: Extract<ClientMsg, { t: 'ink' | 'inkClear' | 'inkAllow' }>) {
     const points = msg.t === 'ink' && Array.isArray(msg.pts) ? msg.pts.length / 2 : 0;
     if (!within('ink', me.id, points)) {
@@ -1913,6 +1986,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     clearInterval(jamTimer);
     pointing.close(); // the last saves (later ones are ignored), then the clock stops
     clearInterval(pointingTimer);
+    clearInterval(reservationTimer);
+    reservationBoard?.close(); // every change was written when it was made; this retries one that failed
     clearInterval(seasonTimer);
     clearInterval(moveLogTimer);
     clearInterval(relayTimer);
@@ -1947,6 +2022,8 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(arenaTimer);
       clearInterval(jamTimer);
       clearInterval(pointingTimer);
+      clearInterval(reservationTimer);
+      reservationBoard?.close();
       clearInterval(seasonTimer);
       clearInterval(moveLogTimer);
       clearInterval(relayTimer);
