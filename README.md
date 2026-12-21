@@ -549,6 +549,7 @@ the check of who is linked to whom works as usual. The office counts all of them
 | `TURN_URL` | Optional TURN relay for people behind strict firewalls: one address, or several separated by commas (such as `turn:relay.example:3478,turns:relay.example:5349`), each starting with `turn:`, `turns:`, `stun:` or `stuns:` (with `TURN_SECRET`, only `turn:` or `turns:`). A `turn:` or `turns:` address needs a login, `TURN_USER` and `TURN_PASS` or `TURN_SECRET`; without one browsers refuse every call, so the server does not start. Calls go directly between browsers over public STUN otherwise |
 | `TURN_USER`, `TURN_PASS` | One fixed login for the relay, the same for everyone: both required with a `turn:` or `turns:` address in `TURN_URL` unless `TURN_SECRET` is set, and not together with it |
 | `TURN_SECRET` | Optional: the relay's shared secret (see Deploying, Calls). With it set, everyone who connects gets their own login for `TURN_URL` that stops working after `TURN_TTL_S`, and an open page is sent a new one every half of that time; `TURN_URL` is then required and `TURN_USER`/`TURN_PASS` must be unset. At least 32 characters (make one with `openssl rand -hex 32`); empty or only spaces counts as unset. Never printed |
+| `RESERVATION_APPS` | What the reservation board offers. Unset or empty: the six the team has always had (`vw_1:VW Box 1,vw_2:VW Box 2,vw_3:VW Box 3,vw_4:VW Box 4,ogc_services:OGC Services,shredder:Shredder`). Otherwise `id:Name` pairs separated by commas, 1 to 12 of them: ids of 1 to 32 lower-case letters, digits or underscores, each used once; names of 1 to 40 printable characters. `off` (any case) turns the board off: no board, no button, no file. Read when the server starts, so a change needs a restart. Bookings of an id taken out of the list stay in the file, are no longer shown and run out as usual |
 | `TURN_TTL_S` | How long a login made with `TURN_SECRET` lasts, in whole seconds: 600 to 172800, default 86400 (24 hours). Ignored without `TURN_SECRET` |
 
 A setting with a bad value stops the server at start with one line naming the setting (a secret or an address is never repeated in it). Every setting is optional; with none set, the server runs as it always has.
@@ -639,6 +640,15 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   the relay's TLS certificate) on the relay, plus its relay port range (coturn's
   `min-port` to `max-port`, 49152 to 65535 unless set). The older way, one fixed login for everyone (`TURN_USER`,
   `TURN_PASS`), still works; the start line says which one is in use.
+- **Reservations.** The board's bookings are in `<data folder>/reservations.json`, written beside itself and renamed on
+  every booking and cancel, so a booking that was confirmed survives a crash or a hard stop. A booking is deleted once it
+  has ended (at start and every minute); current and future ones are kept. A file the office cannot read is moved aside as
+  `reservations.unreadable-<time>.json` (left for you to read; backups skip it) and the board starts empty; a single bad
+  entry is skipped with one warning. A file written by a newer version is left untouched and the board is read-only until
+  that version runs again. To clear the board, stop the office and delete the file. There is no admin cancel: to remove
+  one booking, stop the office, delete its entry from the file and start it again. Only one office may use a data folder
+  at a time. With sign-in off, a booking is owned by a member id the browser keeps, as strong as a desk claim (anyone who
+  copies someone's member id can act as them); with sign-in on it is the account's.
 - **Sign-in.** Take `OIDC_CLIENT_SECRET` and `SESSION_SECRET` from your secret store, set an `https://` `PUBLIC_URL`, and
   start on a fresh data volume (see Signing in). Behind a company portal there is no secret to store: set the portal's
   three addresses and names and start on a fresh data volume (see Behind a company portal).
@@ -647,8 +657,9 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
 
 Everything the office saves is in its data folder (`DATA_DIR`; `data/` in the repository, `/data` in the image): desk
 claims, rooms and settings (`office-state.json`), the published office and its drafts (`layout.json`), custom objects
-(`objects/`), studio items and drafts (`items/`, `studio/`) and Pointing Room sessions (`pointing/`). Saved characters
-are inside `office-state.json`.
+(`objects/`), studio items and drafts (`items/`, `studio/`), Pointing Room sessions (`pointing/`) and the reservation board
+(`reservations.json`). Saved characters are inside `office-state.json`. A copy of `reservations.json` put back later loses
+the bookings that have ended by then at the next start.
 
 **Make a copy.** It is safe while the office runs: every file is written beside itself and renamed into place, so each
 file copied is whole.
@@ -730,6 +741,9 @@ carry it too).
 - `shared/proximity.ts`: who is linked to whom (distance, walls, private areas, desks, status). Pure functions. An
   open-floor call starts once two people have kept about the same place next to each other for about half a second
   (standing or walking together), so walking past someone opens nothing; leaving a call, rooms and desks are instant.
+- `shared/reservations.ts`: the reservation board's rules on whole UTC hours (conflicts, the booking window, owner-only
+  cancel, ended bookings, the checks on every request, the `RESERVATION_APPS` reader), used by the server and the browser.
+  `server/reservations.ts` keeps the bookings and `data/reservations.json` and is the one judge of every book and cancel.
 - `shared/protocol.ts`: WebSocket message types. `shared/sprites.ts`, `shared/status.ts`: the sprite-sheet format and
   status rules, shared by the server, the browser and the command-line tools.
 - `server/app.ts`: the server. It decides who can see, hear and message whom; browsers only play the calls.
