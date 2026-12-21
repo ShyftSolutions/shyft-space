@@ -144,16 +144,20 @@ function dayPhrases(ms: number, now: number): { long: string; short: string } | 
 }
 
 /**
- * The words on one app's chip right now. Free: `Free`. Busy: `Jordan until 3 PM` (`until tomorrow 8 AM`, then `until Tue 8 AM`), with a
+ * The words on one app's chip right now. Free: `Free`. Busy: `Jordan until 3 PM` (`until tomorrow 8 AM`, then `until Tue 8 AM`, then
+ * `Busy until Tue 8 AM` with the name dropped, only where that is shorter), with a
  * second line for when it is free for good: `Free at 5 PM`, or on another day `Free tomorrow 12 PM`, `Free Tue 12 PM`, `Tue 12 PM`.
  */
 export function glanceWords(g: Glance, now: number): GlanceWords {
   if (g.state === 'free') return { main: ['Free'], sub: [] };
   const until = dayPhrases(g.until, now);
   const untilTime = hourLabel(g.until);
-  const main = until
+  const named = until
     ? [`${g.name} until ${until.long} ${untilTime}`, `${g.name} until ${until.short} ${untilTime}`]
     : [`${g.name} until ${untilTime}`];
+  // The name goes before any name is cut: "Busy until Tue 12 PM" (a name shorter than that word has nothing to give up).
+  const anon = named.map((m) => `Busy${m.slice(g.name.length)}`);
+  const main = [...named, ...anon.filter((m) => m.length < named[named.length - 1].length)];
   const free = dayPhrases(g.freeAt, now);
   const freeTime = hourLabel(g.freeAt);
   const sub = free

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { firstFitting, whoLineText } from '../../src/reservations/panel';
+import { chipRungs, firstFitting, focusAfterCancel, whoLineText } from '../../src/reservations/panel';
 
 describe('no notes', () => {
   it('the panel has no text field, text area or note anywhere (only buttons and the three selects of the confirm pop)', () => {
@@ -86,5 +86,33 @@ describe('the words that fit', () => {
     expect(firstFitting(words, (t) => t.length <= 21)).toBe(words[1]);
     expect(firstFitting(words, () => false)).toBe(words[2]);
     expect(firstFitting([], () => true)).toBe('');
+  });
+});
+
+describe('focus after a cancel from Mine', () => {
+  const keys = ['cancel-a', 'cancel-b', 'cancel-c'];
+  it('goes to the next row, else the one above, else nowhere (the grid)', () => {
+    expect(focusAfterCancel(keys, 'cancel-a')).toBe('cancel-b');
+    expect(focusAfterCancel(keys, 'cancel-b')).toBe('cancel-c');
+    expect(focusAfterCancel(keys, 'cancel-c')).toBe('cancel-b');
+    expect(focusAfterCancel(['cancel-a'], 'cancel-a')).toBeNull();
+    expect(focusAfterCancel([], 'cancel-a')).toBeNull();
+  });
+  it('still picks a row when the cancelled one is not listed', () => {
+    expect(focusAfterCancel(['cancel-x'], 'cancel-a')).toBe('cancel-x');
+  });
+});
+
+describe('chip rungs', () => {
+  it('keep the name first, then say "Busy" with the same time', () => {
+    const rungs = chipRungs(['Jordan until tomorrow 8 AM', 'Jordan until Tue 8 AM', 'Busy until Tue 8 AM'], 'Jordan');
+    expect(rungs).toEqual([
+      { name: 'Jordan', rest: ' until tomorrow 8 AM' },
+      { name: 'Jordan', rest: ' until Tue 8 AM' },
+      { name: 'Busy', rest: ' until Tue 8 AM' },
+    ]);
+  });
+  it('a name that starts like the Busy wording is still told apart', () => {
+    expect(chipRungs(['B until 3 PM', 'Busy until 3 PM'], 'B')).toEqual([{ name: 'B', rest: ' until 3 PM' }, { name: 'Busy', rest: ' until 3 PM' }]);
   });
 });

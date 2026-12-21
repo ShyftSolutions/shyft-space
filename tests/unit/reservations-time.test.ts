@@ -172,12 +172,12 @@ describe('glance words', () => {
   });
 
   it('busy today: the time stays on the line, the sub says when it is free', () => {
-    expect(glanceWords(busy(0, 15, 0, 17), now)).toEqual({ main: ['Jordan until 3 PM'], sub: ['Free at 5 PM', '5 PM'] });
+    expect(glanceWords(busy(0, 15, 0, 17), now)).toEqual({ main: ['Jordan until 3 PM', 'Busy until 3 PM'], sub: ['Free at 5 PM', '5 PM'] });
   });
 
   it('busy until tomorrow: longest first, the weekday next, the day word lower case', () => {
     const w = glanceWords(busy(1, 8, 1, 8), now);
-    expect(w.main).toEqual(['Jordan until tomorrow 8 AM', 'Jordan until Tue 8 AM']);
+    expect(w.main.slice(0, 2)).toEqual(['Jordan until tomorrow 8 AM', 'Jordan until Tue 8 AM']);
   });
 
   it('free tomorrow: the first sub is "Free tomorrow 12 PM", then shorter ones', () => {
@@ -187,8 +187,19 @@ describe('glance words', () => {
 
   it('free several days on: the date, then the weekday', () => {
     const w = glanceWords(busy(3, 9, 3, 18), now);
-    expect(w.main).toEqual(['Jordan until Thu Dec 24 9 AM', 'Jordan until Thu 9 AM']);
+    expect(w.main.slice(0, 2)).toEqual(['Jordan until Thu Dec 24 9 AM', 'Jordan until Thu 9 AM']);
     expect(w.sub).toEqual(['Free Thu Dec 24 6 PM', 'Free Thu 6 PM', 'Thu 6 PM']);
+  });
+
+  it('narrow: the name is dropped ("Busy until Tue 12 PM") after the name wordings and before any name is cut', () => {
+    const w = glanceWords(busy(1, 8, 1, 12), now);
+    expect(w.main).toEqual(['Jordan until tomorrow 8 AM', 'Jordan until Tue 8 AM', 'Busy until Tue 8 AM']);
+    expect(glanceWords(busy(3, 9, 3, 18), now).main.at(-1)).toBe('Busy until Thu 9 AM');
+  });
+
+  it('a name shorter than "Busy" has nothing to give up: no Busy rung', () => {
+    const g: Glance = { state: 'busy', name: 'Al', until: at(0, 15), freeAt: at(0, 17) };
+    expect(glanceWords(g, now).main).toEqual(['Al until 3 PM']);
   });
 
   it('every rung keeps its time whole, and rungs only get shorter', () => {
@@ -206,7 +217,7 @@ describe('glance words', () => {
     const n = new Date(2027, 0, 12, 10, 45).getTime();
     const slot = new Date(2027, 0, 12, 15, 30).getTime();
     const g: Glance = { state: 'busy', name: 'Priya', until: slot, freeAt: slot };
-    expect(glanceWords(g, n)).toEqual({ main: ['Priya until 3:30 PM'], sub: ['Free at 3:30 PM', '3:30 PM'] });
+    expect(glanceWords(g, n)).toEqual({ main: ['Priya until 3:30 PM', 'Busy until 3:30 PM'], sub: ['Free at 3:30 PM', '3:30 PM'] });
   });
 
   it('ends of bookings agree with bookingEnd (the words use the shared end)', () => {

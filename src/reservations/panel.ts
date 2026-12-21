@@ -59,6 +59,33 @@ export function firstFitting(options: readonly string[], fits: (text: string) =>
   return options.find(fits) ?? options[options.length - 1] ?? '';
 }
 
+/** After a cancel from the Mine list: the key of the Cancel button that takes the focus (the next row, else the one above), or null when the list is empty. */
+export function focusAfterCancel(keys: readonly string[], cancelled: string): string | null {
+  const i = keys.indexOf(cancelled);
+  const rest = keys.filter((k) => k !== cancelled);
+  if (rest.length === 0) return null;
+  return rest[Math.min(Math.max(i, 0), rest.length - 1)];
+}
+
+/** One rung of a busy or free chip's first line: the name (or "Busy") and what follows it. */
+export interface ChipRung {
+  name: string;
+  rest: string;
+}
+
+/**
+ * Splits the wordings of glanceWords into rungs. A wording that starts with the person's name keeps it; the "Busy until ..." wordings
+ * (the name dropped) say "Busy". The last name-keeping rung is where a name is cut, only when no rung fits.
+ */
+export function chipRungs(main: readonly string[], name: string): ChipRung[] {
+  return main.map((m) => {
+    const lead = `${name} until`;
+    if (m.startsWith(lead)) return { name, rest: m.slice(name.length) };
+    if (m.startsWith('Busy until')) return { name: 'Busy', rest: m.slice('Busy'.length) };
+    return { name: m, rest: '' };
+  });
+}
+
 /** The line in the header: who I book as, or why I can only look, then the zone the times are in. */
 export function whoLineText(me: string | null, readOnly: boolean, zone: string): string {
   const sentence = me === null ? refusalText('guest', null, '', 0) : readOnly ? refusalText('read-only', null, '', 0) : '';
@@ -71,9 +98,8 @@ interface ChipFit {
   name: HTMLElement;
   time: HTMLElement;
   sub: HTMLElement;
-  nameText: string;
-  /** What follows the name on the first line, longest first (nothing for a free app). */
-  rests: string[];
+  /** The wordings of the first line, longest first; the name part of the last rung that keeps the person's name is cut with "..." when none fits. */
+  rungs: ChipRung[];
   subs: string[];
 }
 
@@ -339,11 +365,9 @@ export class ReservationPanel {
         name: el('span', 'rvChipName'),
         time: el('span', 'rvChipTime'),
         sub: el('span', 'rvChipSub'),
-        nameText: g.state === 'busy' ? g.name : words.main[0],
-        rests: [],
+        rungs: g.state === 'busy' ? chipRungs(words.main, g.name) : [{ name: words.main[0], rest: '' }],
         subs: words.sub,
       };
-      fit.rests = words.main.map((m) => (m.startsWith(fit.nameText) ? m.slice(fit.nameText.length) : ''));
       main.append(fit.name, fit.time);
       chip.append(el('span', 'rvChipApp', a.name), main, fit.sub);
       const full = `${a.name}: ${words.main[0]}${words.sub[0] ? `. ${words.sub[0]}` : ''}`;
@@ -358,21 +382,26 @@ export class ReservationPanel {
 
   /**
    * Each chip says the longest of its wordings that fits (the list is longest first, src/reservations/time.ts glanceWords): a time is never cut.
-   * Only a name may be shortened with "...", when even the shortest wording is too wide.
+   * A busy chip drops the name ("Busy until Tue 12 PM") before the name is cut; only when even that is too wide is the name shortened with "...".
    */
   private fitChips(): void {
     const measure = !this.root.hidden; // nothing to measure while the board is not on screen: the longest wording, and the next size change chooses again
     for (const c of this.chips) {
-      c.name.textContent = c.nameText;
+      const show = (r: ChipRung): void => {
+        c.name.textContent = r.name;
+        c.time.textContent = r.rest;
+      };
       if (!measure) {
-        c.time.textContent = c.rests[0] ?? '';
+        show(c.rungs[0]);
         c.sub.textContent = c.subs[0] ?? '';
         continue;
       }
-      c.time.textContent = firstFitting(c.rests, (rest) => {
-        c.time.textContent = rest;
+      const keepsName = c.rungs.filter((r) => r.name === c.rungs[0].name);
+      const fitting = c.rungs.find((r) => {
+        show(r);
         return c.name.scrollWidth <= c.name.clientWidth;
       });
+      show(fitting ?? keepsName[keepsName.length - 1]);
       c.sub.textContent = firstFitting(c.subs, (text) => {
         c.sub.textContent = text;
         return c.sub.scrollWidth <= c.sub.clientWidth;
@@ -622,6 +651,10 @@ export class ReservationPanel {
       return;
     }
     const fromPop = !!this.pop;
+    // Taken now: the server's broadcast redraws the list before the answer comes, and the pressed button (the focus) is gone by then.
+    const fromList = this.mineEl.contains(document.activeElement);
+    const mineKeys = (): string[] => [...this.mineEl.querySelectorAll<HTMLElement>('.rvCancel')].map((e) => e.dataset.fk ?? '');
+    const nextKey = fromList ? focusAfterCancel(mineKeys(), `cancel-${id}`) : null;
     const label = pressed?.textContent ?? '';
     if (pressed) {
       pressed.disabled = true;
@@ -642,11 +675,10 @@ export class ReservationPanel {
     this.pop = null;
     const now = this.clock();
     this.say(`Cancelled ${this.appName(b.app)}, ${rangeLabel(b.start, bookingEnd(b), now)}.`);
-    const fromList = this.mineEl.contains(document.activeElement);
     this.render();
     // The button that was pressed is gone: the focus goes to the next Cancel in the list, or back to the grid, so the keyboard keeps its place.
     if (fromPop || fromList) {
-      const next = fromList ? this.mineEl.querySelector<HTMLElement>('.rvCancel') : null;
+      const next = nextKey === null ? null : ([...this.mineEl.querySelectorAll<HTMLElement>('.rvCancel')].find((e) => e.dataset.fk === nextKey) ?? null);
       (next ?? this.cells[this.focusCell.row][this.focusCell.i]).focus({ preventScroll: true });
     }
   }
