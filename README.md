@@ -653,8 +653,9 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   every booking and cancel, so a booking that was confirmed survives a crash or a hard stop. A booking is deleted once it
   has ended (at start and every minute); current and future ones are kept. A file the office cannot read is moved aside as
   `reservations.unreadable-<time>.json` (left for you to read; backups skip it) and the board starts empty; a single bad
-  entry is skipped with one warning. A file written by a newer version is left untouched and the board is read-only until
-  that version runs again. To clear the board, stop the office and delete the file. There is no admin cancel: to remove
+  entry is skipped with one warning, and is gone from the file at the next save. A file written by a newer version is left
+  untouched and the board is read-only until that version runs again; so is a file that cannot be opened at all (its
+  permissions, a disk error), until the office restarts. To clear the board, stop the office and delete the file. There is no admin cancel: to remove
   one booking, stop the office, delete its entry from the file and start it again. Only one office may use a data folder
   at a time. With sign-in off, a booking is owned by a member id the browser keeps, as strong as a desk claim (anyone who
   copies someone's member id can act as them); with sign-in on it is the account's.

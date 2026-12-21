@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReservationBoard, ReservationStore, RESERVATIONS_FILE } from '../../server/reservations';
+import { ReservationBoard, ReservationStore, RESERVATIONS_FILE, bookingFirstName } from '../../server/reservations';
 import { DEFAULT_APPS, HOUR, type Booking } from '../../shared/reservations';
 
 // A whole UTC hour, a little past it.
@@ -94,6 +94,9 @@ describe('ReservationStore.load', () => {
       { ...booking(6), id: 'x'.repeat(41) },
       { ...booking(7), app: 'a'.repeat(33) },
       { ...booking(8), name: 42 },
+      { ...booking(9), id: 'b"9' },
+      { ...booking(10), id: 'b 10' },
+      { ...booking(11), id: '' },
       'not a booking',
     ];
     writeFile({ v: 1, bookings: [good, ...bad] });
@@ -148,6 +151,35 @@ describe('ReservationStore.load', () => {
     store.close();
     expect(fs.readFileSync(file(), 'utf8')).toBe(text);
     expect(asideFiles()).toEqual([]);
+  });
+
+  it('keeps ids of letters, digits, - and _ up to 40 characters', () => {
+    const kept = [booking(1, { id: 'Ab-9_z' }), booking(2, { id: 'x'.repeat(40) }), booking(3, { id: '6f1c2a4e-0b7d-4c1e-9a2b-3c4d5e6f7a8b' })];
+    writeFile({ v: 1, bookings: kept });
+    expect(ReservationStore.load(dir, NOW).bookings).toEqual(kept);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves a file it cannot read untouched (not a missing one), warns once, and is read-only', () => {
+    const text = JSON.stringify({ v: 1, bookings: [booking(1)] });
+    writeFile(text);
+    fs.chmodSync(file(), 0o000);
+    try {
+      fs.readFileSync(file());
+      return; // running as a user who reads anything: nothing to prove here
+    } catch {
+      // the case under test
+    }
+    const { store, board: b } = board();
+    expect(store.readOnly).toBe(true);
+    expect(b.views()).toEqual([]);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(b.book(ANA, 'Ana', { app: 'vw_1', start: T + 5 * HOUR, hours: 1 })).toEqual({ ok: false, code: 'read-only' });
+    store.close();
+    fs.chmodSync(file(), 0o600);
+    expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+    expect(asideFiles()).toEqual([]);
+    expect(store.writes).toBe(0);
   });
 
   it('keeps a booking in memory when the file cannot be written, and does not throw', () => {
@@ -213,5 +245,14 @@ describe('ReservationBoard', () => {
     expect(b.views().map((v) => v.id)).toEqual(['b1']);
     b.book(BEN, 'Ben', { app: 'vw_3', start: T + HOUR, hours: 1 });
     expect(readFile().bookings.map((x) => x.app).sort()).toEqual(['old_app', 'vw_1', 'vw_3']);
+  });
+});
+
+describe('bookingFirstName', () => {
+  it('shows the sign-in placeholder "Shyft colleague" as Colleague, in any case, and others by first name', () => {
+    expect(bookingFirstName('Shyft colleague')).toBe('Colleague');
+    expect(bookingFirstName('  SHYFT Colleague ')).toBe('Colleague');
+    expect(bookingFirstName('Shyft Rivera')).toBe('Shyft');
+    expect(bookingFirstName('jesse.schulz@example.com')).toBe('Jesse');
   });
 });

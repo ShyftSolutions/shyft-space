@@ -3,8 +3,8 @@
 //
 // The file is written beside the real one and renamed, at once on every change (never debounced: a booking that was
 // answered "ok" is on disk), so a crash or a hard stop never loses one and never leaves half a file. Ended bookings are
-// dropped at load and by the sweep. A damaged file is moved aside and the board starts empty; a file from a newer build is
-// left untouched and the board is read-only for the run.
+// dropped at load and by the sweep. A damaged file is moved aside and the board starts empty; a file from a newer build, or
+// one that cannot be read at all (permissions, a disk error), is left untouched and the board is read-only for the run.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,12 +32,22 @@ export const RESERVATIONS_VERSION = 1;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+/** A saved booking id: letters, digits, `-` and `_` (a hand edit may not put anything else in it). */
+const SAVED_ID = new RegExp(`^[A-Za-z0-9_-]{1,${BOOKING_ID_MAX}}$`);
+
+/** The name the sign-in gives an account without one (server/sign-in.ts); on the board it reads as this. */
+const ACCOUNT_PLACEHOLDER = 'shyft colleague';
+
+/** The first name a member books under, from their account's or joined name; a nameless account reads "Colleague". */
+export function bookingFirstName(full: string): string {
+  return full.trim().toLowerCase() === ACCOUNT_PLACEHOLDER ? 'Colleague' : firstName(full);
+}
 
 /** One saved entry, clean, or null when any field breaks the rules a live request is held to. Unknown fields are dropped. */
 function readEntry(v: unknown): Booking | null {
   if (!isObj(v)) return null;
   const { id, app, name, owner, start, hours } = v;
-  if (!isText(id, BOOKING_ID_MAX) || !isText(app, APP_ID_MAX) || !isUuid(owner) || typeof name !== 'string') return null;
+  if (typeof id !== 'string' || !SAVED_ID.test(id) || !isText(app, APP_ID_MAX) || !isUuid(owner) || typeof name !== 'string') return null;
   if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || start % HOUR !== 0) return null;
   if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > MAX_BLOCK_HOURS) return null;
   const clean = cleanName(name, '');
@@ -58,7 +68,7 @@ export class ReservationStore {
 
   private constructor(
     private readonly dir: string,
-    /** The file was written by a newer build: it is never written by this one. */
+    /** The file was written by a newer build, or could not be read: it is never written by this run. */
     readonly readOnly: boolean,
   ) {}
 
@@ -81,8 +91,10 @@ export class ReservationStore {
     try {
       text = fs.readFileSync(file, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`Could not read ${RESERVATIONS_FILE}; the board starts empty:`, (err as Error).message);
-      return { store: new ReservationStore(dir, false), bookings: [] };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { store: new ReservationStore(dir, false), bookings: [] };
+      // The file may be whole (a permission or disk error): never write over it from an empty board.
+      console.warn(`Could not read ${RESERVATIONS_FILE}; it is left as it is and bookings cannot be changed until the office restarts:`, (err as Error).message);
+      return { store: new ReservationStore(dir, true), bookings: [] };
     }
     let parsed: unknown;
     try {

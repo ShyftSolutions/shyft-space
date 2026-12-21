@@ -256,4 +256,13 @@ describe('reservation board over the wire', () => {
     const B = await join('Ben');
     expect(welcomeOf(B).reservations!.bookings).toEqual([]);
   });
+
+  it('(k) with no board clock given it runs on the office clock, so a fake office date can book', async () => {
+    const fake = Math.floor(Date.UTC(2031, 5, 2, 9) / HOUR) * HOUR + 10 * 60_000;
+    await boot({ reservationsNow: undefined, clock: { startAt: fake } });
+    const A = await join('Ana');
+    const start = Math.floor(fake / HOUR) * HOUR + 2 * HOUR;
+    const req = book(A, 'vw_1', start, 1);
+    expect(await result(A, req)).toMatchObject({ req, ok: true });
+  });
 });

@@ -34,8 +34,8 @@ import { seasonOf } from '../shared/season';
 import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
 import { PointingEngine, type PointingTimings } from './pointing';
 import { PointingStore } from './pointing-store';
-import { DEFAULT_APPS, firstName, readReserve, type ReservationApp } from '../shared/reservations';
-import { ReservationBoard, ReservationStore } from './reservations';
+import { DEFAULT_APPS, readReserve, type ReservationApp } from '../shared/reservations';
+import { ReservationBoard, ReservationStore, bookingFirstName } from './reservations';
 import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
 import type { Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
@@ -130,7 +130,7 @@ export interface ServerOptions {
   pointingNow?: () => number;
   /** What the reservation board offers (RESERVATION_APPS); undefined = the six by default, null = the board is off. */
   reservationApps?: ReservationApp[] | null;
-  /** The clock the reservation board uses, in ms; tests drive it. Default `Date.now`. */
+  /** The clock the reservation board uses, in ms; tests drive it. Default the office's clock (OFFICE_FAKE_DATE moves it). */
   reservationsNow?: () => number;
   /** How often ended bookings are dropped from the reservation board; tests shorten it. Default 60 s. */
   reservationsSweepMs?: number;
@@ -260,8 +260,6 @@ const NOT_ARRIVED = 'Still connecting. Send that again in a moment.';
 const CHAT_PER_MINUTE: Limit = { count: 60 };
 /** Most reservation requests (books and cancels, answered or refused) from one member in a minute. */
 const RESERVE_PER_MINUTE: Limit = { count: 30 };
-/** The name the sign-in gives an account without one (server/sign-in.ts); on the board it reads as this. */
-const ACCOUNT_PLACEHOLDER = 'shyft colleague';
 
 /**
  * Which PER_SECOND line each message type is counted against before it is handled. Kinds with a limit of their own in their
@@ -954,28 +952,6 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const pointingTimer = setInterval(guarded('pointing tick', () => pointing.tick()), pointing.tickMs);
   pointingTimer.unref();
 
-  // Reservation board: bookings in data/reservations.json, the same board for everyone; off with RESERVATION_APPS=off.
-  // (`book` is the pets' book, so this one is the reservation board.)
-  const reservationApps = opts.reservationApps === undefined ? DEFAULT_APPS : opts.reservationApps;
-  const reservationsNow = opts.reservationsNow ?? Date.now;
-  const reservationBoard = reservationApps
-    ? (() => {
-        const { store: resStore, bookings } = ReservationStore.load(dataDir, reservationsNow());
-        return new ReservationBoard({ apps: reservationApps, store: resStore, bookings, now: reservationsNow });
-      })()
-    : null;
-  /** The first name a member books under: the signed-in account's name, else the name they joined with. */
-  const bookingName = (c: Conn): string => {
-    const full = socketIds.get(c.ws)?.name ?? c.p.name;
-    return full.trim().toLowerCase() === ACCOUNT_PLACEHOLDER ? 'Colleague' : firstName(full);
-  };
-  const reservationTimer = reservationBoard
-    ? setInterval(guarded('reservations sweep', () => {
-        const ids = reservationBoard.sweep();
-        if (ids.length) broadcast({ t: 'reservationsGone', ids });
-      }), opts.reservationsSweepMs ?? 60_000)
-    : undefined;
-  reservationTimer?.unref();
   /** Rings waiting for an answer, keyed `<ringer>><recipient>`, and when each was last sent. */
   const rings = new Map<string, number>();
   const lastWave = new Map<string, number>();
@@ -1000,6 +976,28 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }), opts.clock?.seasonCheckMs ?? 3_600_000);
   seasonTimer.unref();
+
+  // Reservation board: bookings in data/reservations.json, the same board for everyone; off with RESERVATION_APPS=off.
+  // (`book` is the pets' book, so this one is the reservation board.)
+  const reservationApps = opts.reservationApps === undefined ? DEFAULT_APPS : opts.reservationApps;
+  const reservationsNow = opts.reservationsNow ?? officeNow;
+  const reservationBoard = reservationApps
+    ? (() => {
+        const { store: resStore, bookings } = ReservationStore.load(dataDir, reservationsNow());
+        return new ReservationBoard({ apps: reservationApps, store: resStore, bookings, now: reservationsNow });
+      })()
+    : null;
+  /** The first name a member books under: the signed-in account's name, else the name they joined with. */
+  const bookingName = (c: Conn): string => {
+    return bookingFirstName(socketIds.get(c.ws)?.name ?? c.p.name);
+  };
+  const reservationTimer = reservationBoard
+    ? setInterval(guarded('reservations sweep', () => {
+        const ids = reservationBoard.sweep();
+        if (ids.length) broadcast({ t: 'reservationsGone', ids });
+      }), opts.reservationsSweepMs ?? 60_000)
+    : undefined;
+  reservationTimer?.unref();
 
   // ------------------------------------------------------------ pets and plants (feature 014)
   const book = new CompanionBook({
@@ -1816,10 +1814,6 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /**
-   * Pen ink on a share. The server keeps no stroke: it checks who may draw, and passes the ink on to the other members of the
-   * sharer's conversation at once (not on the link tick).
-   */
-  /**
    * A book or cancel on the reservation board. Malformed requests are dropped; every other one is answered with its `req`.
    * Check, change, save and broadcast happen in this one synchronous turn, so two overlapping books can never both win.
    */
@@ -1850,6 +1844,10 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }
 
+  /**
+   * Pen ink on a share. The server keeps no stroke: it checks who may draw, and passes the ink on to the other members of the
+   * sharer's conversation at once (not on the link tick).
+   */
   function handleInk(ws: WebSocket, me: PlayerState, msg: Extract<ClientMsg, { t: 'ink' | 'inkClear' | 'inkAllow' }>) {
     const points = msg.t === 'ink' && Array.isArray(msg.pts) ? msg.pts.length / 2 : 0;
     if (!within('ink', me.id, points)) {
