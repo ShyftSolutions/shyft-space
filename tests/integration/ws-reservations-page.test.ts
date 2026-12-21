@@ -198,6 +198,7 @@ describe('a board connection is not a person in the office', () => {
     expect(watcherCountBefore).toBe(0);
     const late = await join('Late');
     expect(late.all('welcome')[0].players.map((p) => p.name).sort()).toEqual(['Pete Hiddenname', 'Watcher Olsen']);
+    await watcher.next('join', (m) => m.player.name === 'Late');
     const joins = watcher.all('join').map((m) => m.player.name);
     expect(joins).toEqual(['Olive Secretname', 'Pete Hiddenname', 'Late']);
     expect(watcher.all('leave')).toHaveLength(1);
