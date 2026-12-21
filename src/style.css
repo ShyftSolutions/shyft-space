@@ -143,7 +143,7 @@ html, body {
 /* One line in the slot: during a match the score takes it. */
 /* The call panel starts under the whole top bar (and the pills), between the people list and the open side panel. */
 [data-hud-zone="call"] {
-  position: absolute; top: var(--hud-row2-top, 64px); left: var(--hud-call-left, 16px);
+  position: absolute; top: var(--hud-call-top, var(--hud-row2-top, 64px)); left: var(--hud-call-left, 16px);
   width: max-content; max-width: var(--hud-call-max-w, calc(100vw - 32px));
   display: flex; flex-direction: column;
 }
@@ -484,7 +484,7 @@ body.building #buildBtn { display: none; }
 #chatInput { flex: 1; min-width: 0; font-size: 15px; }
 .chatRow { display: flex; gap: 6px; }
 /* Closed (the start): the same log, clipped to its last two lines (the script keeps it scrolled to the end). It is clipped, never hidden, so a
-   screen reader still hears new lines (role="log"); only the input row goes while it is closed. The preview fades out 10 s after the last new line (src/chat-fade.ts) and is still there for a screen
+   screen reader still hears new lines (role="log"); only the input row goes while it is closed. The preview fades out 6 s after the last new line (src/chat-fade.ts) and is still there for a screen
    reader; a new line, a hover or a focus inside brings it back. With no line yet the box has no size. */
 #chat[data-open="false"] #chatLog { max-height: 42px; overflow: hidden; }
 #chat[data-open="false"] .chatRow { display: none; }
@@ -1031,6 +1031,8 @@ body.building #pointingCue { display: none; }
 /* An opened chat (the person pressed Chat) lies over the board's lower left and stays usable. The closed log would stick out from under the board, so while the board shows it is
    invisible (and takes no clicks) but not removed: it keeps its role="log", and new lines are still read out. */
 :root:has(#pointingBoard:not([hidden])) #chat[data-open="true"] { z-index: var(--z-side); }
+/* An open chat lies over the Reservation board (a centre dialog), so Enter shows it on top. */
+:root:has(#reservePanel:not([hidden])) #chat[data-open="true"] { z-index: var(--z-join); }
 :root:has(#pointingBoard:not([hidden])) #chat[data-open="false"] { opacity: 0; pointer-events: none; }
 #pointingBoard .pbHead { display: flex; align-items: center; gap: 12px; flex: none; }
 #pointingBoard .pbTitle { margin: 0; font: 800 16px/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1322,3 +1324,103 @@ html:has(meta[name="office"][data-sign-in="oidc"]):not([data-signed-in]) #join {
 
 /* Behind a portal the account gives the name: no name field, from the first frame on (before the page's script has run). */
 html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display: none; }
+
+/* ---- The Reservation board (a mock; src/reservations/panel.ts). A centre dialog: apps as rows, hours as columns, the first names of whoever has an app.
+   There is no field for a note anywhere on it, on purpose. */
+/* Anchored on all four sides: 22 px from the window's left and right (centred, at most 1800 px wide on a very wide screen), starting 12 px under the call panel
+   (or the top chips: the centre zone's top plus 4) and ending 12 px over the bar. It is fixed to the window, not placed in the centre zone's box (that box keeps clear of the
+   notices column and the people list, so it stopped short on the right), and its height is fixed by its top and bottom, so the inside stretches to fill it. The grid
+   scrolls inside itself when the window is too small; the rest of the board never scrolls. */
+#reservePanel { position: fixed; top: calc(var(--hud-centre-top, 80px) + 4px); bottom: calc(16px + var(--bar-h) + 12px); left: max(22px, calc(50% - 900px)); right: max(22px, calc(50% - 900px)); z-index: var(--z-centre); overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; --cw: 56px; outline: none; }
+#reservePanel .rvHead { display: flex; align-items: center; gap: 12px; flex: none; }
+#reservePanel .rvTitle { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 16px/1.2 var(--font); white-space: nowrap; }
+#reservePanel .rvTitleIcon svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#reservePanel .rvWho { flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvClose { flex: none; padding: 2px 10px; }
+#reservePanel .rvBody { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
+#reservePanel .rvMain { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+#reservePanel .rvGlance { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }
+#reservePanel .rvChip { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--raise); border-left: 3px solid var(--green); }
+#reservePanel .rvChip.busy { border-left-color: var(--accent-soft); }
+#reservePanel .rvChipApp { font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvChipMain { font: 800 13px/1.3 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvChip.free .rvChipMain { color: var(--green); }
+#reservePanel .rvChipSub { min-height: 1.3em; font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvGlance, #reservePanel .rvNav { flex: none; }
+#reservePanel .rvNav { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#reservePanel .rvArrow { width: 32px; padding: 3px 0; font-size: 18px; line-height: 1; }
+#reservePanel [aria-disabled="true"]:not(td) { opacity: 0.4; cursor: default; }
+#reservePanel .rvToday[aria-pressed="true"], #reservePanel .rvSpanBtn[aria-pressed="true"] { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
+#reservePanel .rvDate { flex: none; margin: 0 6px 0 4px; font: 800 15px/1.2 var(--font); white-space: nowrap; }
+#reservePanel .rvTodayTag { margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; font: 700 11px/1.5 var(--font); vertical-align: 2px; }
+#reservePanel .rvSpan { flex: none; display: flex; gap: 4px; }
+#reservePanel .rvStrip { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+#reservePanel .rvPill { position: relative; flex: none; min-width: 46px; display: flex; flex-direction: column; align-items: center; padding: 2px 6px; line-height: 1.2; }
+#reservePanel .rvPillDay { font-size: 11px; font-weight: 500; color: var(--muted); }
+#reservePanel .rvPillNum { font-size: 14px; font-weight: 800; }
+#reservePanel .rvPill[aria-pressed="true"] { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
+#reservePanel .rvPill[aria-pressed="true"] .rvPillDay { color: var(--accent-soft); }
+#reservePanel .rvPillDot { position: absolute; top: 4px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-soft); }
+#reservePanel .rvMsg { flex: 1 1 0; min-width: 0; margin: 0; font-size: 12.5px; color: var(--accent-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvMsg.error { color: var(--red-soft); }
+#reservePanel .rvScroll { --rh: 36px; flex: 1 1 auto; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--ink); }
+#reservePanel .rvInner { position: relative; width: max-content; }
+#reservePanel .rvGrid { width: calc(112px + var(--cols, 48) * var(--cw)); border-collapse: separate; border-spacing: 0; table-layout: fixed; user-select: none; -webkit-user-select: none; }
+#reservePanel .rvGrid th { background: var(--panel); font-weight: 700; color: var(--muted); }
+#reservePanel .rvCorner, #reservePanel .rvApp { position: sticky; left: 0; z-index: var(--z-side); width: 112px; min-width: 112px; text-align: left; padding: 0 12px; border-right: 1px solid var(--line); }
+#reservePanel .rvApp { height: var(--rh); border-bottom: 1px solid var(--line); font: 800 13.5px/1.2 var(--font); color: var(--text); white-space: nowrap; }
+#reservePanel .rvCorner { top: 0; z-index: var(--z-centre); height: 38px; border-bottom: 1px solid var(--line); font-size: 11px; }
+#reservePanel .rvH { position: sticky; top: 0; z-index: var(--z-overlay); width: var(--cw); min-width: var(--cw); height: 38px; padding: 0; font-size: 11.5px; line-height: 1.2; text-align: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
+#reservePanel .rvH.past { opacity: 0.5; }
+#reservePanel .rvH small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
+#reservePanel .rvH.nowCol { color: var(--red-soft); font-weight: 800; }
+#reservePanel .rvCell { position: relative; width: var(--cw); min-width: var(--cw); height: var(--rh); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); touch-action: pan-y; }
+#reservePanel .rvH.dayStart, #reservePanel .rvCell.dayStart { border-left: 2px solid rgba(255, 255, 255, 0.35); }
+#reservePanel .rvCell.free { background: rgba(255, 255, 255, 0.03); cursor: pointer; }
+#reservePanel .rvCell.free:hover { background: rgba(143, 154, 255, 0.2); }
+#reservePanel .rvCell.free.past { cursor: default; background: transparent; }
+#reservePanel .rvCell.free.past:hover { background: transparent; }
+#reservePanel .rvCell.other { background: var(--raise2); cursor: default; }
+#reservePanel .rvCell.mine { background: rgba(143, 154, 255, 0.3); cursor: pointer; }
+#reservePanel .rvCell.mine:hover { background: rgba(143, 154, 255, 0.42); }
+#reservePanel .rvCell.past { opacity: 0.42; }
+#reservePanel .rvCell.sel, #reservePanel .rvCell.sel:hover { background: rgba(143, 154, 255, 0.5); }
+#reservePanel .rvCell:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: -2px; }
+#reservePanel .rvName { position: absolute; z-index: var(--z-world); left: 6px; top: 50%; transform: translateY(-50%); max-width: calc(var(--n, 1) * var(--cw) - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 12.5px/1.2 var(--font); pointer-events: none; }
+#reservePanel .rvNowLine { position: absolute; top: 0; z-index: var(--z-world); width: 2px; margin-left: -1px; background: var(--red-soft); pointer-events: none; }
+#reservePanel .rvMine { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.03); }
+#reservePanel .rvMineHead { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 14px/1.2 var(--font); }
+#reservePanel .rvMineCount { padding: 0 7px; border-radius: var(--radius-pill); background: var(--raise2); color: var(--muted); font: 700 11px/1.6 var(--font); }
+#reservePanel .rvEmpty { margin: 0; font-size: 12.5px; color: var(--muted); }
+#reservePanel .rvList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#reservePanel .rvItem { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 0; border-radius: var(--radius-sm); background: var(--raise); }
+#reservePanel .rvJump { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 3px 10px; background: transparent; font-weight: 500; font-size: 12.5px; text-align: left; }
+#reservePanel .rvJump b { font-weight: 800; }
+#reservePanel .rvJump small { color: var(--muted); font-size: 11px; }
+#reservePanel .rvCancel { flex: none; padding: 3px 10px; font-size: 12px; }
+#reservePanel .rvCancel:hover, #reservePanel .rvDanger { background: var(--red-fill); color: #fff; }
+#reservePanel .rvNoNotes { margin: 0; font-size: 11px; color: var(--muted); }
+#reservePanel .rvScrim { position: absolute; inset: 0; z-index: var(--z-notice); display: grid; place-items: center; border-radius: var(--radius); background: rgba(0, 0, 0, 0.5); }
+#reservePanel .rvPop { width: min(340px, 92%); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--radius); background: var(--panel); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+#reservePanel .rvPopTitle { margin: 0; font: 800 15px/1.2 var(--font); }
+#reservePanel .rvPopLine { margin: 0; min-height: 1.35em; font-size: 13px; }
+#reservePanel .rvPopNote { margin: 0; font-size: 12px; color: var(--muted); }
+#reservePanel .rvPopNote:empty { display: none; }
+#reservePanel .rvPopErr { margin: 0; min-height: 1.35em; font-size: 12.5px; color: var(--red-soft); }
+#reservePanel .rvField { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+#reservePanel .rvField select { width: 100%; min-width: 0; }
+#reservePanel .rvPopActions { display: flex; justify-content: flex-end; gap: 8px; }
+#reservePanel .rvPrimary { background: var(--accent); color: #fff; font-weight: 800; }
+#reservePanel .rvPrimary:hover, #reservePanel .rvDanger:hover { filter: brightness(1.15); }
+#reservePanel button:disabled { opacity: 0.45; cursor: default; filter: none; }
+#reservePanel .rvTip { position: absolute; z-index: var(--z-tip); pointer-events: none; padding: 5px 10px; border-radius: 8px; background: var(--ink); color: var(--text); box-shadow: 0 0 0 1px var(--line), var(--shadow); font: 500 12.5px/1.4 var(--font); white-space: nowrap; }
+@media (max-width: 1100px) {
+  #reservePanel .rvBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #reservePanel .rvGlance { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #reservePanel .rvMine { max-height: 130px; }
+}
+@media (max-height: 760px) {
+  #reservePanel { gap: 8px; padding: 10px 14px; }
+  #reservePanel .rvMain { gap: 8px; }
+  #reservePanel .rvChip { padding: 5px 10px; }
+}

@@ -82,6 +82,7 @@
         <div id="deskCard" class="panel" hidden></div>
         <div id="arenaShop" class="panel" hidden></div>
         <div id="arenaBoard" class="panel" hidden></div>
+        <div id="reservePanel" class="panel" role="dialog" aria-label="Reservations" data-spans-window hidden></div>
       </div>
       <!-- The bar: one row of picture buttons, bottom centre, the same in both views. Names are in aria-label (the tip shows on hover and keyboard focus),
            keys in aria-keyshortcuts, no title. src/hudSlots.ts barButtons() says which show; the pictures are set by src/main.ts. -->
@@ -104,6 +105,7 @@
             <button id="characterBtn" type="button" aria-label="Change your character"></button>
             <button id="petsBtn" type="button" aria-label="Pets and plants" aria-expanded="false" aria-controls="petsPanel"></button>
             <button id="arenaBtn" type="button" aria-label="Office Arena" aria-expanded="false" aria-controls="arenaPanel"></button>
+            <button id="reserveBtn" type="button" aria-label="Reservations" aria-keyshortcuts="R" aria-expanded="false" aria-controls="reservePanel"></button>
           </div>
           <div class="grp">
             <button id="buildBtn" type="button" aria-expanded="false" aria-label="Build" aria-keyshortcuts="B" aria-controls="builderPanel" hidden></button>

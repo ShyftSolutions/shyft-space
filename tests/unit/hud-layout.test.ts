@@ -167,12 +167,12 @@ describe('the bar\'s own numbers', () => {
     expect(barWidth([1, 3, 1, 4, 3])).toBe(2 * BAR.pad + 12 * BAR.button + 7 * BAR.gap + 4 * BAR.groupSep);
     expect(barWidth([2, 0, 1])).toBe(barWidth([2, 1])); // an empty group takes no room
   });
-  it('the full bar with admin and build (12 buttons, 5 groups) fits at 1024 beside the page insets: no wrap, no second row, no "More" menu', () => {
+  it('the full bar with admin and build (13 buttons, 5 groups) fits at 1024 beside the page insets: no wrap, no second row, no "More" menu', () => {
     const full = barButtons({ inMatch: false, isHost: true, isAdmin: true, canBuild: true });
-    expect(full.flat()).toHaveLength(12);
+    expect(full.flat()).toHaveLength(13); // with the Reservations button
     const w = barWidth(full.map((g) => g.length));
     expect(w).toBeLessThanOrEqual(1024 - 2 * HUD_INSET);
-    expect(w).toBeLessThanOrEqual(700 - 2 * HUD_INSET); // and it would still at 700
+    expect(w).toBeLessThanOrEqual(720 - 2 * HUD_INSET); // and it would still at 720 (700 before the Reservations button)
   });
   it('every bar the rules can make fits in 1024 - 2 x HUD_INSET', () => {
     for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
@@ -537,6 +537,38 @@ describe('topBand: where row 2 starts (under the top-right column)', () => {
   });
   it('top-down, a short pill never pushes row 2 under the column\'s 68', () => {
     expect(bandScenario(1280, 720, '2d').out.row2Top).toBe(68);
+  });
+});
+
+describe('topBand: the call panel starts level with the place chip and the view switch when it fits between them', () => {
+  const bare = { pillsH: 0 };
+  const left = (o: ReturnType<typeof bandScenario>) => o.out.callLeft;
+  it('is HUD_INSET (16) from the top where the panel clears the chip and the switch, in both views', () => {
+    for (const [w, h] of SIZES) for (const view of VIEWS) {
+      const r = bandScenario(w, h, view, { people: 206, over: { ...bare, callW: 300 } });
+      if (w >= 1100) expect(r.out.callTop, `${w}x${h} ${view}`).toBe(16);
+    }
+  });
+  it('keeps the old offset (row 2) when the panel would reach the chip or the switch', () => {
+    const r = bandScenario(1024, 768, '2d', { people: 206, over: { ...bare, callW: 700 } });
+    expect(r.out.callTop).toBe(r.out.row2Top);
+    const wide = bandScenario(1280, 720, '2d', { over: { ...bare, callW: 960 } });
+    expect(wide.out.callTop).toBe(wide.out.row2Top);
+  });
+  it('a panel level with the chip never overlaps the chip or the switch sideways', () => {
+    for (const w of [1024, 1100, 1280, 1440, 1920]) for (const view of VIEWS) for (const callW of [0, 200, 300, 466, 600]) {
+      const r = bandScenario(w, 768, view, { people: 206, over: { ...bare, callW } });
+      if (r.out.callTop !== 16) continue;
+      const cw = Math.min(callW, r.out.callMaxW);
+      expect(left(r), `${w} ${view} ${callW}`).toBeGreaterThanOrEqual(16 + 206 + 8);
+      expect(left(r) + cw, `${w} ${view} ${callW}`).toBeLessThanOrEqual(w - 16 - SWITCH_W - 8);
+    }
+  });
+  it('stays under the pills when any show, and the max height counts from the top it has', () => {
+    const p = bandScenario(1280, 720, '2d', { over: { callW: 300 } });
+    expect(p.out.callTop).toBe(p.out.row2Top);
+    const r = bandScenario(1280, 720, '2d', { over: { ...bare, callW: 300 } });
+    expect(r.out.callMaxH).toBeCloseTo(720 - 16 - r.out.bottomReserve - 8, 6);
   });
 });
 

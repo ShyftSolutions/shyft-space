@@ -39,9 +39,9 @@ describe('the bar markup', () => {
     }
   });
 
-  it('has each button id once: the ids the tools and tests know, and the four new ones', () => {
+  it('has each button id once: the ids the tools and tests know, and the new ones', () => {
     const ids = buttons.map(idOf);
-    const want = ['micBtn', 'camBtn', 'deskBtn', 'characterBtn', 'statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn', 'buildBtn', 'shareBtn', 'chatBtn', 'keysBtn', 'leaveMatchBtn'];
+    const want = ['micBtn', 'camBtn', 'deskBtn', 'characterBtn', 'statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn', 'buildBtn', 'shareBtn', 'chatBtn', 'keysBtn', 'leaveMatchBtn', 'reserveBtn'];
     expect([...ids].sort()).toEqual([...want].sort());
     for (const id of want) expect(html.match(new RegExp(`id="${id}"`, 'g')), id).toHaveLength(1);
   });
@@ -57,7 +57,7 @@ describe('the bar markup', () => {
 
   it('every button is a plain button that does not submit anything and names its panel where it opens one', () => {
     for (const attrs of buttons) expect(attrs, idOf(attrs)).toMatch(/\btype="button"/);
-    for (const id of ['statusBtn', 'petsBtn', 'arenaBtn', 'adminBtn', 'buildBtn', 'keysBtn']) {
+    for (const id of ['statusBtn', 'petsBtn', 'arenaBtn', 'reserveBtn', 'adminBtn', 'buildBtn', 'keysBtn']) {
       const attrs = buttons.find((a) => idOf(a) === id) ?? '';
       expect(attrs, id).toMatch(/\baria-expanded="false"/);
       expect(attrs, id).toMatch(/\baria-controls="[^"]+"/);
@@ -66,7 +66,7 @@ describe('the bar markup', () => {
 
   it('keys go in aria-keyshortcuts', () => {
     const key = (id: string) => /aria-keyshortcuts="([^"]+)"/.exec(buttons.find((a) => idOf(a) === id) ?? '')?.[1];
-    expect([key('micBtn'), key('camBtn'), key('deskBtn'), key('buildBtn'), key('chatBtn')]).toEqual(['M', 'C', 'G', 'B', 'Enter']);
+    expect([key('micBtn'), key('camBtn'), key('deskBtn'), key('buildBtn'), key('chatBtn'), key('reserveBtn')]).toEqual(['M', 'C', 'G', 'B', 'Enter', 'R']);
   });
 
   it('the top bar, its two pills, the help text and the floating Build button are gone', () => {

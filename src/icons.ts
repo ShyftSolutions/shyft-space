@@ -18,6 +18,7 @@ const ICONS = {
   desk: `<svg ${ATTRS}><path d="M3 10h18M5 10v9M19 10v9M9 10V6h6v4"/></svg>`,
   face: `<svg ${ATTRS}><circle cx="12" cy="12" r="8"/><path d="M9 10v1M15 10v1M9 15c2 1.5 4 1.5 6 0"/></svg>`,
   paw: `<svg ${ATTRS}><circle cx="7" cy="9" r="1.6"/><circle cx="12" cy="6.5" r="1.6"/><circle cx="17" cy="9" r="1.6"/><path d="M8 17c0-3 2-5 4-5s4 2 4 5c0 2-8 2-8 0z"/></svg>`,
+  calendar: `<svg ${ATTRS}><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>`,
   flag: `<svg ${ATTRS}><path d="M5 21V4h11l-2 4 2 4H5"/></svg>`,
   keys: `<svg ${ATTRS}><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>`,
   map: `<svg ${ATTRS}><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg>`,

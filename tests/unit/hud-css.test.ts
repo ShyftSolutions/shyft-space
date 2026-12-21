@@ -202,7 +202,7 @@ describe('the overlay markup (index.html)', () => {
     const body = (sel: string) => r.filter((x) => x.selector === sel).map((x) => x.body).join(';');
     expect(body('[data-hud-zone="pills"]')).toMatch(/left\s*:\s*var\(--hud-pills-left/);
     expect(body('[data-hud-zone="pills"]')).toMatch(/width\s*:\s*var\(--hud-pills-w/);
-    expect(body('[data-hud-zone="call"]')).toMatch(/top\s*:\s*var\(--hud-row2-top/);
+    expect(body('[data-hud-zone="call"]')).toMatch(/top\s*:\s*var\(--hud-call-top, var\(--hud-row2-top/);
     expect(body('[data-hud-zone="call"]')).toMatch(/left\s*:\s*var\(--hud-call-left/);
     expect(body('[data-hud-zone="call"]')).toMatch(/max-width\s*:\s*var\(--hud-call-max-w/);
     expect(body('#callPanel')).toMatch(/max-height\s*:\s*var\(--hud-call-max-h/);

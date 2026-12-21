@@ -110,7 +110,7 @@ describe('page', () => {
 
 describe('icons', () => {
   // The new bar's pictures (ui-redesign Task 3.2), on top of the ones the share and call panels already use.
-  const BAR_ICONS: IconName[] = ['mic', 'cam', 'screen', 'chat', 'desk', 'face', 'paw', 'flag', 'keys', 'map', 'eye', 'place', 'people', 'admin', 'leave', 'lock', 'build'];
+  const BAR_ICONS: IconName[] = ['mic', 'cam', 'screen', 'chat', 'desk', 'face', 'paw', 'flag', 'keys', 'map', 'eye', 'place', 'people', 'admin', 'leave', 'lock', 'build', 'calendar'];
 
   it('has every picture the bar and the top row need', () => {
     for (const name of BAR_ICONS) expect(ICON_NAMES, name).toContain(name);

@@ -2,9 +2,9 @@
 // new line, and an open chat that nobody is using closes (src/main.ts keeps the clock and applies the answer).
 
 /** The closed preview fades out this long (ms) after the last new line, a hover or a focus. */
-export const CHAT_FADE_MS = 10_000;
+export const CHAT_FADE_MS = 6_000;
 /** An open chat with an empty input closes after this long (ms) without a key, a new line, a hover or a focus. */
-export const CHAT_CLOSE_MS = 45_000;
+export const CHAT_CLOSE_MS = 15_000;
 
 export interface ChatIdleInput {
   open: boolean;

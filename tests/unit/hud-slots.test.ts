@@ -221,12 +221,12 @@ describe('barButtons', () => {
   const ctx = (over: Partial<BarContext> = {}): BarContext => ({ inMatch: false, isHost: false, isAdmin: false, canBuild: false, ...over });
   const flat = (c: BarContext): BarButtonId[] => barButtons(c).flat();
 
-  it('is you | mic, camera, share | chat | desk, character, pets, arena | keys for a plain member', () => {
+  it('is you | mic, camera, share | chat | desk, character, pets, arena, reservations | keys for a plain member', () => {
     expect(barButtons(ctx())).toEqual([
       ['statusBtn'],
       ['micBtn', 'camBtn', 'shareBtn'],
       ['chatBtn'],
-      ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn'],
+      ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'reserveBtn'],
       ['keysBtn'],
     ]);
   });

@@ -156,6 +156,7 @@ export function keysCardRows(view: '2d' | '3d', inMatch: boolean): KeyRow[] {
     ...(view === '3d' ? [{ keys: ['F'], what: 'Desk menu' }] : [{ keys: ['Click'], what: 'A desk' }]),
     { keys: ['X'], what: 'Pet or plant' },
     { keys: ['P'], what: 'Pointing board (in a Pointing room)' },
+    { keys: ['R'], what: 'Reservations (book a test box)' },
     ...tail,
   ];
 }
