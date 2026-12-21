@@ -166,6 +166,12 @@ export type ClientMsg =
    * second tab, and a late `join` from a newer one. Neither is ever passed on to anyone, saved or logged.
    */
   | { t: 'join'; name: string; look: Look; memberId?: string; avatar?: AvatarChoice; admin?: string; page?: string; pageTry?: number }
+  /**
+   * The first message of a page that shows only the reservation board, instead of `join`: the connection is never a person
+   * in the office (no place, no People, no head count) and gets only the board. `memberId` and `name` are read only with
+   * sign-in off, as `join` reads them; with sign-in on the owner and name are the signed-in account's.
+   */
+  | { t: 'board'; memberId?: string; name?: string }
   | ({ t: 'state' } & Pose)
   | { t: 'chat'; text: string; to?: 'nearby' | 'office' }
   | { t: 'media'; mic: boolean; cam: boolean; speaking?: boolean }
@@ -279,6 +285,11 @@ export type ServerMsg =
       /** The reservation board; absent when it is turned off (RESERVATION_APPS=off). */
       reservations?: ReservationsWelcome;
     }
+  /**
+   * The answer to `board`, the only message a board page gets besides the board's own: the office's clock in ms, the member
+   * id this connection books as (null for a guest, who can look but not book) and the board (absent when it is turned off).
+   */
+  | { t: 'boardWelcome'; now: number; memberId: string | null; reservations?: ReservationsWelcome }
   /** Reservation board: a new booking, sent to everyone. */
   | { t: 'reservation'; booking: BookingView }
   /** Reservation board: these bookings were cancelled or have ended, sent to everyone. */

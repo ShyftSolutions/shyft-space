@@ -268,6 +268,7 @@ const RESERVE_PER_MINUTE: Limit = { count: 30 };
  */
 const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
   join: null,
+  board: null, // a board connection is counted against its own line in its own branch of handle()
   state: 'move',
   chat: 'chat',
   desk: 'desk',
