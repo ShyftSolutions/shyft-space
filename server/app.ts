@@ -34,6 +34,7 @@ import { seasonOf } from '../shared/season';
 import { JamEngine, REFUSALS, type JamTimings, type TitleLookup } from './jam';
 import { PointingEngine, type PointingTimings } from './pointing';
 import { PointingStore } from './pointing-store';
+import type { ReservationApp } from '../shared/reservations';
 import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
 import type { Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
@@ -126,6 +127,10 @@ export interface ServerOptions {
   pointingTimings?: PointingTimings;
   /** The clock Pointing Rooms use, in ms; tests drive it. */
   pointingNow?: () => number;
+  /** What the reservation board offers (RESERVATION_APPS); undefined = the six by default, null = the board is off. */
+  reservationApps?: ReservationApp[] | null;
+  /** The clock the reservation board uses, in ms; tests drive it. Default `Date.now`. */
+  reservationsNow?: () => number;
   /** The office's clock: where it starts (default: now) and which hemisphere the seasons follow. */
   clock?: { startAt?: number; hemisphere?: 'north' | 'south'; now?: () => number; seasonCheckMs?: number };
   /**

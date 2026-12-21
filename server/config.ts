@@ -11,6 +11,7 @@ import { parseFrameAncestors } from './safety-headers';
 import { START_OFFICES, type StartOffice } from './layout-store';
 import type { TurnConfig } from './turn';
 import { missingSwitch, parseSignIn, type SignInConfig } from './sign-in';
+import { DEFAULT_APPS, parseApps, type ReservationApp } from '../shared/reservations';
 
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
@@ -55,6 +56,8 @@ export interface Config {
   hemisphere: 'north' | 'south';
   /** SIGN_IN=oidc or portal and its companions; undefined = sign-in off (the default). */
   signIn?: SignInConfig;
+  /** RESERVATION_APPS: what the reservation board offers; the six by default, null = the board is off (`off`). */
+  reservationApps: ReservationApp[] | null;
 }
 
 export type ConfigResult = { ok: true; config: Config } | { ok: false; errors: string[] };
@@ -223,6 +226,15 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   }
   const hemisphere = env.OFFICE_HEMISPHERE === 'south' ? 'south' : 'north';
 
+  // RESERVATION_APPS: `id:Name,id:Name,…` (1 to 12), or `off`; unset is the six the team has always had. A change needs a restart.
+  let reservationApps: ReservationApp[] | null = DEFAULT_APPS.map((a) => ({ ...a }));
+  const appsText = set('RESERVATION_APPS');
+  if (appsText !== undefined) {
+    const parsed = parseApps(appsText);
+    if ('errors' in parsed) errors.push(...parsed.errors);
+    else reservationApps = parsed.apps;
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -247,6 +259,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
       fakeDate,
       hemisphere,
       signIn: signInResult.signIn,
+      reservationApps,
     },
   };
 }

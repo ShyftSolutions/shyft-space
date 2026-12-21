@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readConfig, type Config } from '../../server/config';
 import { clientAddress } from '../../server/client-address';
+import { DEFAULT_APPS } from '../../shared/reservations';
 
 const root = path.resolve(import.meta.dirname, '../..');
 /** A relay secret long enough to be accepted (32 characters). */
@@ -194,6 +195,32 @@ describe('server settings from the environment', () => {
     expect(ok({ START_OFFICE: 'default' }).startOffice).toBe('default');
     expect(ok({ START_OFFICE: ' big ' }).startOffice).toBe('big');
     expect(errors({ START_OFFICE: 'huge' })).toEqual(['START_OFFICE must be default or big, not "huge"']);
+  });
+
+  it('reads RESERVATION_APPS: unset is the six, off turns the board off, else id:Name pairs', () => {
+    expect(ok({}).reservationApps).toEqual(DEFAULT_APPS);
+    expect(ok({ RESERVATION_APPS: '' }).reservationApps).toEqual(DEFAULT_APPS);
+    expect(ok({ RESERVATION_APPS: 'off' }).reservationApps).toBeNull();
+    expect(ok({ RESERVATION_APPS: ' OFF ' }).reservationApps).toBeNull();
+    expect(ok({ RESERVATION_APPS: 'a1:Alpha,b2:Beta' }).reservationApps).toEqual([
+      { id: 'a1', name: 'Alpha' },
+      { id: 'b2', name: 'Beta' },
+    ]);
+  });
+
+  it('stops on a bad RESERVATION_APPS with one line per problem', () => {
+    const one = (text: string) => {
+      const lines = errors({ RESERVATION_APPS: text });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^RESERVATION_APPS /);
+      return lines[0];
+    };
+    expect(one('a1:Alpha,a1:Again')).toMatch(/more than once/);
+    expect(one('Bad-Id:Alpha')).toMatch(/ids must be/);
+    expect(one('a1:  ')).toMatch(/names must be/);
+    expect(one(Array.from({ length: 13 }, (_, i) => `a${i}:App ${i}`).join(','))).toMatch(/at most 12/);
+    expect(one('x')).toMatch(/id:Name/);
+    expect(errors({ RESERVATION_APPS: 'x,a1:Alpha,a1:Again' })).toHaveLength(2);
   });
 
   it('reads MAX_SOCKETS and MAX_SOCKETS_PER_ADDRESS as whole numbers from 1 to 10000', () => {
