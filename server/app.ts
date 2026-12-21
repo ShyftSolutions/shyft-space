@@ -186,6 +186,13 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+/** The pages besides the office's own, by the address they answer at, and their file in the build. */
+const PAGE_ROUTES: Record<string, string> = {
+  '/reservations': 'reservations.html',
+  '/reservations/': 'reservations.html',
+  '/reservations.html': 'reservations.html',
+};
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -524,6 +531,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
+  /** A built page (the office's or the board's), with its addresses and sign-in filled in; always checked for a new version. */
+  function servePage(file: string, res: http.ServerResponse) {
+    fs.readFile(file, 'utf8', (err, html) => {
+      if (err) return void res.destroy();
+      res
+        .writeHead(200, { 'content-type': MIME['.html'], 'cache-control': portal ? 'private, no-cache' : 'no-cache' })
+        .end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
+    });
+  }
+
   /** Every route but the open ones above. */
   function serveKnown(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string) {
     if (urlPath === '/api/me' && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -548,6 +565,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       void handleApi(req, res, new URL(req.url ?? '/', 'http://x'), apiContext);
       return;
     }
+    // The board page has its own address and its own built page; without it the office is never served in its place.
+    const ownPage = PAGE_ROUTES[urlPath];
+    if (ownPage) {
+      const file = path.join(distDir, ownPage);
+      if (!fs.existsSync(file)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Not found');
+        return;
+      }
+      return servePage(file, res);
+    }
     let file = path.join(distDir, urlPath);
     // Inside dist itself: a bare prefix check would also let in a sibling such as dist-old/.
     if (file !== distDir && !file.startsWith(distDir + path.sep)) {
@@ -559,15 +586,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(200, { 'content-type': 'text/plain' }).end('Shyft Office server is running. Use `npm run dev` and open the Vite URL.');
       return;
     }
-    // The page is always checked for a new version; Vite's hashed assets never change under their name.
+    if (file === path.join(distDir, 'index.html')) return servePage(file, res);
+    // Vite's hashed assets never change under their name.
     const headers: Record<string, string> = { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' };
-    if (file === path.join(distDir, 'index.html')) {
-      fs.readFile(file, 'utf8', (err, html) => {
-        if (err) return void res.destroy();
-        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
-      });
-      return;
-    }
     // Behind a portal the files need its token too, so no shared cache may keep them.
     if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = `${portal ? 'private' : 'public'}, max-age=31536000, immutable`;
     res.writeHead(200, headers);

@@ -1,10 +1,12 @@
 // The board page behind a company portal: the owner and name of a booking come from the portal's token, never from
 // what the page says, so nobody books or cancels for someone else; the same person books under the same name from the
 // page and from the office; and without a token the page's socket is refused as the office's is.
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HOUR } from '../../shared/reservations';
 import { openBoard, connectBoard, type BoardClient, type TestClient } from './helpers';
-import { bearer, joinDirect, joinThrough, startPortalOffice, upgrade, type PortalOffice } from './portal-helpers';
+import { bearer, distFolder, joinDirect, joinThrough, startPortalOffice, upgrade, type PortalOffice } from './portal-helpers';
 import { ALEX, SAM } from './sign-in-helpers';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -114,5 +116,53 @@ describe('without a good token', () => {
     expect(bad.log()).toEqual([]);
     const check = await boardDirect(o, o.portal.mint('sam'));
     expect(check.welcome!.reservations!.bookings).toEqual([]);
+  });
+});
+
+/** A build with the board page next to the office's. */
+function distWithBoard(): string {
+  const dist = distFolder();
+  fs.writeFileSync(
+    path.join(dist, 'reservations.html'),
+    '<!doctype html><title>Reservations · Shyft Office</title><meta name="office" content="" /><script type="module" crossorigin src="./assets/rv-abc123.js"></script>',
+  );
+  return dist;
+}
+
+describe.each([['kept', true], ['taken off', false]])('the page through the portal, the prefix %s', (_label, keepPrefix) => {
+  it('answers at <office>/reservations with the portal\'s address filled in', async () => {
+    const o = await start({ portal: { keepPrefix }, server: { distDir: distWithBoard() } });
+    const cookie = o.portal.login('alex');
+    for (const p of ['/reservations', '/reservations/', '/reservations.html']) {
+      const res = await fetch(`${o.portal.url}${o.portal.prefix}${p}`, { headers: { cookie } });
+      expect(res.status, p).toBe(200);
+      expect(res.headers.get('cache-control'), p).toBe('private, no-cache');
+      const html = await res.text();
+      expect(html, p).toContain('<title>Reservations · Shyft Office</title>');
+      expect(html, p).toContain(`<meta name="office" data-base="${o.portal.prefix}" data-sign-in="portal" />`);
+      expect(html, p).toContain(`src="${o.portal.prefix}/assets/rv-abc123.js"`);
+    }
+  });
+});
+
+describe('the page without access', () => {
+  it('T-A4: no token is the office page\'s own 401, and a person without access gets the office\'s own refusal', async () => {
+    const o = await start({ server: { distDir: distWithBoard() } });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const officePage = await fetch(`${o.direct}/`);
+    const officeBody = await officePage.text();
+    for (const p of ['/reservations', '/apps/office/reservations', '/reservations.html']) {
+      const res = await fetch(`${o.direct}${p}`);
+      expect(res.status, p).toBe(401);
+      expect(res.headers.get('content-type'), p).toBe(officePage.headers.get('content-type'));
+      expect(await res.text(), p).toBe(officeBody);
+    }
+    o.portal.setDisabled('alex', true);
+    const cookie = o.portal.login('alex');
+    const office = await fetch(`${o.portal.url}${o.portal.prefix}/`, { headers: { cookie } });
+    const board = await fetch(`${o.portal.url}${o.portal.prefix}/reservations`, { headers: { cookie } });
+    expect(board.status).toBe(office.status);
+    expect(board.status).toBe(403);
+    expect(await board.text()).toBe(await office.text());
   });
 });
