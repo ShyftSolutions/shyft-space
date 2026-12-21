@@ -1,7 +1,7 @@
 // Image check: `npm run docker:smoke`
 //
 // Builds the image from the Dockerfile for this machine's own platform (or, with SMOKE_IMAGE, takes one you built), runs
-// it and checks it end to end: /health and /ready, two people who see each other, a desk claim that survives
+// it and checks it end to end: /health and /ready, the reservation board's own page at /reservations, two people who see each other, a desk claim that survives
 // `docker stop` (close code 1012, exit 0) and `docker start`, a start under a read-only root, sign-in on (both ways: with
 // made-up settings, the portal's key set at an address nobody listens on), a bad setting that stops with one line, a
 // sign-in setting without SIGN_IN that stops with one line, the user id and the files in /app. One PASS or FAIL line per check; the exit code is non-zero if any check fails.
@@ -305,6 +305,13 @@ async function run() {
   await step('/ready answers 200', async () => {
     const s = await status(`${httpBase(a)}/ready`);
     must(s === 200, `/ready answered ${s}`);
+  });
+  await step("/reservations answers 200 with the reservation board's page (its own title, not the office's)", async () => {
+    const r = await fetch(`${httpBase(a)}/reservations`, { signal: AbortSignal.timeout(3000) });
+    const body = await r.text();
+    must(r.status === 200, `/reservations answered ${r.status}`);
+    must(body.includes('Reservations · Shyft Office'), '/reservations does not carry the title "Reservations · Shyft Office"');
+    must(!body.includes('<title>Shyft Office</title>'), "/reservations served the office's page");
   });
   await step(net ? 'no port is published (docker port is empty)' : 'the port is published on 127.0.0.1 only (docker port)', () => checkPublished(a));
   await step('the process runs as uid 1000', async () => {
