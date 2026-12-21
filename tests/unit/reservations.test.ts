@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { chipRungs, firstFitting, focusAfterCancel, whoLineText } from '../../src/reservations/panel';
+import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, whoLineText } from '../../src/reservations/panel';
 
 describe('no notes', () => {
   it('the panel has no text field, text area or note anywhere (only buttons and the three selects of the confirm pop)', () => {
@@ -114,5 +114,83 @@ describe('chip rungs', () => {
   });
   it('a name that starts like the Busy wording is still told apart', () => {
     expect(chipRungs(['B until 3 PM', 'Busy until 3 PM'], 'B')).toEqual([{ name: 'B', rest: ' until 3 PM' }, { name: 'Busy', rest: ' until 3 PM' }]);
+  });
+});
+
+// The board page's mode and the link out of the office (read from the sources: the panel needs a document and the tests run in node).
+describe('the board page mode of the panel', () => {
+  const root = path.resolve(__dirname, '../..');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const code = panel.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  it('has three states from the client: connecting until the first welcome, off after a welcome without the board, on with it', () => {
+    expect(pageState(false, false)).toBe('connecting');
+    expect(pageState(false, true)).toBe('off');
+    expect(pageState(true, true)).toBe('on');
+    expect(pageState(true, false)).toBe('on'); // the board itself is the proof of a welcome
+    expect(PAGE_STATE_TEXT.connecting).toBe('Connecting…');
+    expect(PAGE_STATE_TEXT.off).toBe('The reservation board is turned off.');
+  });
+
+  it('reaches off -> on and on -> off without a reload: every client change goes through syncPage, which opens and stops the board', () => {
+    expect(code).toMatch(/refresh\(\): void \{\s*if \(this\.page\) return this\.syncPage\(\);/);
+    const sync = code.slice(code.indexOf('private syncPage'));
+    expect(sync).toMatch(/pageState\(this\.client\.enabled, this\.hooks\.welcomed\?\.\(\) \?\? true\)/);
+    expect(sync).toMatch(/state !== 'on'\) \{[^}]*this\.shut\(\);/); // not "on": the board stops
+    expect(sync).toMatch(/else this\.open\(false\)/); // on again: it opens
+    expect(code).toMatch(/if \(this\.page\) \{\s*this\.syncPage\(\);\s*return;/); // and shows "Connecting…" from construction
+  });
+
+  it('has no × and cannot be closed: close() does nothing in page mode, and the off branch uses the private stop, not close()', () => {
+    expect(code).toMatch(/if \(!this\.page\) \{\s*const close = btn\('rvClose'/);
+    expect(code).toMatch(/close\(\): void \{\s*if \(this\.page \|\| !this\.open_\) return;/);
+    const sync = code.slice(code.indexOf('private syncPage'), code.indexOf('toggle('));
+    expect(sync).not.toMatch(/this\.close\(\)/);
+  });
+
+  it('does not ask the hud: no side-panel check, no centre toggling, no bar button, in page mode', () => {
+    expect(code).toMatch(/if \(!this\.page\) \{\s*if \(!hudPanels\.canOpen\('keys'\)\) return false;/);
+    expect(code).toMatch(/if \(!this\.page\) hudPanels\.setCentre\('reservations', true\)/);
+    expect(code).toMatch(/this\.hooks\.opener\?\.setAttribute/);
+    expect(code).toMatch(/this\.hooks\.onOpen\?\.\(\)/);
+    const ctor = code.slice(code.indexOf('constructor(private root'), code.indexOf('/** Office time'));
+    expect(ctor.indexOf('return;')).toBeLessThan(ctor.indexOf('hudPanels.registerCentre'));
+  });
+
+  it('Esc closes only an open pop (the one Escape branch is the pop\'s), and the page has no centre-dialog Esc', () => {
+    const keys = code.slice(code.indexOf('private onKey'));
+    expect(keys.match(/'Escape'/g)).toHaveLength(1);
+    expect(keys).toMatch(/e\.key === 'Escape' && this\.pop/);
+  });
+
+  it('puts one header link on both boards, made with at(): the office\'s opens /reservations in a new tab, the page\'s goes back to /', () => {
+    expect(code).toContain("this.page ? 'Open the office' : 'Open as its own page'");
+    expect(code).toContain("link.href = at(this.page ? '/' : '/reservations');");
+    expect(code).toMatch(/if \(!this\.page\) \{\s*link\.target = '_blank';\s*link\.rel = 'noopener';/);
+    expect(code).toMatch(/import \{ at \} from '\.\.\/base'/);
+    expect(code).toMatch(/this\.head\.append\(title, this\.msg, this\.whoLine, link\)/);
+  });
+
+  it('keeps the link keyboard reachable: a real anchor with an address, and Enter is only prevented on a grid cell', () => {
+    expect(code).toMatch(/el\('a', 'rvLink'/);
+    expect(code).not.toMatch(/rvLink[^;]*tabIndex\s*=\s*-1/);
+    const keys = code.slice(code.indexOf('private onKey'));
+    const guard = keys.indexOf('if (!c || this.pop) return;');
+    expect(guard).toBeGreaterThan(-1);
+    // every preventDefault for Enter/Space comes after the "is it a cell" guard, so the browser's own Enter on the link still runs
+    expect(keys.indexOf("case 'Enter'")).toBeGreaterThan(guard);
+    expect(keys.slice(0, guard)).not.toMatch(/preventDefault\(\)[^]*'Enter'/);
+    expect(keys.slice(0, guard).match(/preventDefault/g)).toHaveLength(1); // the pop's Esc only
+    expect(css).toMatch(/#reservePanel \.rvLink:focus-visible\s*\{[^}]*outline/);
+  });
+
+  it('puts the board in the window on the page: in the flow between 16 px margins, with no hud sizes', () => {
+    const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+    expect(rule('body.rv-page')).toMatch(/padding\s*:\s*16px/);
+    const panelRule = rule('body.rv-page #reservePanel');
+    expect(panelRule).toMatch(/position\s*:\s*relative/);
+    expect(panelRule).toMatch(/flex\s*:\s*1 1 auto/);
+    expect(panelRule).not.toMatch(/--hud-/);
   });
 });

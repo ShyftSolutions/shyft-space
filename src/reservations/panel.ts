@@ -2,6 +2,7 @@
 // in the map and in first person, also during a call. The list and every change come from the server through ./client.ts (the server decides
 // who has what); the rules are shared/reservations.ts, the viewer's days and words are ./time.ts.
 // There is deliberately no field for a note or a description: a booking is an app, a time and a first name.
+import { at } from '../base';
 import { hudPanels } from '../hudPanels';
 import { icon } from '../icons';
 import {
@@ -20,10 +21,31 @@ export interface ReservationHooks {
   client: ReservationClient;
   /** My member id: a booking is mine when its owner is this. */
   memberId(): string;
-  /** The panel just opened: the page lets go of the mouse in first person and of the keys that were held. */
-  onOpen(): void;
-  /** The bar's button; it shows the panel is open and gets the focus back when the panel closes. */
-  opener: HTMLElement;
+  /** The panel just opened: the page lets go of the mouse in first person and of the keys that were held. Not on the board page. */
+  onOpen?(): void;
+  /** The bar's button; it shows the panel is open and gets the focus back when the panel closes. Not on the board page. */
+  opener?: HTMLElement;
+  /**
+   * The board page (reservations.html) is not the office: the board is always the page, with no ×, no bar button and no hud, and a
+   * link back to the office. It is open while the client says the board is on, and says why it is not otherwise (`PageState`).
+   */
+  page?: true;
+  /** Page only: whether the first `boardWelcome` has come ("Connecting…" until then). Absent = it has. */
+  welcomed?(): boolean;
+}
+
+/** What the board page shows: waiting for the first welcome, a server with the board turned off, or the board. */
+export type PageState = 'connecting' | 'off' | 'on';
+
+/** The words of the two states in which there is no board. */
+export const PAGE_STATE_TEXT: Record<Exclude<PageState, 'on'>, string> = {
+  connecting: 'Connecting…',
+  off: 'The reservation board is turned off.',
+};
+
+/** The page's state from the client: the board is on, or (once a welcome has come) off, or nothing has come yet. A later welcome may flip it either way. */
+export function pageState(enabled: boolean, welcomed: boolean): PageState {
+  return enabled ? 'on' : welcomed ? 'off' : 'connecting';
 }
 
 type Pop = { kind: 'book'; app: string; start: number; hours: number } | { kind: 'cancel'; id: string };
@@ -139,10 +161,18 @@ export class ReservationPanel {
   private tip = el('div', 'rvTip');
   private table: HTMLTableElement | null = null;
   private nowLine = el('div', 'rvNowLine');
+  /** The board page's "Connecting…" / "turned off" line, in place of the board. */
+  private stateEl = el('p', 'rvPageState');
+  private readonly page: boolean;
 
   constructor(private root: HTMLElement, private hooks: ReservationHooks) {
     this.client = hooks.client;
+    this.page = hooks.page === true;
     this.build();
+    if (this.page) {
+      this.syncPage(); // "Connecting…" until the first welcome
+      return;
+    }
     hudPanels.registerCentre('reservations', root.id, () => this.close());
     // One panel at a time: a side panel (Status, Pets, Keys...) that opens takes the place of this one.
     hudPanels.onSideChange((owner) => {
@@ -171,16 +201,37 @@ export class ReservationPanel {
 
   /** The client heard something (a welcome, a booking, a cancel): the board shows it at once while it is open. */
   refresh(): void {
+    if (this.page) return this.syncPage();
     if (!this.open_) return;
     if (!this.client.enabled) {
       this.close(); // the server this page reconnected to has no board
       return;
     }
+    this.redraw();
+  }
+
+  private redraw(): void {
     if (this.drag) {
       this.dirty = true; // the grid under the pointer stays as it is until the drag ends
       return;
     }
     this.render();
+  }
+
+  /**
+   * The board page's three states, taken from the client every time it hears something (a page has no "open" press): connecting and off show
+   * their line in place of the board (and stop drawing it), on opens it (or draws it again). A later welcome can flip it either way.
+   */
+  private syncPage(): void {
+    const state = pageState(this.client.enabled, this.hooks.welcomed?.() ?? true);
+    this.stateEl.hidden = state === 'on';
+    this.stateEl.textContent = state === 'on' ? '' : PAGE_STATE_TEXT[state];
+    this.bodyEl.hidden = state !== 'on';
+    if (state !== 'on') {
+      this.whoLine.textContent = '';
+      this.shut();
+    } else if (this.open_) this.redraw();
+    else this.open(false);
   }
 
   get isOpen(): boolean {
@@ -196,10 +247,12 @@ export class ReservationPanel {
   open(viaKeyboard: boolean): boolean {
     if (this.open_) return true;
     if (!this.client.enabled) return false; // the server has no board
-    // `keys` only asks the held-panel rule (build mode, Customize desk): any plain side panel would be closed for this one.
-    if (!hudPanels.canOpen('keys')) return false;
-    const owner = hudPanels.sideOwner();
-    if (owner) hudPanels.close(owner);
+    if (!this.page) {
+      // `keys` only asks the held-panel rule (build mode, Customize desk): any plain side panel would be closed for this one.
+      if (!hudPanels.canOpen('keys')) return false;
+      const owner = hudPanels.sideOwner();
+      if (owner) hudPanels.close(owner);
+    }
     const now = this.clock();
     this.day = startOfDay(now);
     this.pop = null;
@@ -208,11 +261,11 @@ export class ReservationPanel {
     this.open_ = true;
     this.scrollTo = 'auto';
     this.focusCell = { row: 0, i: 0 };
-    hudPanels.setCentre('reservations', true); // shown first: the grid is measured when it is drawn
+    if (!this.page) hudPanels.setCentre('reservations', true); // shown first: the grid is measured when it is drawn
     this.render();
-    this.hooks.opener.setAttribute('aria-expanded', 'true');
-    this.hooks.opener.classList.add('on');
-    this.hooks.onOpen();
+    this.hooks.opener?.setAttribute('aria-expanded', 'true');
+    this.hooks.opener?.classList.add('on');
+    this.hooks.onOpen?.();
     this.timer = window.setInterval(() => this.tick(), 30_000);
     // From the keyboard the focus goes to the board itself (not an hour): Tab goes on to its controls, and Enter still opens the chat.
     if (viaKeyboard) this.root.focus({ preventScroll: true });
@@ -225,7 +278,19 @@ export class ReservationPanel {
     this.root.focus({ preventScroll: true });
   }
 
+  /** Closes the board. The board page never closes it (it is the page): only the server having no board stops it, `shut`. */
   close(): void {
+    if (this.page || !this.open_) return;
+    this.shut();
+    hudPanels.setCentre('reservations', false);
+    this.hooks.opener?.setAttribute('aria-expanded', 'false');
+    this.hooks.opener?.classList.remove('on');
+    // Focus goes back to the bar's button, as it does for the side panels.
+    if (this.root.contains(document.activeElement)) this.hooks.opener?.focus({ preventScroll: true });
+  }
+
+  /** Stops showing and drawing the board (any open pop and drag go with it). */
+  private shut(): void {
     if (!this.open_) return;
     this.open_ = false;
     this.cancelDrag();
@@ -233,11 +298,6 @@ export class ReservationPanel {
     this.renderPop();
     window.clearInterval(this.timer);
     this.tip.hidden = true;
-    hudPanels.setCentre('reservations', false);
-    this.hooks.opener.setAttribute('aria-expanded', 'false');
-    this.hooks.opener.classList.remove('on');
-    // Focus goes back to the bar's button, as it does for the side panels.
-    if (this.root.contains(document.activeElement)) this.hooks.opener.focus({ preventScroll: true });
   }
 
   // ---- The page of the panel (built once) ---------------------------------------------------------------------------------------
@@ -248,9 +308,23 @@ export class ReservationPanel {
     root.tabIndex = -1;
     const title = el('h2', 'rvTitle');
     title.append(Object.assign(el('span', 'rvTitleIcon'), { innerHTML: icon('calendar') }), 'Reservations');
-    const close = btn('rvClose', '×', 'Close reservations');
-    close.onclick = () => this.close();
-    this.head.append(title, this.msg, this.whoLine, close); // the message has the header's free room, so it takes no height of its own
+    // One link in the header: from the board page back to the office, from the office board out to the board on its own page (a new tab,
+    // so a meeting is never left). A plain link: Tab reaches it and Enter opens it (onKey leaves Enter alone away from the grid).
+    const link = el('a', 'rvLink', this.page ? 'Open the office' : 'Open as its own page');
+    link.href = at(this.page ? '/' : '/reservations');
+    if (!this.page) {
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
+    this.head.append(title, this.msg, this.whoLine, link); // the message has the header's free room, so it takes no height of its own
+    if (!this.page) {
+      const close = btn('rvClose', '×', 'Close reservations');
+      close.onclick = () => this.close();
+      this.head.append(close);
+    }
+    this.stateEl.setAttribute('role', 'status');
+    this.stateEl.setAttribute('aria-live', 'polite');
+    this.stateEl.hidden = true;
     this.glanceEl.setAttribute('role', 'list');
     this.glanceEl.setAttribute('aria-label', 'Right now');
     this.nav.setAttribute('role', 'group');
@@ -271,7 +345,7 @@ export class ReservationPanel {
     this.tip.hidden = true;
     this.tip.setAttribute('role', 'tooltip');
     this.nowLine.setAttribute('aria-hidden', 'true');
-    root.append(this.head, this.bodyEl, this.scrim, this.tip);
+    root.append(this.head, this.stateEl, this.bodyEl, this.scrim, this.tip);
 
     root.addEventListener('keydown', (e) => this.onKey(e));
     this.scroll.addEventListener('pointerover', (e) => this.onHover(e));
