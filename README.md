@@ -111,6 +111,14 @@ other than localhost the browser will not allow the camera, though chat and walk
   Marked rooms show a tint and a note mark in both views.
 - **Pointing rooms.** A room marked as a Pointing Room (Meeting Room B in a new office) has a board where the people inside
   size tickets together, one turn at a time: see [Running a sizing session](#running-a-sizing-session).
+- **Reservation board.** The calendar button in the bar (or **R**) opens a board for the shared test boxes (VW Box 1 to 4, OGC
+  Services and Shredder; the list is a server setting, see [Settings](#settings)), over the map or the first-person view, and
+  during a call. Click a free hour or drag across several to book them, for up to 24 hours and up to 14 days ahead: a booking can
+  run overnight, and starts on a whole hour. Everyone sees a booking the moment it is made, with the first name of whoever has it
+  (the top row says who has each box now, until when, and when it is free again), and **Mine** lists yours. Only you can cancel
+  your own booking; cancelling any hour cancels the whole block, and a booking disappears once it has ended. Times show in your own
+  time zone (the board names it). Guests (people without a saved member id) can look but not book. There is no field for notes or
+  ticket details on purpose: a booking is a box, a time and a first name. Bookings are kept on the server and survive a restart. A server that has the board turned off has no button, and R does nothing.
 - **Your character.** On the join screen choose *Built-in* or *Custom* (a character, or parts, from the sheets in
   `sprites/`). Built-in has hairstyles, faces, skin tones, tops, bottoms, shoes and accessories, each with colours
   where they make sense, a live front, side and back preview, and **Surprise me** for a matching random look. The
@@ -144,6 +152,7 @@ other than localhost the browser will not allow the camera, though chat and walk
 | Walk to a person | people list: Go to (Stop, any move key or Esc ends it) | people list: Go to; the view turns to face the way |
 | Look after a pet or plant | stand next to it: X or click, then 1–3 | stand next to it: X or click, then 1–3 |
 | Pointing board (in a Pointing Room) | P (or the cue's button) | P |
+| Reservation board | R (or the calendar button) | R |
 | Do Not Disturb | Ctrl/⌘+U | Ctrl/⌘+U |
 | Close the open panel | Esc (one at a time: Status, Pets, Arena or Admin, the Keys card, the people list or chat; focus goes back to its button) | Esc |
 | Zoom | +/- or scroll | n/a |
