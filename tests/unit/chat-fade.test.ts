@@ -4,7 +4,7 @@ import { CHAT_CLOSE_MS, CHAT_FADE_MS, chatIdle } from '../../src/chat-fade';
 const idle = (o: Partial<Parameters<typeof chatIdle>[0]>) => chatIdle({ open: false, idleMs: 0, held: false, typed: false, ...o });
 
 describe('the closed chat preview', () => {
-  it('shows for ten seconds after the last new line, then fades', () => {
+  it('shows for six seconds after the last new line, then fades', () => {
     expect(idle({ idleMs: 0 }).faded).toBe(false);
     expect(idle({ idleMs: CHAT_FADE_MS - 1 }).faded).toBe(false);
     expect(idle({ idleMs: CHAT_FADE_MS }).faded).toBe(true);
@@ -19,7 +19,7 @@ describe('the closed chat preview', () => {
 
 describe('the open chat', () => {
   const open = (o: Partial<Parameters<typeof chatIdle>[0]>) => idle({ open: true, ...o });
-  it('closes after 45 seconds of nothing', () => {
+  it('closes after 15 seconds of nothing', () => {
     expect(open({ idleMs: CHAT_CLOSE_MS - 1 }).close).toBe(false);
     expect(open({ idleMs: CHAT_CLOSE_MS }).close).toBe(true);
   });

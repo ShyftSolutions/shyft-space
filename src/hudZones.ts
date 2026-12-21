@@ -173,7 +173,7 @@ function pass() {
     chatH: measured.chatH, bottomRightH: measured.bottomRightH, bottomCentreH: measured.bottomCentreH,
   });
   callBounds = { left: band.callBoundLeft, right: band.callBoundRight, viewW };
-  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, bottomReserve: band.bottomReserve, callH });
+  const centre = centreZone({ ...sides, viewH, row2Top: band.row2Top, callTop: band.callTop, bottomReserve: band.bottomReserve, callH });
 
   // 3. Write, each value only when it changed.
   const props = changedEntries(written, {
@@ -184,6 +184,7 @@ function pass() {
     '--hud-pills-left': px(band.pillsLeft),
     '--hud-pills-w': px(band.pillsW),
     '--hud-row2-top': px(band.row2Top),
+    '--hud-call-top': px(band.callTop),
     '--hud-call-left': px(band.callLeft),
     '--hud-call-max-w': px(band.callMaxW),
     '--hud-call-max-h': px(band.callMaxH),
@@ -203,7 +204,7 @@ function pass() {
   // in (min(300px, 100%)), not its left edge, so it is not watched for size here and the next pass reads the same widths and writes nothing.
   const centreZoneEl = zone('centre');
   for (const e of centreZoneEl ? Array.from(centreZoneEl.children) : []) {
-    if (!(e instanceof HTMLElement) || e.hidden) continue;
+    if (!(e instanceof HTMLElement) || e.hidden || e.hasAttribute('data-spans-window')) continue; // a dialog that spans the window is not centred in the zone
     const box = e.getBoundingClientRect();
     const was = dialogShift.get(e) ?? 0;
     const dx = pieceShift(box.width, viewW, centre.left, centre.right, box.left - was);

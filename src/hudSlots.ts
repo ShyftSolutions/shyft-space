@@ -9,7 +9,7 @@ export const Z_SCALE = ['world', 'overlay', 'side', 'centre', 'join', 'notice', 
 
 export type SideId = 'status' | 'admin' | 'arena' | 'pets' | 'keys' | 'deskLook' | 'builder';
 export type HeldId = 'deskLook' | 'builder';
-export type CentreId = 'deskCard' | 'shop' | 'board';
+export type CentreId = 'deskCard' | 'shop' | 'board' | 'reservations';
 
 export interface SlotState {
   side: SideId | null;
@@ -140,7 +140,7 @@ export function matchEntry(
 /** The element ids of the bar's buttons. */
 export type BarButtonId =
   | 'statusBtn' | 'micBtn' | 'camBtn' | 'shareBtn' | 'chatBtn'
-  | 'deskBtn' | 'characterBtn' | 'petsBtn' | 'arenaBtn'
+  | 'deskBtn' | 'characterBtn' | 'petsBtn' | 'arenaBtn' | 'reserveBtn'
   | 'buildBtn' | 'adminBtn' | 'keysBtn' | 'leaveMatchBtn';
 
 export interface BarContext {
@@ -151,6 +151,8 @@ export interface BarContext {
   isAdmin: boolean;
   /** May use the office builder. */
   canBuild: boolean;
+  /** The server has the Reservation board (RESERVATION_APPS is not `off`); without it there is no calendar button. */
+  reservations: boolean;
 }
 
 /**
@@ -167,7 +169,7 @@ export function barButtons(ctx: BarContext): BarButtonId[][] {
     ['statusBtn'],
     ['micBtn', 'camBtn', 'shareBtn'],
     ['chatBtn'],
-    ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn'],
+    ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', ...(ctx.reservations ? (['reserveBtn'] as const) : [])],
     [...(ctx.canBuild ? (['buildBtn'] as const) : []), ...(ctx.isAdmin ? (['adminBtn'] as const) : []), 'keysBtn'],
   ];
 }

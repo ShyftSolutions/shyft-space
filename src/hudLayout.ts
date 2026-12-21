@@ -412,6 +412,8 @@ export interface TopBand {
   pillsW: number;
   /** --hud-row2-top: under the top-right column (the view switch, and the small map in first person), and under the pills when they are taller. */
   row2Top: number;
+  /** --hud-call-top: the call panel's top. In line with the place chip and the view switch (HUD_INSET) when it fits between them, else row2Top. */
+  callTop: number;
   /** The call panel's bounds (page x) and the width between them: --hud-call-max-w. */
   callBoundLeft: number;
   callBoundRight: number;
@@ -453,13 +455,20 @@ export function topBand(i: TopBandInput): TopBand {
   const pillsLeft = centreWithin(pillsW, i.viewW, pillsLeftBound, pillsRight);
 
   const bottomReserve = bottomReserveOf(i);
-  const b = sideBounds(i, row2Top);
+  // The call panel starts level with the place chip and the view switch when it is clear of both sideways (and nothing sits in the pills' row):
+  // its room is then what lies between the chip (or the people list) and the switch (or the small map under it). A panel that does not fit
+  // there, measured as it is now (strictly narrower than the room), stays under the column at row2Top, as it was.
+  const early = sideBounds(i, HUD_INSET);
+  const earlyRight = Math.max(early.left, Math.min(early.right, Math.min(column.viewSwitch.x, column.minimap ? column.minimap.x : Infinity) - HUD_GAP));
+  const level = i.pillsH <= 0 && pos(i.callW) < earlyRight - early.left - 1;
+  const callTop = level ? HUD_INSET : row2Top;
+  const b = level ? { left: early.left, right: earlyRight } : sideBounds(i, row2Top);
   const callMaxW = b.right - b.left;
   const callW = Math.min(pos(i.callW), callMaxW);
   return {
-    pillsLeft, pillsW, row2Top,
+    pillsLeft, pillsW, row2Top, callTop,
     callBoundLeft: b.left, callBoundRight: b.right, callMaxW,
-    callMaxH: pos(i.viewH - row2Top - bottomReserve - HUD_GAP),
+    callMaxH: pos(i.viewH - callTop - bottomReserve - HUD_GAP),
     callLeft: callLeftNow(callW, b, i.viewW),
     shareStageW: pos(Math.min(960, callMaxW - 20)),
     bottomReserve,
@@ -467,6 +476,8 @@ export function topBand(i: TopBandInput): TopBand {
 }
 
 export interface CentreZoneInput extends HudSides {
+  /** The call panel's top when it is not row2Top (topBand's callTop); row2Top when omitted. */
+  callTop?: number;
   viewH: number;
   /** From topBand. */
   row2Top: number;
@@ -492,7 +503,7 @@ export function centreZone(i: CentreZoneInput): CentreZone {
   const pos = (n: number) => Math.max(0, n);
   const floor = pos(i.viewH - i.bottomReserve);
   const callShows = i.callH > 0;
-  const underCall = callShows ? i.row2Top + i.callH + HUD_GAP : i.row2Top;
+  const underCall = callShows ? (i.callTop ?? i.row2Top) + i.callH + HUD_GAP : i.row2Top;
   const fits = floor - underCall >= CENTRE_MIN;
   const over = callShows && !fits;
   const top = pos(fits || !callShows ? underCall : Math.max(i.row2Top, floor - CENTRE_MIN));

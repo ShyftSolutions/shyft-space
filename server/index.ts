@@ -70,6 +70,7 @@ try {
     helperTimeoutMs: helper.timeoutMs,
     clock: { startAt: config.fakeDate, hemisphere: config.hemisphere },
     signIn: config.signIn,
+    reservationApps: config.reservationApps,
   });
 } catch (err) {
   cannotStart((err as Error).message);

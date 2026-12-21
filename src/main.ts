@@ -75,6 +75,8 @@ import { barButtons, sideWithoutOpener, type BarButtonId } from './hudSlots';
 import { HUD_GAP, MINIMAP_FRAME, MINIMAP_SCALE, cameraKey, canvasBoxes, createMeasureGate, jamCardSide } from './hudLayout';
 import { initHudZones, scheduleHudLayout } from './hudZones';
 import { keyTarget, viewSwitchKey, type HudFocus } from './hudKeys';
+import { ReservationPanel } from './reservations/panel';
+import { ReservationClient } from './reservations/client';
 import { MAX_SHARES_NOTE,
   KEYS_SEEN_KEY, KEYS_SEEN_VALUE, chatBadgeDelta, chatBadgeText, chatButtonLabel, deviceBlockedReason, deviceButtonLabel, deviceHelpNeedsNotice, hintPriority, keysCardFirstShow, keysCardRows, firstFew, shareUnavailable, type ChatLineKind,
 } from './hudText';
@@ -230,6 +232,8 @@ pointingClient.onChange = (kind) => {
 };
 // Pets and plants (feature 014): what exists, where each pet is, looking after them, and the 🐾 panel.
 const officeNow = () => Date.now() + session.clockOffset;
+// The Reservation board's bookings come from the server (welcome, then each change); the server judges every book and cancel.
+const reservationClient = new ReservationClient({ send: (m) => net.send(m), now: officeNow });
 const pets: PetsClient = new PetsClient({
   send: (m) => net.send(m),
   me: () => me,
@@ -340,7 +344,7 @@ const quakeView = new QuakeView({
   afterClose: () => $('arenaBtn').focus(),
 });
 const BAR_BUTTON_IDS: readonly BarButtonId[] = [
-  'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'buildBtn', 'adminBtn', 'keysBtn',
+  'statusBtn', 'micBtn', 'camBtn', 'shareBtn', 'chatBtn', 'leaveMatchBtn', 'deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'reserveBtn', 'buildBtn', 'adminBtn', 'keysBtn',
 ];
 let barKey = '';
 /**
@@ -350,7 +354,10 @@ let barKey = '';
  */
 function applyBar(force = false) {
   const inMatch = arena.inMatch();
-  const ctx = { inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild };
+  const ctx = {
+    inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild,
+    reservations: reservationClient.enabled, // the server may have the board turned off (RESERVATION_APPS=off): no button then
+  };
   const key = JSON.stringify(ctx);
   if (key === barKey && !force) return;
   barKey = key;
@@ -532,6 +539,7 @@ window.addEventListener('keydown', (e) => {
     if (action === 'board') return;
   } else if (e.code === 'KeyP' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && pointingClient.inRoom && !builder.active) {
     e.preventDefault();
+    reservations.close(); // the board of tickets takes the middle of the page
     pointingBoard.open();
     return;
   }
@@ -557,6 +565,11 @@ window.addEventListener('keydown', (e) => {
     // Esc backs out of drawing first, then out of the larger view of your own share.
     if (shareStage.penOn) {
       shareStage.setPen(false);
+      return;
+    }
+    // The chat lies over the Reservation board: its Esc comes first, the next one closes the board.
+    if (chatOpen && reservations.isOpen) {
+      closeChat();
       return;
     }
     // An open centre dialog (desk card, shop) is on top of the large share, so it closes first.
@@ -598,6 +611,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (builder.active && builder.handleKey(e)) return;
+  // R opens the Reservation board and closes it again (not in build mode, where R turns what you place, nor in a match).
+  if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !builder.active && !arena.inMatch() && reservationClient.enabled) {
+    e.preventDefault();
+    reservations.toggle(true);
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
     setChatOpen(true);
@@ -959,6 +978,27 @@ $<HTMLButtonElement>('petsBtn').onclick = (e) => {
   blurAfterMouse(e);
 };
 
+// The Reservation board (shared through the server): R or the calendar button; it is a centre dialog, so it works in both views and in a call.
+const reserveBtn = $<HTMLButtonElement>('reserveBtn');
+const reservations = new ReservationPanel($('reservePanel'), {
+  client: reservationClient,
+  memberId: () => me.memberId,
+  opener: reserveBtn,
+  onOpen: () => {
+    keys.clear(); // held keys stop at once
+    dropHudFocus();
+    document.exitPointerLock(); // the board has buttons, so free the mouse (as the desk card does)
+  },
+});
+reservationClient.onChange = () => {
+  applyBar(); // the bar's button and the Keys card follow the welcome (the board may be off)
+  reservations.refresh();
+};
+reserveBtn.onclick = (e) => {
+  reservations.toggle(e.detail === 0); // a press with the keyboard puts the focus in the board; a click leaves the keys to the game
+  if (e.detail > 0) reserveBtn.blur();
+};
+
 $<HTMLButtonElement>('arenaBtn').onclick = (e) => {
   arenaPanel.toggle();
   arenaPanel.update();
@@ -987,7 +1027,7 @@ $('placeChip').querySelector('.chipLock')!.innerHTML = `${icon('lock')}<span cla
 // The pictures of the bar's buttons (the Status button gets your own picture from src/status.ts).
 const BAR_ICONS: Record<string, IconName> = {
   micBtn: 'mic', camBtn: 'cam', shareBtn: 'screen', chatBtn: 'chat', leaveMatchBtn: 'leave', deskBtn: 'desk', characterBtn: 'face',
-  petsBtn: 'paw', arenaBtn: 'flag', buildBtn: 'build', adminBtn: 'admin', keysBtn: 'keys',
+  petsBtn: 'paw', arenaBtn: 'flag', reserveBtn: 'calendar', buildBtn: 'build', adminBtn: 'admin', keysBtn: 'keys',
 };
 for (const [id, name] of Object.entries(BAR_ICONS)) $(id).innerHTML = icon(name);
 // The view switch: a picture and a word each; the small map under it opens the map view (click, Enter or Space).
@@ -1130,7 +1170,8 @@ function closeChat() {
   const back = chatOpener === 'button-key';
   setChatOpen(false);
   chatInput.blur();
-  if (back) chatBtn.focus({ preventScroll: true });
+  if (reservations.isOpen) reservations.focusBack(); // the board was under the chat: the focus goes back to it
+  else if (back) chatBtn.focus({ preventScroll: true });
 }
 
 /** Writes the unread count on the Chat button (its badge and its name), only when it changed. */
@@ -1511,10 +1552,10 @@ let keysKey = '';
 
 function updateHints() {
   const inMatch = arena.inMatch();
-  const key = `${mode}|${inMatch}`;
+  const key = `${mode}|${inMatch}|${reservationClient.enabled}`;
   if (key !== keysKey) {
     keysKey = key;
-    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch).flatMap((r) => {
+    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch, reservationClient.enabled).flatMap((r) => {
       const dt = document.createElement('dt');
       r.keys.forEach((k, i) => {
         if (i) dt.append(document.createTextNode(' '));
@@ -1576,6 +1617,7 @@ function onMessage(msg: ServerMsg) {
       session.season = msg.season ?? session.season;
       session.tzOffsetMin = msg.tzOffsetMin ?? 0;
       session.clockOffset = msg.now === undefined ? 0 : msg.now - Date.now();
+      reservationClient.fromWelcome(msg.reservations);
       session.ice = msg.ice ?? [];
       session.sprites = msg.sprites ?? [];
       welcomeFlow(sendGate, {
@@ -1744,6 +1786,15 @@ function onMessage(msg: ServerMsg) {
       break;
     case 'jamNote':
       notice(msg.text.replace(/\*/g, '"'), { key: 'jam-note', ttlMs: 4000 });
+      break;
+    case 'reservation':
+      reservationClient.onBooking(msg.booking);
+      break;
+    case 'reservationsGone':
+      reservationClient.onGone(msg.ids);
+      break;
+    case 'reserveResult':
+      reservationClient.onResult(msg);
       break;
     case 'pointing':
     case 'pointingPast':
@@ -2015,7 +2066,7 @@ function layoutKey(): string {
     ['statusPanel', 'adminPanel', 'deskLookPanel'].map((id) => $(id).hidden).join(),
     cameraKey(mode, jam.hidden, cam, zoom), // only the music card's desk check reads the camera
     // What the zones pass last wrote to place the pills and the call panel (inline values, read without a layout): a move that changes no size.
-    ['--hud-call-left', '--hud-call-max-w', '--hud-call-max-h', '--hud-row2-top', '--hud-pills-left', '--hud-pills-w']
+    ['--hud-call-left', '--hud-call-max-w', '--hud-call-max-h', '--hud-row2-top', '--hud-call-top', '--hud-pills-left', '--hud-pills-w']
       .map((k) => document.documentElement.style.getPropertyValue(k)).join(),
   ].join('|');
 }
@@ -2665,6 +2716,7 @@ async function start() {
       others.clear();
       arena.onArena({ t: 'arena', match: null });
       jamClient.onMessage({ t: 'jam', room: null });
+      reservationClient.onDisconnect(); // what was asked will never be answered
       pointingClient.reset(); // closes the board and the cue; the server sends a fresh snapshot after reconnecting
       links = [];
       conversation = null;

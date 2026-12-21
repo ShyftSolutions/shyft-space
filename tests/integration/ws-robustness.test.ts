@@ -26,6 +26,7 @@ const TYPES: Record<ClientMsg['t'], true> = {
   desk: true, deskInvite: true, walkToDesk: true, knock: true, admit: true, ring: true, ringReply: true, wave: true,
   jump: true, cart: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
   jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true, pointing: true,
+  reserve: true,
 };
 const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   name: true, look: true, memberId: true, avatar: true, admin: true, x: true, y: true, a: true, mode: true,
@@ -37,6 +38,8 @@ const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   // Pointing Room ops
   key: true, p: true, title: true, description: true, scale: true, tag: true, column: true, skipped: true, session: true,
   points: true, task: true, carry: true,
+  // Reservation board ops
+  app: true, start: true, hours: true, req: true,
 };
 
 /** A first place, as every page sends one right after its join. */
