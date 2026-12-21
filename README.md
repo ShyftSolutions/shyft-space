@@ -119,6 +119,16 @@ other than localhost the browser will not allow the camera, though chat and walk
   your own booking; cancelling any hour cancels the whole block, and a booking disappears once it has ended. Times show in your own
   time zone (the board names it). Guests (people without a saved member id) can look but not book. There is no field for notes or
   ticket details on purpose: a booking is a box, a time and a first name. Bookings are kept on the server and survive a restart. A server that has the board turned off has no button, and R does nothing.
+  The board also has a page of its own at `<office address>/reservations` (behind a portal, `/apps/<slug>/reservations`): the
+  small **Open as its own page** link in the board's header opens it in a new tab, and the page's **Open the office** link goes
+  back. It is the same board, live, and nothing else of the office, for a screen kept open beside your work. A person watching
+  it does not show in People and is in no call, and the page never asks for your camera or microphone. Who books: with sign-in
+  off, the member id and name this browser saved when it joined the office, so a browser that never joined can look but not
+  book (the page says to join the office once with your name); guests only view. With a company portal or a provider sign-in
+  you book as the account you are signed in as, and never as anyone else. When you are signed out the page shows the sign-in
+  card; signing in at a provider brings you back to the office, from where the link opens the page again. A server with
+  `RESERVATION_APPS=off` has the page say that the reservation board is turned off. The page is made for a computer: a narrow
+  window shrinks the board, there is no phone layout.
 - **Your character.** On the join screen choose *Built-in* or *Custom* (a character, or parts, from the sheets in
   `sprites/`). Built-in has hairstyles, faces, skin tones, tops, bottoms, shoes and accessories, each with colours
   where they make sense, a live front, side and back preview, and **Surprise me** for a matching random look. The
