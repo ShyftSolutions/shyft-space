@@ -5,6 +5,7 @@ import type { Comment, Pid, PointingOp, RefusalCode, TaskExtra } from './pointin
 import type { PastSummary, PointingReport } from './pointing-report';
 import type { PointingPatch, PointingView } from './pointing-view';
 import type { CareAction, CareTarget, CompanionError, PetColor, PetKind, PetView, PlantKind, PlantView } from './pets';
+import type { Booking, ReservationApp } from './reservations';
 
 /** The light index of a studio item: enough to list it; the full design comes from `GET /api/items`. */
 export interface ItemInfo {
@@ -217,12 +218,32 @@ export type ClientMsg =
   | { t: 'plant'; op: 'rename'; id: string; name: string }
   /** Look after a pet (by its owner's member id) or a plant; anyone standing next to it. */
   | { t: 'care'; target: CareTarget; action: CareAction }
+  /** Reservation board: book a block of whole UTC hours, or cancel your own whole block (shared/reservations.ts `readReserve`).
+   *  `req` is the sender's own number for the request, echoed in `reserveResult`. */
+  | { t: 'reserve'; op: 'book'; app: string; start: number; hours: number; req: number }
+  | { t: 'reserve'; op: 'cancel'; id: string; req: number }
   /** Pointing Room: one op on the board of the room the sender stands in (shared/pointing.ts `checkOp`). */
   | PointingClientMsg
   | ({ t: 'admin' } & AdminOp);
 
 /** One address, or several, a page's calls may use to find a way to each other, with a login where it needs one. */
 export type IceEntry = { urls: string | string[]; username?: string; credential?: string };
+
+/** A booking as every client sees it: the app, the time, the first name, and the owner's member id (public already, via PlayerState). */
+export type BookingView = Pick<Booking, 'id' | 'app' | 'name' | 'start' | 'hours' | 'owner'>;
+
+/** The reservation board as a client joins it. */
+export interface ReservationsWelcome {
+  apps: ReservationApp[];
+  bookings: BookingView[];
+  /** The first name this connection books as; null for a guest, who can look but not book. */
+  me: string | null;
+  /** Set when the saved board was written by a newer version: shown, but nothing can be booked or cancelled this run. */
+  readOnly?: true;
+}
+
+/** Why the server refused a `reserve` request. */
+export type ReserveRefusal = 'app' | 'hours' | 'past' | 'horizon' | 'conflict' | 'gone' | 'not-yours' | 'guest' | 'read-only' | 'off' | 'limit';
 
 export type ServerMsg =
   | {
@@ -255,7 +276,16 @@ export type ServerMsg =
       helperCooling?: boolean;
       /** Every pet, every placed plant, and this member's own unplaced plants. */
       companions?: { pets: PetView[]; plants: PlantView[] };
+      /** The reservation board; absent when it is turned off (RESERVATION_APPS=off). */
+      reservations?: ReservationsWelcome;
     }
+  /** Reservation board: a new booking, sent to everyone. */
+  | { t: 'reservation'; booking: BookingView }
+  /** Reservation board: these bookings were cancelled or have ended, sent to everyone. */
+  | { t: 'reservationsGone'; ids: string[] }
+  /** Reservation board: the answer to the sender's own `reserve` request `req`. */
+  | { t: 'reserveResult'; req: number; ok: true; id: string }
+  | { t: 'reserveResult'; req: number; ok: false; code: ReserveRefusal; conflict?: BookingView }
   /** The whole list again, with a new relay login of this page's own: for calls from now on, and for open ones when they reconnect. */
   | { t: 'ice'; ice: IceEntry[] }
   /** A pet was adopted or changed (name, color, following or resting, last care). */

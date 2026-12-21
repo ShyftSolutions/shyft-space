@@ -290,6 +290,7 @@ const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
   pet: 'other',
   plant: 'other',
   care: 'other',
+  reserve: 'other',
   rtc: null,
 };
 
