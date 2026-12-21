@@ -23,7 +23,7 @@ const buttons = groups.flat();
 
 const rules = (text: string) => [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
 const rule = (selector: string) => rules(css).filter((r) => r.selector === selector).map((r) => r.body).join(';');
-const FULL: BarContext = { inMatch: false, isHost: false, isAdmin: true, canBuild: true };
+const FULL: BarContext = { inMatch: false, isHost: false, isAdmin: true, canBuild: true, reservations: true };
 
 describe('the bar markup', () => {
   it('is one toolbar named for screen readers, in a zone of its own', () => {

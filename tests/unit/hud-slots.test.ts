@@ -218,7 +218,7 @@ describe('matchEntry', () => {
 // ---- The bar at the bottom: which buttons, in which groups (ui-redesign Q3) ------------------------------------------
 
 describe('barButtons', () => {
-  const ctx = (over: Partial<BarContext> = {}): BarContext => ({ inMatch: false, isHost: false, isAdmin: false, canBuild: false, ...over });
+  const ctx = (over: Partial<BarContext> = {}): BarContext => ({ inMatch: false, isHost: false, isAdmin: false, canBuild: false, reservations: true, ...over });
   const flat = (c: BarContext): BarButtonId[] => barButtons(c).flat();
 
   it('is you | mic, camera, share | chat | desk, character, pets, arena, reservations | keys for a plain member', () => {
@@ -230,6 +230,15 @@ describe('barButtons', () => {
       ['keysBtn'],
     ]);
   });
+  it('has no Reservations button in any group when the server has the board turned off, and the other buttons stay as they were', () => {
+    for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
+      const off = barButtons(ctx({ inMatch, isHost, isAdmin, canBuild, reservations: false }));
+      expect(off.flat()).not.toContain('reserveBtn');
+      for (const g of off) expect(g.length).toBeGreaterThan(0);
+      expect(off.flat()).toEqual(barButtons(ctx({ inMatch, isHost, isAdmin, canBuild })).flat().filter((id) => id !== 'reserveBtn'));
+    }
+    expect(barButtons(ctx({ reservations: false }))[3]).toEqual(['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn']);
+  });
   it('puts Build before Keys when the member may build, and Admin after Build for admins', () => {
     expect(barButtons(ctx({ canBuild: true })).at(-1)).toEqual(['buildBtn', 'keysBtn']);
     expect(barButtons(ctx({ isAdmin: true })).at(-1)).toEqual(['adminBtn', 'keysBtn']);
@@ -237,7 +246,7 @@ describe('barButtons', () => {
   });
   it('lists each button once, never an empty group', () => {
     for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
-      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild });
+      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild, reservations: true });
       for (const g of groups) expect(g.length).toBeGreaterThan(0);
       const all = groups.flat();
       expect(new Set(all).size).toBe(all.length);

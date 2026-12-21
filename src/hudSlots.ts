@@ -151,6 +151,8 @@ export interface BarContext {
   isAdmin: boolean;
   /** May use the office builder. */
   canBuild: boolean;
+  /** The server has the Reservation board (RESERVATION_APPS is not `off`); without it there is no calendar button. */
+  reservations: boolean;
 }
 
 /**
@@ -167,7 +169,7 @@ export function barButtons(ctx: BarContext): BarButtonId[][] {
     ['statusBtn'],
     ['micBtn', 'camBtn', 'shareBtn'],
     ['chatBtn'],
-    ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', 'reserveBtn'],
+    ['deskBtn', 'characterBtn', 'petsBtn', 'arenaBtn', ...(ctx.reservations ? (['reserveBtn'] as const) : [])],
     [...(ctx.canBuild ? (['buildBtn'] as const) : []), ...(ctx.isAdmin ? (['adminBtn'] as const) : []), 'keysBtn'],
   ];
 }

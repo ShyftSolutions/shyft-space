@@ -124,7 +124,7 @@ export interface KeyRow {
  * The keys card's rows for the view you are in (`view` is the ViewMode: '2d' = the map) and, in an arena match, the match's own list. Tab is
  * listed as moving between the buttons (it no longer switches the view; V does).
  */
-export function keysCardRows(view: '2d' | '3d', inMatch: boolean): KeyRow[] {
+export function keysCardRows(view: '2d' | '3d', inMatch: boolean, reservations = true): KeyRow[] {
   const tail: KeyRow[] = [
     { keys: ['Enter'], what: 'Chat' },
     { keys: ['Tab'], what: 'Move between the buttons' },
@@ -156,7 +156,7 @@ export function keysCardRows(view: '2d' | '3d', inMatch: boolean): KeyRow[] {
     ...(view === '3d' ? [{ keys: ['F'], what: 'Desk menu' }] : [{ keys: ['Click'], what: 'A desk' }]),
     { keys: ['X'], what: 'Pet or plant' },
     { keys: ['P'], what: 'Pointing board (in a Pointing room)' },
-    { keys: ['R'], what: 'Reservations (book a test box)' },
+    ...(reservations ? [{ keys: ['R'], what: 'Reservations (book a test box)' }] : []),
     ...tail,
   ];
 }

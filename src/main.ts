@@ -354,7 +354,10 @@ let barKey = '';
  */
 function applyBar(force = false) {
   const inMatch = arena.inMatch();
-  const ctx = { inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild };
+  const ctx = {
+    inMatch, isHost: !!arena.match && arena.match.host === arena.me, isAdmin: session.isAdmin, canBuild: session.canBuild,
+    reservations: reservationClient.enabled, // the server may have the board turned off (RESERVATION_APPS=off): no button then
+  };
   const key = JSON.stringify(ctx);
   if (key === barKey && !force) return;
   barKey = key;
@@ -609,7 +612,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (builder.active && builder.handleKey(e)) return;
   // R opens the Reservation board and closes it again (not in build mode, where R turns what you place, nor in a match).
-  if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !builder.active && !arena.inMatch()) {
+  if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !builder.active && !arena.inMatch() && reservationClient.enabled) {
     e.preventDefault();
     reservations.toggle(true);
     return;
@@ -987,7 +990,10 @@ const reservations = new ReservationPanel($('reservePanel'), {
     document.exitPointerLock(); // the board has buttons, so free the mouse (as the desk card does)
   },
 });
-reservationClient.onChange = () => reservations.refresh();
+reservationClient.onChange = () => {
+  applyBar(); // the bar's button and the Keys card follow the welcome (the board may be off)
+  reservations.refresh();
+};
 reserveBtn.onclick = (e) => {
   reservations.toggle(e.detail === 0); // a press with the keyboard puts the focus in the board; a click leaves the keys to the game
   if (e.detail > 0) reserveBtn.blur();
@@ -1546,10 +1552,10 @@ let keysKey = '';
 
 function updateHints() {
   const inMatch = arena.inMatch();
-  const key = `${mode}|${inMatch}`;
+  const key = `${mode}|${inMatch}|${reservationClient.enabled}`;
   if (key !== keysKey) {
     keysKey = key;
-    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch).flatMap((r) => {
+    $('keysRows').replaceChildren(...keysCardRows(mode, inMatch, reservationClient.enabled).flatMap((r) => {
       const dt = document.createElement('dt');
       r.keys.forEach((k, i) => {
         if (i) dt.append(document.createTextNode(' '));

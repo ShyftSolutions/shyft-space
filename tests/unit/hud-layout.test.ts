@@ -168,7 +168,7 @@ describe('the bar\'s own numbers', () => {
     expect(barWidth([2, 0, 1])).toBe(barWidth([2, 1])); // an empty group takes no room
   });
   it('the full bar with admin and build (13 buttons, 5 groups) fits at 1024 beside the page insets: no wrap, no second row, no "More" menu', () => {
-    const full = barButtons({ inMatch: false, isHost: true, isAdmin: true, canBuild: true });
+    const full = barButtons({ inMatch: false, isHost: true, isAdmin: true, canBuild: true, reservations: true });
     expect(full.flat()).toHaveLength(13); // with the Reservations button
     const w = barWidth(full.map((g) => g.length));
     expect(w).toBeLessThanOrEqual(1024 - 2 * HUD_INSET);
@@ -176,7 +176,7 @@ describe('the bar\'s own numbers', () => {
   });
   it('every bar the rules can make fits in 1024 - 2 x HUD_INSET', () => {
     for (const inMatch of [false, true]) for (const isHost of [false, true]) for (const isAdmin of [false, true]) for (const canBuild of [false, true]) {
-      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild });
+      const groups = barButtons({ inMatch, isHost, isAdmin, canBuild, reservations: true });
       expect(barWidth(groups.map((g) => g.length))).toBeLessThanOrEqual(1024 - 2 * HUD_INSET);
     }
   });
