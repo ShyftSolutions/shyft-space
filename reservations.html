@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="office" data-base="" data-sign-in="" />
+    <title>Reservations · Shyft Office</title>
+  </head>
+  <body class="rv-page">
+    <!-- The reservation board on its own page (src/reservations/page.ts fills it): one line for what needs saying, then the board. -->
+    <p id="pageLine" role="status" aria-live="polite" hidden></p>
+    <main id="reservePanel" class="panel" aria-label="Reservations"></main>
+
+    <script type="module" src="./src/reservations/page.ts"></script>
+  </body>
+</html>

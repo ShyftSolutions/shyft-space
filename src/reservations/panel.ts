@@ -1112,3 +1112,13 @@ export class ReservationPanel {
     return null;
   }
 }
+
+/**
+ * The one line under the page's board (role=status), by what matters most: the connection is being brought back, then a notice the sign-in
+ * gave ("your sign-in ends soon"), then the guest line. Nothing to say = null. The first "Connecting…" is the board's own (`PageState`).
+ */
+export function pageLine(facts: { reconnecting: boolean; notice: string | null; guest: boolean }): string | null {
+  if (facts.reconnecting) return 'Reconnecting…';
+  if (facts.notice) return facts.notice;
+  return facts.guest ? 'Join the office once with your name to book' : null;
+}

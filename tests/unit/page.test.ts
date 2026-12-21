@@ -62,4 +62,13 @@ describe('the page as served', () => {
     const html = fs.readFileSync(path.resolve(import.meta.dirname, '../../index.html'), 'utf8');
     expect(html.match(/<meta name="office"[^>]*>/g)).toEqual(['<meta name="office" data-base="" data-sign-in="" />']);
   });
+
+  it('reservations.html has it exactly once, empty, and serves with the prefix like the office page', () => {
+    const html = fs.readFileSync(path.resolve(import.meta.dirname, '../../reservations.html'), 'utf8');
+    expect(html.match(/<meta name="office"[^>]*>/g)).toEqual(['<meta name="office" data-base="" data-sign-in="" />']);
+    // The build makes the script path `./assets/…`; the server fills in the address and the sign-in as for the office.
+    const built = html.replace('./src/reservations/page.ts', './assets/reservations-Abc.js');
+    expect(renderPage(built, '/apps/office', 'portal')).toContain('src="/apps/office/assets/reservations-Abc.js"');
+    expect(renderPage(built, '/apps/office', 'portal')).toContain('data-base="/apps/office" data-sign-in="portal"');
+  });
 });
