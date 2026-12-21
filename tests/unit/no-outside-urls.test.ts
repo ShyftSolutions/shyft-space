@@ -21,8 +21,9 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('the page asks nothing of the outside (FR16)', () => {
-  it('index.html and src/style.css contain no outside address', () => {
+  it('index.html, reservations.html and src/style.css contain no outside address', () => {
     expect(outsideUrls(read('index.html'))).toEqual([]);
+    expect(outsideUrls(read('reservations.html'))).toEqual([]);
     expect(outsideUrls(read('src/style.css'))).toEqual([]);
   });
 
@@ -32,7 +33,7 @@ describe('the page asks nothing of the outside (FR16)', () => {
   });
 
   it('no longer names Nunito anywhere', () => {
-    for (const f of [...sourceFiles('src'), 'index.html']) expect(read(f), f).not.toMatch(/nunito/i);
+    for (const f of [...sourceFiles('src'), 'index.html', 'reservations.html']) expect(read(f), f).not.toMatch(/nunito/i);
   });
 });
 

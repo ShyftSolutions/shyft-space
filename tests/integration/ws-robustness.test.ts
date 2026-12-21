@@ -26,7 +26,7 @@ const TYPES: Record<ClientMsg['t'], true> = {
   desk: true, deskInvite: true, walkToDesk: true, knock: true, admit: true, ring: true, ringReply: true, wave: true,
   jump: true, cart: true, arena: true, fire: true, buy: true, share: true, ink: true, inkClear: true, inkAllow: true, jam: true,
   jamTrack: true, jamFail: true, deskLook: true, pet: true, plant: true, care: true, admin: true, pointing: true,
-  reserve: true,
+  reserve: true, board: true,
 };
 const FIELDS: Record<Exclude<FieldOf<ClientMsg>, 't'>, true> = {
   name: true, look: true, memberId: true, avatar: true, admin: true, x: true, y: true, a: true, mode: true,
@@ -114,6 +114,20 @@ describe('malformed messages', () => {
       await admin.close();
     }
     await Promise.all(batches.map((frames) => raw(server.port, frames, true)));
+    await officeStillWorks();
+    expect(handlerFailures()).toEqual([]);
+  });
+
+  it('survives every message type with fields of the wrong type after a board hello, and no handler throws', async () => {
+    const types = Object.keys(TYPES);
+    const fields = Object.keys(FIELDS);
+    const long = 'x'.repeat(Math.floor(40_000 / fields.length));
+    const weird: unknown[] = [null, 0, -1, 1e308, 'x', long, [], [null], {}, { a: { b: [] } }, true];
+    const frame = (t: string, v: unknown) => JSON.stringify(Object.fromEntries([['t', t], ...fields.map((f) => [f, v])]));
+    const chunks = Array.from({ length: Math.ceil(types.length / 10) }, (_, i) => types.slice(i * 10, i * 10 + 10));
+    // The hello itself with junk fields too: a board page's first message, then everything else on that connection.
+    const batches = weird.flatMap((v) => chunks.map((chunk) => [frame('board', v), ...chunk.map((t) => frame(t, v))]));
+    await Promise.all(batches.map((frames) => raw(server.port, frames)));
     await officeStillWorks();
     expect(handlerFailures()).toEqual([]);
   });

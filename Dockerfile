@@ -13,7 +13,7 @@ RUN npm ci
 
 # The browser client. `tsc` is not run here (it also covers tests/ and tools/, and is the merge gate).
 FROM deps AS build
-COPY index.html tsconfig.json vite.config.ts ./
+COPY index.html reservations.html tsconfig.json vite.config.ts ./
 COPY src ./src
 COPY shared ./shared
 RUN npx vite build

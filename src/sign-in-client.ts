@@ -25,8 +25,11 @@ export interface Way<C> {
   endCard(kind: CardKind): C;
   /** A plain line on the join card while the office cannot be reached; null takes it away. */
   waitLine(text: string | null): void;
-  /** Another account is signed in on this browser: the page is told once, and the visit stops. Without it nothing is checked. */
-  onOtherAccount?(): void;
+  /**
+   * Another account is signed in on this browser: the page is told once, and the visit stops. Without it nothing is checked.
+   * `home` is the address of the page that asked (the office, or the reservation board page): it loads again there.
+   */
+  onOtherAccount?(home: string): void;
 }
 
 /** Asks the office who this is. `redirect: 'manual'` shows a sign-in page the portal sends us to as a redirect, not as a page. */
@@ -58,6 +61,10 @@ export interface SignInDeps<C> {
   card(card: C, beforeShow?: () => void): void;
   ask?: () => Promise<Probe>;
   now?: () => number;
+  /** The address the page loads again at when another account turns up (default the office, `/`): the board page passes its own. */
+  home?: string;
+  /** The page's own "Connecting…" line (default: the way's, on the join card or in a box); null takes it away. */
+  waitLine?: (text: string | null) => void;
 }
 
 /** A plain line on the join card while the office cannot be reached; null takes it away. */
@@ -89,10 +96,14 @@ export class SignInSession<C> {
   private over = false;
   private signing: Promise<boolean> | null = null;
   private readonly closes = new AuthCloses();
+  private readonly home: string;
+  private readonly waitLine: (text: string | null) => void;
 
   constructor(private readonly deps: SignInDeps<C>, private readonly way: Way<C>) {
     this.ask = deps.ask ?? (() => askOffice(way));
     this.now = deps.now ?? Date.now;
+    this.home = deps.home ?? '/';
+    this.waitLine = deps.waitLine ?? ((text) => way.waitLine(text));
   }
 
   /**
@@ -107,17 +118,17 @@ export class SignInSession<C> {
     for (;;) {
       const probe = await this.ask();
       if (probe.kind === 'in') {
-        this.way.waitLine(null);
+        this.waitLine(null);
         this.who = probe.me.memberId;
         this.warning.set(probe.me.endsInMs, this.now());
         return probe.me;
       }
       if (probe.kind === 'out' || probe.kind === 'no-access') {
-        this.way.waitLine(null);
+        this.waitLine(null);
         this.deps.card(this.way.startCard(probe));
         return new Promise<Me>(() => {}); // the page stops here
       }
-      this.way.waitLine('Connecting…');
+      this.waitLine('Connecting…');
       const d = retryDelay(step, random);
       step = d.next;
       await new Promise((resolve) => setTimeout(resolve, d.wait));
@@ -134,7 +145,7 @@ export class SignInSession<C> {
     this.over = true;
     clearInterval(this.timer);
     this.net?.stop();
-    this.way.onOtherAccount?.();
+    this.way.onOtherAccount?.(this.home);
   }
 
   /** What to do after a close, the question included. */

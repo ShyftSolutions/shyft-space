@@ -13,22 +13,26 @@ export const signedOutShown = (): boolean => card !== null;
 
 const TITLE: Record<CardKind, string> = { 'signed-out': 'Signed out', 'no-access': 'Access changed' };
 
-/** The portal's cards: their words from portal-session.ts, an alert dialog, and a button that loads the page again. */
-function wordsOf(card: CardKind | CardWords): CardWords {
+/**
+ * The portal's cards: their words from portal-session.ts, an alert dialog, and a button that loads the page again at `home` (the
+ * office, or the page that asked: the reservation board page). A card that brings its own address keeps it.
+ */
+function wordsOf(card: CardKind | CardWords, home: string): CardWords {
   if (typeof card !== 'string') return card;
-  return { title: TITLE[card], text: CARD_TEXT[card].text, button: CARD_TEXT[card].button, href: '/', role: 'alertdialog' };
+  return { title: TITLE[card], text: CARD_TEXT[card].text, button: CARD_TEXT[card].button, href: home, role: 'alertdialog' };
 }
 
 /**
  * Shows the card (once; the first reason stays). `beforeShow` runs first, whatever happens after: the page switches the camera,
- * the microphone and screen share off and lets go of held keys there, so the lights go out.
+ * the microphone and screen share off and lets go of held keys there, so the lights go out. `home` is where the portal card's button
+ * goes (default the office).
  */
-export function showSignedOut(kind: CardKind | CardWords, beforeShow?: () => void): void {
+export function showSignedOut(kind: CardKind | CardWords, beforeShow?: () => void, home = '/'): void {
   if (card) return;
   try {
     beforeShow?.();
   } finally {
-    build(wordsOf(kind));
+    build(wordsOf(kind, home));
   }
 }
 

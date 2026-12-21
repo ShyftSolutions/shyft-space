@@ -10,7 +10,7 @@ import {
   AREAS, MAP_H, MAP_W, SPAWN, areaAt, areaById, deskAt, deskById, getWorld, isBlocking, nearestFreeTile, nearestFreeTileNear, setWorld, validateOffice,
 } from '../shared/map';
 import { compileWorld } from '../shared/world';
-import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ReserveRefusal, ServerMsg } from '../shared/protocol';
+import type { ClientMsg, ItemInfo, Look, PlayerState, PlayerStatus, ReservationsWelcome, ReserveRefusal, ServerMsg } from '../shared/protocol';
 import { isMemberId, isUuid } from '../shared/member';
 import { LINK_DWELL_MS, positionContext } from '../shared/proximity';
 import { INK_RATE_MSGS, INK_RATE_POINTS, validateInk, validateInkAllow, validateInkClear } from '../shared/ink';
@@ -36,6 +36,7 @@ import { PointingEngine, type PointingTimings } from './pointing';
 import { PointingStore } from './pointing-store';
 import { DEFAULT_APPS, readReserve, type ReservationApp } from '../shared/reservations';
 import { ReservationBoard, ReservationStore, bookingFirstName } from './reservations';
+import { boardIdentity } from './board';
 import { REFUSAL_TEXT as POINTING_REFUSAL_TEXT } from '../shared/pointing';
 import type { Timings } from '../shared/arena';
 import { freshAllowance, spendAllowance, type Allowance } from '../shared/movement';
@@ -180,8 +181,17 @@ export interface RunningServer {
   moveStats(): { wall: number; speed: number };
   /** Pointing Rooms: how long the last and the slowest clock run took, snapshot board texts built, live sessions. */
   pointingStats(): { lastTickMs: number; peakTickMs: number; boardBuilds: number; sessions: number };
+  /** Board-only pages (protocol.ts `board`) connected now; for tests that a closed one leaves nothing behind. */
+  boardStats(): { open: number };
   close(): Promise<void>;
 }
+
+/** The pages besides the office's own, by the address they answer at, and their file in the build. */
+const PAGE_ROUTES: Record<string, string> = {
+  '/reservations': 'reservations.html',
+  '/reservations/': 'reservations.html',
+  '/reservations.html': 'reservations.html',
+};
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -268,6 +278,7 @@ const RESERVE_PER_MINUTE: Limit = { count: 30 };
  */
 const FLOOD_LIMIT: Record<ClientMsg['t'], keyof typeof PER_SECOND | null> = {
   join: null,
+  board: null, // a board connection is counted against its own line in its own branch of handle()
   state: 'move',
   chat: 'chat',
   desk: 'desk',
@@ -316,6 +327,35 @@ interface PageKey {
 /** The page a join names. The key and the count only mean something together: with either one missing or wrong there is none. */
 const pageKey = (page: unknown, pageTry: unknown): PageKey | null =>
   isUuid(page) && Number.isSafeInteger(pageTry) && (pageTry as number) >= 1 ? { key: page.toLowerCase(), attempt: pageTry as number } : null;
+
+/**
+ * A board-only page's connection (protocol.ts `board`). It is never a person in the office: it lives in `boards` only,
+ * never in `conns`, `byId` or `sessions`, so no office fan-out can reach it. It gets its `boardWelcome` and the board's
+ * own frames (`broadcastBoard`), and may send only `reserve`.
+ */
+interface BoardConn {
+  ws: WebSocket;
+  memberId: string;
+  /** The first name its bookings show. */
+  name: string;
+  /** No member id: may look, may not book. */
+  guest: boolean;
+  /** `b<n>`: its per-second flood keys, since it has no player id. */
+  floodKey: string;
+}
+
+/** Who a `reserve` comes from, an office connection or a board page: the owner and name always from the connection. */
+interface Booker {
+  ws: WebSocket;
+  memberId: string;
+  name: string;
+  /** The per-minute key it is counted under: one per member, shared by the office and the page. */
+  floodKey: string;
+  /** How the log names it. */
+  label: string;
+}
+/** The per-minute reservation key of a member. */
+const reserveKey = (memberId: string) => `reserve:${memberId}`;
 
 interface Conn {
   ws: WebSocket;
@@ -491,6 +531,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
+  /** A built page (the office's or the board's), with its addresses and sign-in filled in; always checked for a new version. */
+  function servePage(file: string, res: http.ServerResponse) {
+    fs.readFile(file, 'utf8', (err, html) => {
+      if (err) return void res.destroy();
+      res
+        .writeHead(200, { 'content-type': MIME['.html'], 'cache-control': portal ? 'private, no-cache' : 'no-cache' })
+        .end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
+    });
+  }
+
   /** Every route but the open ones above. */
   function serveKnown(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string) {
     if (urlPath === '/api/me' && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -515,6 +565,16 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       void handleApi(req, res, new URL(req.url ?? '/', 'http://x'), apiContext);
       return;
     }
+    // The board page has its own address and its own built page; without it the office is never served in its place.
+    const ownPage = PAGE_ROUTES[urlPath];
+    if (ownPage) {
+      const file = path.join(distDir, ownPage);
+      if (!fs.existsSync(file)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Not found');
+        return;
+      }
+      return servePage(file, res);
+    }
     let file = path.join(distDir, urlPath);
     // Inside dist itself: a bare prefix check would also let in a sibling such as dist-old/.
     if (file !== distDir && !file.startsWith(distDir + path.sep)) {
@@ -526,15 +586,9 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.writeHead(200, { 'content-type': 'text/plain' }).end('Shyft Office server is running. Use `npm run dev` and open the Vite URL.');
       return;
     }
-    // The page is always checked for a new version; Vite's hashed assets never change under their name.
+    if (file === path.join(distDir, 'index.html')) return servePage(file, res);
+    // Vite's hashed assets never change under their name.
     const headers: Record<string, string> = { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' };
-    if (file === path.join(distDir, 'index.html')) {
-      fs.readFile(file, 'utf8', (err, html) => {
-        if (err) return void res.destroy();
-        res.writeHead(200, { ...headers, 'cache-control': portal ? 'private, no-cache' : 'no-cache' }).end(renderPage(html, prefix, opts.signIn?.mode ?? ''));
-      });
-      return;
-    }
     // Behind a portal the files need its token too, so no shared cache may keep them.
     if (file.startsWith(path.join(distDir, 'assets') + path.sep)) headers['cache-control'] = `${portal ? 'private' : 'public'}, max-age=31536000, immutable`;
     res.writeHead(200, headers);
@@ -623,9 +677,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const conns = new Map<WebSocket, Conn>();
   const byId = new Map<string, Conn>();
   const sessions = new Map<string, Conn>();
+  /** Board-only pages: never in the three maps above, so nothing that reaches people in the office reaches them. */
+  const boards = new Map<WebSocket, BoardConn>();
   const alive = new WeakSet<WebSocket>();
   let nextId = 1;
   let nextEphemeral = 1;
+  let nextBoard = 1;
 
   function send(ws: WebSocket, msg: ServerMsg) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -665,6 +722,14 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
     const data = JSON.stringify(msg);
     for (const ws of conns.keys()) {
       if (ws !== except && ws.readyState === WebSocket.OPEN) ws.send(data);
+    }
+  }
+  /** The reservation board's own frames: to everyone in the office and every board page. Nothing else goes to a page. */
+  function broadcastBoard(msg: Extract<ServerMsg, { t: 'reservation' | 'reservationsGone' }>) {
+    broadcast(msg);
+    const data = JSON.stringify(msg);
+    for (const ws of boards.keys()) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(data);
     }
   }
 
@@ -991,10 +1056,20 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   const bookingName = (c: Conn): string => {
     return bookingFirstName(socketIds.get(c.ws)?.name ?? c.p.name);
   };
+  /** The board as a connection is given it, the office's `welcome` and a page's `boardWelcome` alike; undefined when it is off. */
+  const welcomeBoard = (name: string, guest: boolean): ReservationsWelcome | undefined =>
+    reservationBoard
+      ? {
+          apps: reservationBoard.apps,
+          bookings: reservationBoard.views(),
+          me: guest ? null : name,
+          ...(reservationBoard.readOnly ? { readOnly: true as const } : {}),
+        }
+      : undefined;
   const reservationTimer = reservationBoard
     ? setInterval(guarded('reservations sweep', () => {
         const ids = reservationBoard.sweep();
-        if (ids.length) broadcast({ t: 'reservationsGone', ids });
+        if (ids.length) broadcastBoard({ t: 'reservationsGone', ids });
       }), opts.reservationsSweepMs ?? 60_000)
     : undefined;
   reservationTimer?.unref();
@@ -1182,7 +1257,28 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   function handle(ws: WebSocket, msg: ClientMsg, rawLength: number) {
+    // A board page first: it is in no other map, so the join branch below would take it for a new person.
+    const boardPage = boards.get(ws);
+    if (boardPage) {
+      if (!within('other', boardPage.floodKey)) {
+        if (floodLog.ready(`other:${boardPage.floodKey}`)) console.log(`rate limit: ${boardLabel(boardPage)} sent too many messages; extra ones are dropped`);
+        return;
+      }
+      if (msg.t !== 'reserve') return; // a page books and cancels, nothing else (a later join or board included)
+      const { memberId, name } = boardPage;
+      return handleReserve({ ws, memberId, name, floodKey: reserveKey(memberId), label: boardLabel(boardPage) }, msg);
+    }
     const conn = conns.get(ws);
+    if (msg.t === 'board') {
+      if (conn) return; // a joined connection stays what it is
+      const id = boardIdentity(!!signIn, socketIds.get(ws), msg, () => `eph-${nextEphemeral++}`);
+      if (id === 'refuse') return ws.close(SIGNED_OUT_CLOSE, 'sign in');
+      const b: BoardConn = { ws, ...id, floodKey: `b${nextBoard++}` };
+      boards.set(ws, b);
+      const reservations = welcomeBoard(b.name, b.guest);
+      send(ws, { t: 'boardWelcome', now: reservationsNow(), memberId: b.guest ? null : b.memberId, ...(reservations ? { reservations } : {}) });
+      return;
+    }
 
     if (msg.t === 'join') {
       if (conn) return;
@@ -1277,16 +1373,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           items: itemInfos(),
           ...(canBuild(c) ? { helper: helper.status(), ...(helper.retryAt() !== undefined && helper.status() === 'unavailable' ? { helperCooling: true } : {}) } : {}),
           companions: book.views(p.memberId),
-          ...(reservationBoard
-            ? {
-                reservations: {
-                  apps: reservationBoard.apps,
-                  bookings: reservationBoard.views(),
-                  me: p.memberId.startsWith('eph-') ? null : bookingName(c),
-                  ...(reservationBoard.readOnly ? { readOnly: true as const } : {}),
-                },
-              }
-            : {}),
+          ...(reservationBoard ? { reservations: welcomeBoard(bookingName(c), p.memberId.startsWith('eph-')) } : {}),
         });
         sendAdminState(c);
         // Back after being away: once, who looked after their pet and plants meanwhile.
@@ -1566,7 +1653,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
         sendAdminState(conn);
       }
     } else if (msg.t === 'reserve') {
-      handleReserve(ws, conn, msg);
+      handleReserve({ ws, memberId: me.memberId, name: bookingName(conn), floodKey: reserveKey(me.memberId), label: who(me, logNames) }, msg);
     } else if (msg.t === 'chat') {
       // Per member, kept after they leave (swept once old), so reconnecting does not start a new minute. A guest gets a new
       // id with each connection, so for guests this stays per connection.
@@ -1817,32 +1904,34 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
    * A book or cancel on the reservation board. Malformed requests are dropped; every other one is answered with its `req`.
    * Check, change, save and broadcast happen in this one synchronous turn, so two overlapping books can never both win.
    */
-  function handleReserve(ws: WebSocket, conn: Conn, raw: Extract<ClientMsg, { t: 'reserve' }>) {
+  function handleReserve(booker: Booker, raw: Extract<ClientMsg, { t: 'reserve' }>) {
     const op = readReserve(raw);
     if (!op) return;
-    const me = conn.p;
+    const { ws, memberId } = booker;
     const refuse = (code: ReserveRefusal) => send(ws, { t: 'reserveResult', req: op.req, ok: false, code });
-    // Per member, kept after they leave (swept once old), so a reconnect or a second tab does not start a new minute.
-    if (!perMinute.take(`reserve:${me.memberId}`, RESERVE_PER_MINUTE)) return refuse('limit');
+    // Per member, kept after they leave (swept once old), so a reconnect, a second tab or a board page does not start a new minute.
+    if (!perMinute.take(booker.floodKey, RESERVE_PER_MINUTE)) return refuse('limit');
     if (!reservationBoard) return refuse('off');
-    if (me.memberId.startsWith('eph-')) return refuse('guest');
+    if (memberId.startsWith('eph-')) return refuse('guest');
     if (reservationBoard.readOnly) return refuse('read-only');
     if (op.op === 'book') {
-      const result = reservationBoard.book(me.memberId, bookingName(conn), op);
+      const result = reservationBoard.book(memberId, booker.name, op);
       if (!result.ok) {
         return send(ws, { t: 'reserveResult', req: op.req, ok: false, code: result.code, ...(result.conflict ? { conflict: result.conflict } : {}) });
       }
-      broadcast({ t: 'reservation', booking: result.booking });
+      broadcastBoard({ t: 'reservation', booking: result.booking });
       send(ws, { t: 'reserveResult', req: op.req, ok: true, id: result.booking.id });
-      console.log(`reservation: ${who(me, logNames)} booked ${op.app} from ${new Date(op.start).toISOString()} for ${op.hours} h`);
+      console.log(`reservation: ${booker.label} booked ${op.app} from ${new Date(op.start).toISOString()} for ${op.hours} h`);
     } else {
-      const result = reservationBoard.cancel(me.memberId, op.id);
+      const result = reservationBoard.cancel(memberId, op.id);
       if (!result.ok) return refuse(result.code);
-      broadcast({ t: 'reservationsGone', ids: [op.id] });
+      broadcastBoard({ t: 'reservationsGone', ids: [op.id] });
       send(ws, { t: 'reserveResult', req: op.req, ok: true, id: op.id });
-      console.log(`reservation: ${who(me, logNames)} cancelled a booking`);
+      console.log(`reservation: ${booker.label} cancelled a booking`);
     }
   }
+  /** A board page in the log: its connection number, with its first name only when LOG_NAMES is on. */
+  const boardLabel = (b: BoardConn) => `board page ${who({ id: b.floodKey, name: b.name }, logNames)}`;
 
   /**
    * Pen ink on a share. The server keeps no stroke: it checks who may draw, and passes the ink on to the other members of the
@@ -1921,6 +2010,12 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   function onClose(ws: WebSocket) {
+    // Before the early return below: a board page is in no other map, and each page load or reconnect would leave one entry.
+    const page = boards.get(ws);
+    if (page) {
+      boards.delete(ws);
+      for (const what of Object.keys(PER_SECOND)) perSecond.forget(`${what}:${page.floodKey}`);
+    }
     const c = conns.get(ws);
     if (!c) return;
     forget(c);
@@ -2037,6 +2132,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           linkStats: () => links.stats(),
           moveStats: () => ({ ...moveRefused }),
           pointingStats: () => pointing.stats(),
+          boardStats: () => ({ open: boards.size }),
           close: () => (closing ??= shutDown()),
         });
       });
