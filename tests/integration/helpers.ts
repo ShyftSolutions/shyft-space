@@ -207,3 +207,97 @@ export async function api<T = any>(
   }
   return { status: res.status, body: parsed as T };
 }
+
+/** A board-only page's connection (protocol.ts `board`): it never joins, so it has no player id and no place. */
+export interface BoardClient {
+  /** Its `boardWelcome`, once one has come (connectBoard waits for it). */
+  welcome: Extract<ServerMsg, { t: 'boardWelcome' }> | undefined;
+  send(msg: ClientMsg | Record<string, unknown>): void;
+  next<T extends ServerMsg['t']>(t: T, pred?: (m: Extract<ServerMsg, { t: T }>) => boolean, timeoutMs?: number): Promise<Extract<ServerMsg, { t: T }>>;
+  /** Every frame received so far, in order. */
+  log(): readonly ServerMsg[];
+  all<T extends ServerMsg['t']>(t: T): Extract<ServerMsg, { t: T }>[];
+  quiet<T extends ServerMsg['t']>(t: T, ms: number): Promise<Extract<ServerMsg, { t: T }>[]>;
+  close(code?: number): void;
+  /** Resolves with the close code once the connection is gone, whichever side ended it. */
+  closed: Promise<number>;
+}
+
+/**
+ * Opens `/ws` and sends `{ t: 'board', ...hello }` (nothing when `hello` is null), without waiting for an answer: for
+ * tests of a refused or ignored hello. `connectBoard` waits for the `boardWelcome`.
+ */
+export async function openBoard(
+  port: number,
+  hello: Record<string, unknown> | null = {},
+  wsOptions: { headers?: Record<string, string> } = {},
+  path = '/ws',
+): Promise<BoardClient> {
+  const ws = new WebSocket(`ws://localhost:${port}${path}`, wsOptions);
+  ws.on('error', () => {}); // a refused socket is closed by the server; the test reads `closed`
+  const closed = new Promise<number>((resolve) => ws.once('close', resolve));
+  const log: ServerMsg[] = [];
+  let cursor = 0;
+  const waiters: (() => void)[] = [];
+  ws.on('message', (raw) => {
+    const m = JSON.parse(String(raw)) as ServerMsg;
+    log.push(m);
+    if (m.t === 'boardWelcome') client.welcome = m;
+    waiters.splice(0).forEach((w) => w());
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+    ws.once('close', () => resolve()); // closed at once (4401): the test reads `closed`
+  });
+  const client: BoardClient = {
+    welcome: undefined,
+    send: (msg) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    },
+    next: (t, pred, timeoutMs = 2000) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          over = true;
+          reject(new Error(`timed out waiting for ${t}`));
+        }, timeoutMs);
+        let over = false;
+        const check = () => {
+          if (over) return;
+          for (let i = cursor; i < log.length; i++) {
+            const m = log[i];
+            if (m.t === t && (!pred || pred(m as never))) {
+              cursor = i + 1;
+              clearTimeout(timer);
+              return resolve(m as never);
+            }
+          }
+          waiters.push(check);
+        };
+        check();
+      }),
+    log: () => log,
+    all: (t) => log.filter((m) => m.t === t) as never,
+    quiet: async (t, ms) => {
+      const before = log.length;
+      await new Promise((r) => setTimeout(r, ms));
+      return log.slice(before).filter((m) => m.t === t) as never;
+    },
+    close: (code) => ws.close(code),
+    closed,
+  };
+  if (hello && ws.readyState === WebSocket.OPEN) client.send({ t: 'board', ...hello });
+  return client;
+}
+
+/** A board page that has said hello and been answered with its `boardWelcome`. */
+export async function connectBoard(
+  port: number,
+  hello: Record<string, unknown> = {},
+  wsOptions: { headers?: Record<string, string> } = {},
+  path = '/ws',
+): Promise<BoardClient> {
+  const b = await openBoard(port, hello, wsOptions, path);
+  await b.next('boardWelcome');
+  return b;
+}

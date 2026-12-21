@@ -180,6 +180,8 @@ export interface RunningServer {
   moveStats(): { wall: number; speed: number };
   /** Pointing Rooms: how long the last and the slowest clock run took, snapshot board texts built, live sessions. */
   pointingStats(): { lastTickMs: number; peakTickMs: number; boardBuilds: number; sessions: number };
+  /** Board-only pages (protocol.ts `board`) connected now; for tests that a closed one leaves nothing behind. */
+  boardStats(): { open: number };
   close(): Promise<void>;
 }
 
@@ -2038,6 +2040,7 @@ export function startServer(opts: ServerOptions): Promise<RunningServer> {
           linkStats: () => links.stats(),
           moveStats: () => ({ ...moveRefused }),
           pointingStats: () => pointing.stats(),
+          boardStats: () => ({ open: 0 }),
           close: () => (closing ??= shutDown()),
         });
       });
