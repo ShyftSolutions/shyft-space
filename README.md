@@ -659,6 +659,13 @@ Then open `http://localhost:3390`. For a server of another architecture, build w
   one booking, stop the office, delete its entry from the file and start it again. Only one office may use a data folder
   at a time. With sign-in off, a booking is owned by a member id the browser keeps, as strong as a desk claim (anyone who
   copies someone's member id can act as them); with sign-in on it is the account's.
+- **The reservation page.** The same server serves the board on a page of its own at `<office address>/reservations`
+  (also `/reservations/` and `/reservations.html`; behind a portal `/apps/<slug>/reservations`). It is a second page in the
+  same build, `reservations.html` next to `index.html`, and the Dockerfile copies it into the image with the office's page; a
+  build without it answers 404 there rather than showing the office. Nothing is new for a company portal: it is the same
+  app, with no tile of its own and no extra step for the portal's admin. The page signs in exactly as the office does, so a
+  signed-in person can watch the board from it without showing in People, the head counts or anyone's call. Each open page
+  is one connection, and counts toward `MAX_SOCKETS` and `MAX_SOCKETS_PER_ADDRESS` like an office tab.
 - **Sign-in.** Take `OIDC_CLIENT_SECRET` and `SESSION_SECRET` from your secret store, set an `https://` `PUBLIC_URL`, and
   start on a fresh data volume (see Signing in). Behind a company portal there is no secret to store: set the portal's
   three addresses and names and start on a fresh data volume (see Behind a company portal).
@@ -754,6 +761,12 @@ carry it too).
 - `shared/reservations.ts`: the reservation board's rules on whole UTC hours (conflicts, the booking window, owner-only
   cancel, ended bookings, the checks on every request, the `RESERVATION_APPS` reader), used by the server and the browser.
   `server/reservations.ts` keeps the bookings and `data/reservations.json` and is the one judge of every book and cancel.
+  The reservation page opens the same `/ws` but says `board` instead of `join`. The server keeps such a connection in a list
+  of its own, never with the people in the office, so nothing meant for the office (positions, chat, calls, desks, pets,
+  shares) can reach it: it gets `boardWelcome` (the clock, the member id it books as, the board) and the board's own
+  bookings and cancels, and may send only `reserve`, which goes to the same judge as the office's. Who books is decided
+  as for `join`: the signed-in account when sign-in is on (`server/board.ts`), whatever the page says. The server answers
+  `/reservations` with the built `reservations.html`, its addresses filled in as the office page's are (`server/page.ts`).
 - `shared/protocol.ts`: WebSocket message types. `shared/sprites.ts`, `shared/status.ts`: the sprite-sheet format and
   status rules, shared by the server, the browser and the command-line tools.
 - `server/app.ts`: the server. It decides who can see, hear and message whom; browsers only play the calls.
