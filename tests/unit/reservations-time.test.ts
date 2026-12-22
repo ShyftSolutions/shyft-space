@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BookingView, ReserveRefusal } from '../../shared/protocol';
 import { DAYS_AHEAD, HOUR, bookingEnd, type Glance } from '../../shared/reservations';
 import {
-  addDays, atClock, dayWord, daySlots, fullLabel, glanceWords, horizonEnd, hourLabel, hoursText, rangeLabel, refusalText, startOfDay, whenLabel,
+  addDays, atClock, dayWord, daySlots, fullLabel, glanceWords, horizonEnd, hourLabel, hoursText, rangeLabel, refusalText, shortRange, startOfDay, whenLabel,
 } from '../../src/reservations/time';
 
 const ORIGINAL_TZ = process.env.TZ;
@@ -224,5 +224,25 @@ describe('glance words', () => {
     process.env.TZ = 'America/New_York';
     const b = { start: at(0, 14), hours: 3 };
     expect(hourLabel(bookingEnd(b))).toBe('5 PM');
+  });
+});
+
+describe('the compact time in one column of the grid', () => {
+  const range = (from: number, hours: number) => shortRange(at(0, from), at(0, from) + hours * HOUR);
+
+  it('writes AM or PM once, the one of the end', () => {
+    process.env.TZ = 'America/New_York';
+    expect(range(10, 1)).toBe('10–11 AM');
+    expect(range(12, 1)).toBe('12–1 PM');
+    expect(range(11, 1)).toBe('11–12 PM');
+    expect(range(23, 1)).toBe('11–12 AM');
+    expect(range(9, 2)).toBe('9–11 AM');
+  });
+
+  it('gives only the start in a half-hour zone, where the range is too wide', () => {
+    process.env.TZ = 'Asia/Kolkata';
+    const start = daySlots(startOfDay(clock()), 1)[10];
+    expect(shortRange(start, start + HOUR)).toBe(hourLabel(start));
+    expect(hourLabel(start)).toBe('10:30 AM');
   });
 });

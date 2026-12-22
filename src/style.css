@@ -33,6 +33,9 @@
   --red: #e5534b;
   --red-fill: #c13c35;
   --red-soft: #ee6a62; /* quiet red text on --raise (5.3:1; --red is 4.4:1 there) */
+  /* Someone else's booking on the reservation board (mine is the accent): white text 5.9:1 on it, the edge 9.6:1 on the grid. */
+  --slate: #5a6478;
+  --slate-edge: #b4bed2;
   /* The ticket tag colours of the Pointing board (a tag's colour name is data; the shade is ours). Dark text sits on every one of them. */
   --tag-yellow: #e6bf45;
   --tag-green: #5fbf7f;
@@ -1331,7 +1334,7 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
    (or the top chips: the centre zone's top plus 4) and ending 12 px over the bar. It is fixed to the window, not placed in the centre zone's box (that box keeps clear of the
    notices column and the people list, so it stopped short on the right), and its height is fixed by its top and bottom, so the inside stretches to fill it. The grid
    scrolls inside itself when the window is too small; the rest of the board never scrolls. */
-#reservePanel { position: fixed; top: calc(var(--hud-centre-top, 80px) + 4px); bottom: calc(16px + var(--bar-h) + 12px); left: max(22px, calc(50% - 900px)); right: max(22px, calc(50% - 900px)); z-index: var(--z-centre); overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; --cw: 56px; outline: none; }
+#reservePanel { position: fixed; top: calc(var(--hud-centre-top, 80px) + 4px); bottom: calc(16px + var(--bar-h) + 12px); left: max(22px, calc(50% - 900px)); right: max(22px, calc(50% - 900px)); z-index: var(--z-centre); overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; --cw: 66px; --dw: 78px; outline: none; }
 #reservePanel .rvHead { display: flex; align-items: center; gap: 12px; flex: none; }
 #reservePanel .rvTitle { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 16px/1.2 var(--font); white-space: nowrap; }
 #reservePanel .rvTitleIcon svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -1350,7 +1353,7 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 /* The first line is a name and the time after it: a time is never cut with "...", only a name is (the page picks the wording that fits, src/reservations/panel.ts). */
 #reservePanel .rvChipMain { display: flex; min-width: 0; font: 800 13px/1.3 var(--font); overflow: hidden; white-space: nowrap; }
 #reservePanel .rvChipName { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#reservePanel .rvChipTime { flex: none; }
+#reservePanel .rvChipTime { flex: none; white-space: pre; } /* the space before "until" is part of the words */
 #reservePanel .rvChip.free .rvChipMain { color: var(--green); }
 #reservePanel .rvChipSub { min-height: 1.3em; font-size: 11px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: clip; white-space: nowrap; }
 #reservePanel .rvGlance, #reservePanel .rvNav { flex: none; }
@@ -1359,41 +1362,78 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel [aria-disabled="true"]:not(td) { opacity: 0.4; cursor: default; }
 #reservePanel .rvToday[aria-pressed="true"], #reservePanel .rvSpanBtn[aria-pressed="true"] { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
 #reservePanel .rvDate { flex: none; margin: 0 6px 0 4px; font: 800 15px/1.2 var(--font); white-space: nowrap; }
-#reservePanel .rvTodayTag { margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--accent); color: #fff; font: 700 11px/1.5 var(--font); vertical-align: 2px; }
 #reservePanel .rvSpan { flex: none; display: flex; gap: 4px; }
 #reservePanel .rvStrip { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-#reservePanel .rvPill { position: relative; flex: none; min-width: 46px; display: flex; flex-direction: column; align-items: center; padding: 2px 6px; line-height: 1.2; }
+#reservePanel .rvPill { flex: none; min-width: 46px; display: flex; flex-direction: column; align-items: center; padding: 2px 6px; line-height: 1.2; }
 #reservePanel .rvPillDay { font-size: 11px; font-weight: 500; color: var(--muted); }
 #reservePanel .rvPillNum { font-size: 14px; font-weight: 800; }
 #reservePanel .rvPill[aria-pressed="true"] { background: var(--raise2); color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-soft); }
 #reservePanel .rvPill[aria-pressed="true"] .rvPillDay { color: var(--accent-soft); }
-#reservePanel .rvPillDot { position: absolute; top: 4px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-soft); }
+#reservePanel .rvPillDot { flex: none; width: 6px; height: 6px; margin-top: 1px; border-radius: 50%; }
+#reservePanel .rvPillDot.on { background: var(--accent-soft); }
 #reservePanel .rvMsg { flex: 1 1 0; min-width: 0; margin: 0; font-size: 12.5px; color: var(--accent-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reservePanel .rvMsg.error { color: var(--red-soft); }
 #reservePanel .rvScroll { --rh: 36px; flex: 1 1 auto; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--ink); }
 #reservePanel .rvInner { position: relative; width: max-content; }
-#reservePanel .rvGrid { width: calc(112px + var(--cols, 48) * var(--cw)); border-collapse: separate; border-spacing: 0; table-layout: fixed; user-select: none; -webkit-user-select: none; }
+#reservePanel .rvGrid { width: calc(112px + var(--cols, 48) * var(--cw) + var(--days, 0) * (var(--dw) - var(--cw))); border-collapse: separate; border-spacing: 0; table-layout: fixed; user-select: none; -webkit-user-select: none; }
 #reservePanel .rvGrid th { background: var(--panel); font-weight: 700; color: var(--muted); }
 #reservePanel .rvCorner, #reservePanel .rvApp { position: sticky; left: 0; z-index: var(--z-side); width: 112px; min-width: 112px; text-align: left; padding: 0 12px; border-right: 1px solid var(--line); }
-#reservePanel .rvApp { height: var(--rh); border-bottom: 1px solid var(--line); font: 800 13.5px/1.2 var(--font); color: var(--text); white-space: nowrap; }
+#reservePanel .rvApp { height: var(--rh); border-bottom: 1px solid rgba(255, 255, 255, 0.14); font: 800 13.5px/1.2 var(--font); color: var(--text); white-space: nowrap; }
 #reservePanel .rvCorner { top: 0; z-index: var(--z-centre); height: 38px; border-bottom: 1px solid var(--line); font-size: 11px; }
-#reservePanel .rvH { position: sticky; top: 0; z-index: var(--z-overlay); width: var(--cw); min-width: var(--cw); height: 38px; padding: 0; font-size: 11.5px; line-height: 1.2; text-align: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
-#reservePanel .rvH.past { opacity: 0.5; }
+#reservePanel .rvH { position: sticky; top: 0; z-index: var(--z-side); width: var(--cw); min-width: var(--cw); height: 38px; padding: 0; font-size: 11.5px; line-height: 1.2; text-align: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
+#reservePanel .rvH.dayCol { width: var(--dw); min-width: var(--dw); }
+#reservePanel .rvH.past { color: color-mix(in srgb, var(--muted) 55%, var(--panel)); } /* the text only: the header stays solid over the rows */
 #reservePanel .rvH small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
+#reservePanel .rvH.past small { color: inherit; }
 #reservePanel .rvH.nowCol { color: var(--red-soft); font-weight: 800; }
-#reservePanel .rvCell { position: relative; width: var(--cw); min-width: var(--cw); height: var(--rh); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); touch-action: pan-y; }
+#reservePanel .rvCell { position: relative; width: var(--cw); min-width: var(--cw); height: var(--rh); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid rgba(255, 255, 255, 0.14); touch-action: pan-y; --block-inset: max(2px, calc((var(--rh) - 36px) * 0.17)); }
 #reservePanel .rvH.dayStart, #reservePanel .rvCell.dayStart { border-left: 2px solid rgba(255, 255, 255, 0.35); }
-#reservePanel .rvCell.free { background: rgba(255, 255, 255, 0.03); cursor: pointer; }
-#reservePanel .rvCell.free:hover { background: rgba(143, 154, 255, 0.2); }
-#reservePanel .rvCell.free.past { cursor: default; background: transparent; }
-#reservePanel .rvCell.free.past:hover { background: transparent; }
-#reservePanel .rvCell.other { background: var(--raise2); cursor: default; }
-#reservePanel .rvCell.mine { background: rgba(143, 154, 255, 0.3); cursor: pointer; }
-#reservePanel .rvCell.mine:hover { background: rgba(143, 154, 255, 0.42); }
-#reservePanel .rvCell.past { opacity: 0.42; }
-#reservePanel .rvCell.sel, #reservePanel .rvCell.sel:hover { background: rgba(143, 154, 255, 0.5); }
+#reservePanel .rvCell.free { background: rgba(255, 255, 255, 0.045); cursor: pointer; }
+#reservePanel .rvCell.free.past { cursor: default; background: rgba(255, 255, 255, 0.03); }
+/* An empty dashed box with a "+" and the hour it would book: an offer, which no solid block can be taken for. */
+#reservePanel .rvCell.free:not(.past):not(.sel):hover::after { content: '+\A' attr(data-hour); white-space: pre; text-align: center; position: absolute; inset: 2px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--accent-soft); border-radius: 8px; color: var(--accent-soft); font: 600 11px/1.2 var(--font); pointer-events: none; }
+#reservePanel .rvCell.other { cursor: default; }
+#reservePanel .rvCell.mine { cursor: pointer; }
+#reservePanel .rvCell.sel { background: rgba(143, 154, 255, 0.5); }
 #reservePanel .rvCell:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: -2px; }
-#reservePanel .rvName { position: absolute; z-index: var(--z-world); left: 6px; top: 50%; transform: translateY(-50%); max-width: calc(var(--n, 1) * var(--cw) - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 12.5px/1.2 var(--font); pointer-events: none; }
+/* A booking is one block over its hours (--n of them), drawn in its first cell and reaching over the next ones, which are see-through and
+   have no line between them. It takes no pointer: the cells do. No z-index, overflow, opacity or filter on it: any of them would cut the
+   name off from the grid's sideways scroll, or trap its words in one layer with the block, under the "now" line and the focus ring. */
+#reservePanel .rvCell.joined { border-right-color: transparent; }
+#reservePanel .rvCell.cont.dayStart { border-left-color: transparent; }
+#reservePanel .rvBlock { position: absolute; top: var(--block-inset); bottom: var(--block-inset); left: 2px; width: calc(var(--n, 1) * var(--cw) + var(--wide, 0) * (var(--dw) - var(--cw)) - 5px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; border: 2px solid var(--accent-soft); border-radius: 8px; background: var(--accent); color: #fff; text-align: left; pointer-events: none; }
+#reservePanel .rvCell.dayStart .rvBlock { left: 0; }
+#reservePanel .rvBlock.other { border-color: var(--slate-edge); background: var(--slate); }
+/* Over my own saved booking under the pointer (of a box made of several, only that one): the layer spans the block, clipped to its hours. */
+#reservePanel .rvLit { position: absolute; inset: -2px; z-index: var(--z-overlay); display: none; border-radius: 8px; background: rgba(255, 255, 255, 0.14); --from: calc(var(--at) * var(--cw) + var(--wide-at) * (var(--dw) - var(--cw))); --to: calc(var(--from) + var(--len) * var(--cw) + var(--wide-len) * (var(--dw) - var(--cw))); clip-path: inset(0 calc(100% - var(--to) + 2px) 0 calc(var(--from) - 2px)); }
+#reservePanel .rvLit.on { display: block; }
+/* In the box under the pointer only: a line on each column line it covers, and a soft outline round the hour pointed at. Above the fill,
+   below the words. --off is where an hour starts, from the box's first column (which begins 2 px left of the box's edge). */
+#reservePanel .rvGuides { position: absolute; inset: -2px; z-index: var(--z-world); }
+#reservePanel .rvHourLine, #reservePanel .rvHourBox { position: absolute; --off: calc(var(--at) * var(--cw) + var(--wide-at) * (var(--dw) - var(--cw))); }
+#reservePanel .rvHourLine { top: 2px; bottom: 2px; left: calc(var(--off) - 3px); width: 1px; background: rgba(255, 255, 255, 0.28); }
+#reservePanel .rvHourBox { top: 3px; bottom: 3px; left: max(3px, calc(var(--off) - 1px)); right: max(3px, calc(100% - var(--off) - var(--cw) - var(--wide-len) * (var(--dw) - var(--cw)) + 4px)); border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 5px; }
+/* A booking that has ended: a shade over its fill (and over its lines, which carry the fill), and a quieter edge. */
+#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit, .rvGuides) { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
+#reservePanel .rvBlock.done { border-color: color-mix(in srgb, var(--accent-soft) 75%, var(--ink)); }
+#reservePanel .rvBlock.other.done { border-color: color-mix(in srgb, var(--slate-edge) 75%, var(--ink)); }
+/* The name and the hours each stay just right of the app column (112 px) while the block scrolls off to the left. Each is solid, so the
+   "now" line and the focus ring pass behind the words. */
+#reservePanel .rvName, #reservePanel .rvWhen { position: sticky; left: 116px; z-index: var(--z-overlay); width: max-content; min-width: 0; max-width: 100%; padding: 0 4px; background: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reservePanel .rvName { font: 800 12.5px/1.15 var(--font); }
+#reservePanel .rvWhen { font: 500 11px/1.15 var(--font); }
+#reservePanel .rvBlock.short .rvName, #reservePanel .rvBlock.short .rvWhen { padding: 0 1px; } /* one column: room for 6 or 7 letters */
+/* Booked hours have the free hours' wash, so a row is one even colour behind its blocks. A later cell of a block must not paint over the
+   block: not positioned, its background lies below everything that is (the block among them). */
+#reservePanel .rvCell.booked { --wash: rgba(255, 255, 255, 0.045); background: var(--wash); }
+#reservePanel .rvCell.booked.past { --wash: rgba(255, 255, 255, 0.03); }
+#reservePanel .rvCell.booked.cont { position: static; }
+#reservePanel:not([data-pointer]) .rvCell.booked.cont:focus-visible { position: relative; background: linear-gradient(var(--wash), var(--wash)) top / 100% calc(var(--block-inset) + 1px) no-repeat border-box, linear-gradient(var(--wash), var(--wash)) bottom / 100% calc(var(--block-inset) + 2px) no-repeat border-box; }
+#reservePanel .rvCell.booked:focus-visible { outline: none; }
+#reservePanel .rvCell.booked:focus-visible::after { content: ''; position: absolute; inset: var(--block-inset) 0; z-index: var(--z-world); border: 2px solid #fff; border-radius: 4px; pointer-events: none; }
+/* The last input was the pointer (the focus was put back by script): no ring until a key is used. */
+#reservePanel[data-pointer] .rvCell:focus-visible { outline: none; }
+#reservePanel[data-pointer] .rvCell.booked:focus-visible::after { content: none; }
 #reservePanel .rvNowLine { position: absolute; top: 0; z-index: var(--z-world); width: 2px; margin-left: -1px; background: var(--red-soft); pointer-events: none; }
 #reservePanel .rvMine { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.03); }
 #reservePanel .rvMineHead { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 14px/1.2 var(--font); }
