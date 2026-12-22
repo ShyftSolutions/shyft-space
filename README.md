@@ -113,10 +113,14 @@ other than localhost the browser will not allow the camera, though chat and walk
   size tickets together, one turn at a time: see [Running a sizing session](#running-a-sizing-session).
 - **Reservation board.** The calendar button in the bar (or **R**) opens a board for the shared test boxes (VW Box 1 to 4, OGC
   Services and Shredder; the list is a server setting, see [Settings](#settings)), over the map or the first-person view, and
-  during a call. Click a free hour or drag across several to book them, for up to 24 hours and up to 14 days ahead: a booking can
-  run overnight, and starts on a whole hour. Everyone sees a booking the moment it is made, with the first name of whoever has it
-  (the top row says who has each box now, until when, and when it is free again), and **Mine** lists yours. Only you can cancel
-  your own booking; cancelling any hour cancels the whole block, and a booking disappears once it has ended. Times show in your own
+  during a call. Click a free hour or drag across several and a small window opens beside them, with the board still in view and
+  the chosen hours marked on it: pick how long (or until when), another start or another box, and press **Book**. It offers only
+  what is free and names who has the rest; **×**, Esc or a click on empty space closes it, and from the keyboard Enter on a free
+  hour and Enter again books that hour. A booking is up to 24 hours and up to 14 days ahead: it can run overnight, and starts on
+  a whole hour. Everyone sees a booking the moment it is made, with the first name of whoever has it (the top row says who has
+  each box now, until when, and when it is free again), and **Mine** lists yours. Bookings of one person that touch show as one
+  box. Only you can cancel your own booking; cancelling removes that one booking, also inside such a box, and the rest stays. A
+  booking disappears once it has ended. Times show in your own
   time zone (the board names it). Guests (people without a saved member id) can look but not book. There is no field for notes or
   ticket details on purpose: a booking is a box, a time and a first name. Bookings are kept on the server and survive a restart. A server that has the board turned off has no button, and R does nothing.
   The board also has a page of its own at `<office address>/reservations` (behind a portal, `/apps/<slug>/reservations`): the

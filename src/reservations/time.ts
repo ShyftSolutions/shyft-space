@@ -88,13 +88,28 @@ export function rangeLabel(start: number, end: number, now: number): string {
 }
 
 /**
- * The time in one column of the grid: "10–11 AM", "12–1 PM", with AM or PM once, the end's ("11–12 PM" ends at noon). In a half-hour
- * zone the range does not fit there, so only the start: "10:30 AM".
+ * The time in one column of the grid: "10–11 AM", "12–1 PM", with AM or PM once, the end's. Where it changes inside the range (noon,
+ * midnight) the mark goes on the start instead: "11 AM–12", "11 PM–12". In a half-hour zone the range does not fit there, so only the
+ * start: "10:30 AM".
  */
 export function shortRange(start: number, end: number): string {
   const from = new Date(start);
   if (from.getMinutes() || new Date(end).getMinutes()) return hourLabel(start);
+  const to = new Date(end).getHours();
+  if (from.getHours() < 12 !== to < 12) return `${hourLabel(start)}–${to % 12 || 12}`;
   return `${from.getHours() % 12 || 12}–${hourLabel(end)}`;
+}
+
+/** Two clock times with AM or PM once when both share it: "12 – 3 PM", "11 AM – 2 PM". */
+export function clockSpan(start: number, end: number): string {
+  const from = hourLabel(start);
+  const to = hourLabel(end);
+  return `${from.slice(-2) === to.slice(-2) ? from.slice(0, -3) : from} – ${to}`;
+}
+
+/** The chosen hours as the booking window says them (the day is in its header): the end's day only when they run into another one. */
+export function spanLabel(start: number, end: number, now: number): string {
+  return startOfDay(start) === startOfDay(end) ? clockSpan(start, end) : `${hourLabel(start)} – ${fullLabel(end, now)}`;
 }
 
 export function hoursText(n: number): string {

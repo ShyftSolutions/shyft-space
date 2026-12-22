@@ -234,9 +234,14 @@ describe('the compact time in one column of the grid', () => {
     process.env.TZ = 'America/New_York';
     expect(range(10, 1)).toBe('10–11 AM');
     expect(range(12, 1)).toBe('12–1 PM');
-    expect(range(11, 1)).toBe('11–12 PM');
-    expect(range(23, 1)).toBe('11–12 AM');
+    expect(range(0, 1)).toBe('12–1 AM');
     expect(range(9, 2)).toBe('9–11 AM');
+  });
+
+  it('puts the mark on the start where AM or PM changes inside the range', () => {
+    process.env.TZ = 'America/New_York';
+    expect(range(11, 1)).toBe('11 AM–12');
+    expect(range(23, 1)).toBe('11 PM–12');
   });
 
   it('gives only the start in a half-hour zone, where the range is too wide', () => {
