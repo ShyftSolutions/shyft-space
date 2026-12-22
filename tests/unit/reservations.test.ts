@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, whoLineText } from '../../src/reservations/panel';
+import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, rowBlocks, whoLineText } from '../../src/reservations/panel';
+import { daySlots, hourLabel } from '../../src/reservations/time';
+import { HOUR, type Booking } from '../../shared/reservations';
+import { contrast } from '../../shared/themes';
 
 describe('no notes', () => {
   it('the panel has no text field, text area or note anywhere (only buttons and the three selects of the confirm pop)', () => {
@@ -200,5 +203,103 @@ describe('the words on a busy chip keep their space', () => {
   it('the time keeps its leading space: the first line is a flex row, which would drop it ("Jesseuntil 4 PM")', () => {
     expect(chipRungs(['Jesse until 4 PM', 'Busy until 4 PM'], 'Jesse').map((r) => r.rest)).toEqual([' until 4 PM', ' until 4 PM']);
     expect(/#reservePanel \.rvChipTime\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/white-space\s*:\s*pre\b/);
+  });
+});
+
+describe('booking blocks (one block for the whole booking, in the columns of the grid)', () => {
+  const slots = daySlots(new Date(2026, 11, 22).getTime(), 2); // Tue Dec 22 and Wed Dec 23
+  const n = slots.length;
+  const book = (id: string, col: number, hours: number, owner = 'me', app = 'box'): Booking => ({ id, app, owner, name: owner === 'me' ? 'Sanjay' : 'Jesse', start: slots[0] + col * HOUR, hours });
+  const early = slots[0] - 6 * HOUR;
+  const blocks = (list: Booking[], now = slots[9]) => rowBlocks(list, 'box', slots, 'me', now);
+
+  it('spans its columns, says "You" for mine and the name for others, and gives the hours under it', () => {
+    const [mine, other] = blocks([book('a', 9, 7), book('b', 18, 2, 'j')]);
+    expect(mine).toMatchObject({ id: 'a', from: 9, to: 16, mine: true, name: 'You', hours: `${hourLabel(slots[9])} – ${hourLabel(slots[16])}` });
+    expect(other).toMatchObject({ id: 'b', from: 18, to: 20, mine: false, name: 'Jesse', hours: `${hourLabel(slots[18])} – ${hourLabel(slots[20])}` });
+  });
+
+  it('a booking that began before the first column starts at column 0, with its real hours', () => {
+    const [b] = blocks([{ ...book('a', 0, 18), start: early }]);
+    expect(b).toMatchObject({ from: 0, to: 12, hours: `${hourLabel(early)} – ${hourLabel(slots[12])}` });
+  });
+
+  it('a booking that ends after the last column stops at the last column', () => {
+    expect(blocks([book('a', n - 2, 5)])[0]).toMatchObject({ from: n - 2, to: n });
+  });
+
+  it('a 1-hour block shows the name only, and so does a sliver of an earlier booking', () => {
+    expect(blocks([book('a', 10, 1)])[0]).toMatchObject({ from: 10, to: 11, hours: '' });
+    expect(blocks([{ ...book('a', 0, 7), start: early }])[0]).toMatchObject({ from: 0, to: 1, hours: '' });
+  });
+
+  it('back-to-back bookings of the same person are two blocks', () => {
+    expect(blocks([book('b', 11, 2), book('a', 9, 2)]).map((b) => [b.id, b.from, b.to])).toEqual([['a', 9, 11], ['b', 11, 13]]);
+  });
+
+  it('leaves out other apps and bookings outside the columns', () => {
+    expect(blocks([book('a', 9, 2, 'me', 'other'), book('b', n, 2), { ...book('c', 0, 6), start: early }])).toEqual([]);
+    expect(rowBlocks([book('a', 9, 2)], 'box', [], 'me', 0)).toEqual([]);
+  });
+
+  it('is done once it has ended, not while it is running', () => {
+    expect(blocks([book('a', 7, 2)], slots[9])[0].done).toBe(true);
+    expect(blocks([book('a', 7, 3)], slots[9])[0].done).toBe(false);
+  });
+});
+
+describe('the look of the booking blocks (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+  const token = (name: string) => new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(css)?.[1] ?? `no ${name}`;
+  // the empty grid: the free cell's white wash over the grid's own ink
+  const wash = Number(/rgba\(255, 255, 255, ([0-9.]+)\)/.exec(rule('#reservePanel .rvCell.free'))?.[1]);
+  const over = (top: string, under: string, a: number) =>
+    '#' + [1, 3, 5].map((i) => Math.round(parseInt(top.slice(i, i + 2), 16) * a + parseInt(under.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, '0')).join('');
+
+  it('every block stands out from the grid (3:1 by fill or edge) with white text at 4.5:1 on its fill', () => {
+    const grid = over('#ffffff', token('--ink'), wash);
+    expect(rule('#reservePanel .rvBlock')).toMatch(/background\s*:\s*var\(--accent\)/);
+    expect(rule('#reservePanel .rvBlock')).toMatch(/border\s*:\s*2px solid var\(--accent-soft\)/);
+    expect(rule('#reservePanel .rvBlock')).toMatch(/color\s*:\s*#fff/);
+    expect(rule('#reservePanel .rvBlock.other')).toMatch(/background\s*:\s*var\(--slate\)/);
+    expect(rule('#reservePanel .rvBlock.other')).toMatch(/border-color\s*:\s*var\(--slate-edge\)/);
+    for (const [fill, edge] of [['--accent', '--accent-soft'], ['--slate', '--slate-edge']]) {
+      expect(Math.max(contrast(token(fill), grid), contrast(token(edge), grid)), `${fill} on the grid`).toBeGreaterThanOrEqual(3);
+      expect(contrast('#ffffff', token(fill)), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('dims only a finished block, lightly: its text stays at 4.5:1 and its edge at 3:1', () => {
+    const k = Number(/brightness\(([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done'))?.[1]);
+    const dim = (hex: string) => over(hex, '#000000', k);
+    const grid = over('#ffffff', token('--ink'), wash);
+    for (const [fill, edge] of [['--accent', '--accent-soft'], ['--slate', '--slate-edge']]) {
+      expect(contrast(dim('#ffffff'), dim(token(fill))), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(dim(token(edge)), grid), `${edge} on the grid`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('is one element that lets the pointer through to the cells, with no hour lines through it', () => {
+    expect(rule('#reservePanel .rvBlock')).toMatch(/position\s*:\s*absolute/);
+    expect(rule('#reservePanel .rvBlock')).toMatch(/pointer-events\s*:\s*none/);
+    expect(rule('#reservePanel .rvBlock')).not.toMatch(/overflow|z-index|opacity/); // any of these breaks the sticky name or the stacking
+    expect(rule('#reservePanel .rvCell.joined')).toMatch(/border-right-color\s*:\s*transparent/);
+    expect(rule('#reservePanel .rvCell.cont.dayStart')).toMatch(/border-left-color\s*:\s*transparent/);
+    expect(css).not.toMatch(/\.rvCell\.(mine|other)[^{]*\{[^}]*background/);
+    expect(css).not.toMatch(/\.rvCell\.past\s*\{/); // a running booking is never dimmed through its cells
+    expect(panel).toMatch(/block\.setAttribute\('aria-hidden', 'true'\)/); // the cells keep the spoken words
+  });
+
+  it('keeps the name beside the app column while the block is on screen, over the "now" line', () => {
+    const label = rule('#reservePanel .rvLabel');
+    expect(label).toMatch(/position\s*:\s*sticky/);
+    expect(label).toMatch(/left\s*:\s*116px/);
+    expect(label).toMatch(/background\s*:\s*inherit/); // solid behind the words, so the line never shows between letters
+    expect(label).toMatch(/z-index\s*:\s*var\(--z-overlay\)/);
+    expect(rule('#reservePanel .rvNowLine')).toMatch(/z-index\s*:\s*var\(--z-world\)/);
+    expect(rule('#reservePanel .rvH')).toMatch(/z-index\s*:\s*var\(--z-side\)/); // the hour row stays above the names
   });
 });

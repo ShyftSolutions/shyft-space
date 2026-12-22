@@ -115,6 +115,53 @@ export function whoLineText(me: string | null, readOnly: boolean, zone: string):
   return `${lead} · times in your time zone: ${zone}`;
 }
 
+/** One booking as the grid draws it: a single block across the columns it covers. */
+export interface BoardBlock {
+  id: string;
+  /** The first column, and the column after the last (a booking that began earlier starts at 0, one that runs on stops at the end). */
+  from: number;
+  to: number;
+  mine: boolean;
+  /** "You" for mine. */
+  name: string;
+  /** The booking's own hours, "9 AM – 4 PM" (not cut to the columns); '' on a block one column wide, which has room for the name only. */
+  hours: string;
+  /** It has ended. A running booking is not done, though some of its hours are past. */
+  done: boolean;
+}
+
+/** The blocks of one app's row, left to right. `slots` are the grid's columns: consecutive hours. */
+export function rowBlocks(bookings: readonly Booking[], app: string, slots: readonly number[], memberId: string, now: number): BoardBlock[] {
+  if (!slots.length) return [];
+  const column = (ms: number) => Math.min(slots.length, Math.max(0, Math.round((ms - slots[0]) / HOUR)));
+  return bookings
+    .filter((b) => b.app === app && column(bookingEnd(b)) > column(b.start))
+    .sort((a, b) => a.start - b.start)
+    .map((b) => {
+      const from = column(b.start);
+      const to = column(bookingEnd(b));
+      const mine = b.owner === memberId;
+      return {
+        id: b.id, from, to, mine,
+        name: mine ? 'You' : b.name,
+        hours: to - from > 1 ? `${hourLabel(b.start)} – ${hourLabel(bookingEnd(b))}` : '',
+        done: bookingEnd(b) <= now,
+      };
+    });
+}
+
+/** The block's element. It is drawn only: the cells under it take the pointer and the keys and carry the spoken words. */
+function blockEl(b: BoardBlock): HTMLElement {
+  const block = el('span', `rvBlock ${b.mine ? 'mine' : 'other'}${b.done ? ' done' : ''}`);
+  block.setAttribute('aria-hidden', 'true');
+  block.style.setProperty('--n', String(b.to - b.from));
+  const label = el('span', 'rvLabel'); // sticky: it stays beside the app names while any of the block is on screen
+  label.append(el('span', 'rvName', b.name));
+  if (b.hours) label.append(el('span', 'rvWhen', b.hours));
+  block.append(label);
+  return block;
+}
+
 /** One chip on the glance row: the pieces whose words are chosen to fit the chip's width. */
 interface ChipFit {
   name: HTMLElement;
@@ -591,6 +638,7 @@ export class ReservationPanel {
       th.scope = 'row';
       tr.append(th);
       const rowCells: HTMLTableCellElement[] = [];
+      const blocks = new Map(rowBlocks(this.bookings, a.id, slots, this.hooks.memberId(), now).map((b) => [b.from, b]));
       slots.forEach((s, i) => {
         const bk = bookingAt(this.bookings, a.id, s);
         const mine = !!bk && this.isMine(bk);
@@ -605,14 +653,11 @@ export class ReservationPanel {
         td.setAttribute('role', 'gridcell');
         const when = fullLabel(s, now);
         if (bk) {
-          const first = i === 0 || bookingAt(this.bookings, a.id, slots[i - 1]) !== bk;
-          if (first) {
-            const reach = Math.min(slots.length, i + Math.round((bookingEnd(bk) - s) / HOUR));
-            const name = el('span', 'rvName', mine ? 'You' : bk.name);
-            name.style.setProperty('--n', String(reach - i));
-            td.append(name);
-            td.classList.add('first');
-          }
+          td.classList.add('booked');
+          if (i > 0 && bookingAt(this.bookings, a.id, slots[i - 1]) === bk) td.classList.add('cont');
+          if (i + 1 < slots.length && bookingAt(this.bookings, a.id, slots[i + 1]) === bk) td.classList.add('joined');
+          const block = blocks.get(i);
+          if (block) td.append(blockEl(block));
           const range = `${rangeLabel(bk.start, bookingEnd(bk), now)}, ${hoursText(bk.hours)}`;
           td.dataset.tip = `${mine ? `${bk.name} (you)` : bk.name} · ${a.name} · ${range}`;
           td.setAttribute('aria-label', `${a.name}, ${when}: booked by ${mine ? 'you' : bk.name}, ${range}${mine ? '. Press Enter to cancel this booking' : ''}${past ? ' (past)' : ''}`);
