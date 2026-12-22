@@ -97,6 +97,18 @@ export function shortRange(start: number, end: number): string {
   return `${from.getHours() % 12 || 12}–${hourLabel(end)}`;
 }
 
+/** Two clock times with AM or PM once when both share it: "12 – 3 PM", "11 AM – 2 PM". */
+export function clockSpan(start: number, end: number): string {
+  const from = hourLabel(start);
+  const to = hourLabel(end);
+  return `${from.slice(-2) === to.slice(-2) ? from.slice(0, -3) : from} – ${to}`;
+}
+
+/** The chosen hours as the booking window says them (the day is in its header): the end's day only when they run into another one. */
+export function spanLabel(start: number, end: number, now: number): string {
+  return startOfDay(start) === startOfDay(end) ? clockSpan(start, end) : `${hourLabel(start)} – ${fullLabel(end, now)}`;
+}
+
 export function hoursText(n: number): string {
   return n === 1 ? '1 hour' : `${n} hours`;
 }

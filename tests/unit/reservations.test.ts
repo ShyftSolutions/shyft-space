@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, wholeLine, chipRungs, firstFitting, focusAfterCancel, hourOffsets, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
-import { daySlots, fullLabel, glanceWords, hourLabel, shortRange } from '../../src/reservations/time';
+import { PAGE_STATE_TEXT, wholeLine, chipRungs, firstFitting, focusAfterCancel, hourOffsets, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, stopLine, whoLineText, windowPlace } from '../../src/reservations/panel';
+import { daySlots, fullLabel, glanceWords, hourLabel, shortRange, spanLabel } from '../../src/reservations/time';
 import { HOUR, glance, type Booking } from '../../shared/reservations';
 import { contrast } from '../../shared/themes';
 
 describe('no notes', () => {
-  it('the panel has no text field, text area or note anywhere (only buttons and the three selects of the confirm pop)', () => {
+  it('the panel has no text field, text area or note anywhere (only buttons and the two selects of the booking window)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/reservations/panel.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/createElement\('(input|textarea)'|el\('(input|textarea)'/);
     expect(src).not.toMatch(/contentEditable/i);
@@ -179,7 +179,7 @@ describe('the board page mode of the panel', () => {
     expect(code).toMatch(/el\('a', 'rvLink'/);
     expect(code).not.toMatch(/rvLink[^;]*tabIndex\s*=\s*-1/);
     const keys = code.slice(code.indexOf('private onKey'));
-    const guard = keys.indexOf('if (!c || this.pop) return;');
+    const guard = keys.indexOf("if (!c || this.pop?.kind === 'cancel') return;");
     expect(guard).toBeGreaterThan(-1);
     // every preventDefault for Enter/Space comes after the "is it a cell" guard, so the browser's own Enter on the link still runs
     expect(keys.indexOf("case 'Enter'")).toBeGreaterThan(guard);
@@ -603,5 +603,134 @@ describe('the hour outlines in the box under the pointer (read from the sources)
     expect(box).toMatch(/border\s*:\s*1px solid rgba/);
     expect(box).not.toMatch(/background/); // the lit fill of my part stays the stronger signal
     expect(rule('#reservePanel .rvHourLine, #reservePanel .rvHourBox')).toContain('var(--wide-at) * (var(--dw) - var(--cw))');
+  });
+});
+
+describe('where the booking window goes: beside the chosen hours, inside the board, never over them', () => {
+  const bounds = { left: 0, top: 0, right: 1000, bottom: 800 };
+  const size = { width: 340, height: 380 };
+  const hours = (left: number, top: number, w = 66, h = 100) => ({ left, top, right: left + w, bottom: top + h });
+  const over = (p: { left: number; top: number; maxHeight: number }, a: { left: number; top: number; right: number; bottom: number }, s = size) =>
+    p.left < a.right && p.left + s.width > a.left && p.top < a.bottom && p.top + Math.min(s.height, p.maxHeight) > a.top;
+
+  it('below when there is room, lined up with the first hour', () => {
+    expect(windowPlace(hours(200, 100), size, bounds)).toEqual({ left: 200, top: 208, maxHeight: 800 });
+  });
+
+  it('above when below is too low, else beside (right, then left)', () => {
+    expect(windowPlace(hours(200, 600), size, bounds)).toMatchObject({ left: 200, top: 212 });
+    const short = { ...bounds, bottom: 600 };
+    expect(windowPlace(hours(200, 250), size, short)).toMatchObject({ left: 274, top: 220 }); // kept inside at the bottom
+    expect(windowPlace(hours(900, 250), size, short)).toMatchObject({ left: 552, top: 220 });
+  });
+
+  it('stays inside at the last column', () => {
+    expect(windowPlace(hours(940, 100, 60), size, bounds).left).toBe(660);
+  });
+
+  it('takes the roomier of below and above, and scrolls inside it, when nothing fits', () => {
+    const a = hours(0, 200, 1000);
+    const p = windowPlace(a, size, { ...bounds, bottom: 560 });
+    expect(p).toEqual({ left: 0, top: 308, maxHeight: 252 });
+    expect(over(p, a)).toBe(false);
+    expect(windowPlace(hours(0, 300, 1000), size, { ...bounds, bottom: 560 })).toEqual({ left: 0, top: 0, maxHeight: 292 });
+  });
+
+  it('never covers the chosen hours, wherever they are', () => {
+    for (let left = 0; left <= 934; left += 33) {
+      for (let top = 0; top <= 700; top += 25) {
+        for (const w of [66, 270, 940]) {
+          const a = hours(left, top, Math.min(w, 1000 - left));
+          const p = windowPlace(a, size, bounds);
+          expect(over(p, a), `${left},${top},${w}`).toBe(false);
+          expect(p.left).toBeGreaterThanOrEqual(0);
+          expect(p.left + size.width).toBeLessThanOrEqual(1000);
+          expect(p.top).toBeGreaterThanOrEqual(0);
+          expect(p.top + Math.min(size.height, p.maxHeight)).toBeLessThanOrEqual(800);
+        }
+      }
+    }
+  });
+});
+
+describe('the words in the booking window', () => {
+  const day = new Date(2026, 11, 22).getTime();
+  const at = (h: number) => day + h * HOUR;
+  const now = at(9);
+
+  it('give the chosen hours with AM or PM once when both ends share it, and the day when they run into the next', () => {
+    expect(spanLabel(at(12), at(15), now)).toBe('12 – 3 PM');
+    expect(spanLabel(at(11), at(14), now)).toBe('11 AM – 2 PM');
+    expect(spanLabel(at(22), at(26), now)).toBe(`10 PM – Tomorrow 2 AM`);
+  });
+
+  it('say in one line what stops the free hours', () => {
+    expect(stopLine({ name: 'Priya', owner: 'p', at: at(19) }, at(12), 'me', now)).toBe('Priya has it from 7 PM');
+    expect(stopLine({ name: 'Sanjay', owner: 'me', at: at(19) }, at(12), 'me', now)).toBe('You have it from 7 PM');
+    expect(stopLine({ name: 'Priya', owner: 'p', at: at(33) }, at(12), 'me', now)).toBe('Priya has it from Tomorrow 9 AM');
+    expect(stopLine('longest', at(12), 'me', now)).toBe('24 hours is the longest booking');
+    expect(stopLine('horizon', at(12), 'me', now)).toBe('You can book up to 14 days ahead');
+    expect(stopLine(null, at(12), 'me', now)).toBe('');
+  });
+});
+
+describe('the booking window (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+  const method = (name: string) => new RegExp(`\\n  private ${name}\\([^]*?\\n  }\\n`).exec(panel)?.[0] ?? '';
+
+  it('is its own dialog, not in the dimmed layer, and leaves the board live; the cancel window stays modal', () => {
+    expect(panel).toMatch(/this\.bookEl\.setAttribute\('role', 'dialog'\)/);
+    expect(panel).not.toMatch(/this\.bookEl\.setAttribute\('aria-modal'/);
+    expect(method('renderPop')).toMatch(/const modal = pop\?\.kind === 'cancel';/);
+    expect(method('renderPop')).toMatch(/this\.scrim\.hidden = !modal;\s*this\.bodyEl\.inert = modal;\s*this\.head\.inert = modal;/);
+  });
+
+  it('is redrawn by the 30 s tick (the cancel window is not), and placed again after a draw, a scroll and a new size', () => {
+    expect(method('tick')).toMatch(/this\.pop\?\.kind === 'cancel'/);
+    expect(method('syncPop')).toMatch(/this\.placeBook\(\)/);
+    expect(panel).toMatch(/this\.scroll\.addEventListener\('scroll', \(\) => this\.placeBook\(\)\)/);
+    expect(method('fit')).toMatch(/this\.placeBook\(\)/);
+  });
+
+  it('keeps the dashed box in the grid, over the blocks and under the app names, taking no pointer', () => {
+    expect(method('renderGrid')).toMatch(/inner\.append\(table, this\.nowLine, this\.pick\)/);
+    const pick = rule('#reservePanel .rvPick');
+    expect(pick).toMatch(/border\s*:\s*2px dashed var\(--accent-soft\)/);
+    expect(pick).toMatch(/pointer-events\s*:\s*none/);
+    expect(pick).toMatch(/z-index\s*:\s*var\(--z-overlay\)/);
+  });
+
+  it('closes on a click on empty space, not on a control, a free hour or itself', () => {
+    expect(method('onOutside')).toMatch(/composedPath\(\)\.includes\(this\.bookEl\)/);
+    expect(method('onOutside')).toMatch(/closest\('button, a, select, td\.rvCell\.free:not\(\.past\)'\)/);
+    expect(method('onOutside')).toMatch(/this\.closePop\(\)/);
+  });
+
+  it('a cancel from Mine leaves an open booking window where it is', () => {
+    expect(method('onPointerDown')).toMatch(/this\.pop\?\.kind === 'cancel'/);
+    expect(panel).toMatch(/const fromPop = this\.pop\?\.kind === 'cancel';/);
+    expect(panel).toMatch(/if \(this\.pop\?\.kind === 'cancel'\) this\.pop = null;/);
+  });
+
+  it('keeps Tab inside, moves by arrows in a button group, and names who has a taken choice', () => {
+    expect(method('onWindowKey')).toMatch(/e\.key === 'Tab'/);
+    expect(method('onWindowKey')).toMatch(/closest\('\[role="group"\]'\)/);
+    expect(panel).toMatch(/`\$\{box\.name\}, taken by \$\{by\}`/);
+  });
+
+  it('keeps Book and the taken boxes focusable while off (aria-disabled), so the focus never drops out of the window', () => {
+    expect(panel).toMatch(/bookBtn\.setAttribute\('aria-disabled'/);
+    expect(panel).not.toMatch(/bookBtn\.disabled =/);
+  });
+
+  it('is above the grid, scrolls inside itself when short of room, and has no dimming behind it', () => {
+    const win = rule('#reservePanel .rvBook');
+    expect(win).toMatch(/position\s*:\s*absolute/);
+    expect(win).toMatch(/z-index\s*:\s*var\(--z-notice\)/);
+    expect(win).toMatch(/overflow-y\s*:\s*auto/);
+    expect(css).not.toContain('.rvField');
   });
 });

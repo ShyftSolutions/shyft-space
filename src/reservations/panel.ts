@@ -6,14 +6,15 @@ import { at } from '../base';
 import { hudPanels } from '../hudPanels';
 import { icon } from '../icons';
 import {
-  HOUR, MAX_BLOCK_HOURS, blockFromSlots, bookingAt, bookingEnd, checkBook, dragEnd, glance, hourStart, upcomingMine,
+  DAYS_AHEAD, HOUR, MAX_BLOCK_HOURS, blockFromSlots, bookingAt, bookingEnd, checkBook, dragEnd, findConflict, glance, hourStart, upcomingMine,
   type Booking,
 } from '../../shared/reservations';
 import type { BookingView } from '../../shared/protocol';
+import { QUICK_HOURS, choicesFor, type Stop, type Wanted } from './choices';
 import type { ReservationClient } from './client';
 import {
-  addDays, dayWord, daySlots, fullLabel, glanceWords, horizonEnd, hourLabel, hoursText, rangeLabel, refusalText, shortRange, startOfDay,
-  type RefusalCode,
+  addDays, clockSpan, dayWord, daySlots, fullLabel, glanceWords, horizonEnd, hourLabel, hoursText, rangeLabel, refusalText, shortRange, spanLabel,
+  startOfDay, type RefusalCode,
 } from './time';
 
 export interface ReservationHooks {
@@ -48,7 +49,8 @@ export function pageState(enabled: boolean, welcomed: boolean): PageState {
   return enabled ? 'on' : welcomed ? 'off' : 'connecting';
 }
 
-type Pop = { kind: 'book'; app: string; start: number; hours: number } | { kind: 'cancel'; id: string };
+type BookPop = { kind: 'book' } & Wanted;
+type Pop = BookPop | { kind: 'cancel'; id: string };
 interface Drag { row: number; anchor: number; end: number; pointer: number; x: number; free: boolean[] }
 
 /** Keys the panel uses itself: the page's own handler (walking, chat, jump) never sees them while they are pressed inside the panel. */
@@ -264,6 +266,63 @@ function blockEl(b: BoardBlock): { block: HTMLElement; lits: Map<string, HTMLEle
   return { block, lits };
 }
 
+/** A rectangle on the screen. */
+export interface Edges { left: number; top: number; right: number; bottom: number }
+
+/**
+ * Where the booking window goes: below the chosen hours, else above them, else to their right or left, always inside `bounds` and never
+ * over the hours. When it fits nowhere it takes the roomier of below and above and is that high at most (it scrolls inside itself).
+ */
+export function windowPlace(hours: Edges, size: { width: number; height: number }, bounds: Edges, gap = 8): { left: number; top: number; maxHeight: number } {
+  const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+  const maxHeight = bounds.bottom - bounds.top;
+  const height = Math.min(size.height, maxHeight);
+  const left = within(hours.left, bounds.left, bounds.right - size.width);
+  const below = bounds.bottom - hours.bottom - gap;
+  const above = hours.top - gap - bounds.top;
+  if (size.height <= below) return { left, top: hours.bottom + gap, maxHeight };
+  if (size.height <= above) return { left, top: hours.top - gap - size.height, maxHeight };
+  const top = within(hours.top, bounds.top, bounds.bottom - height);
+  if (bounds.right - hours.right - gap >= size.width) return { left: hours.right + gap, top, maxHeight };
+  if (hours.left - gap - bounds.left >= size.width) return { left: hours.left - gap - size.width, top, maxHeight };
+  return below >= above ? { left, top: hours.bottom + gap, maxHeight: below } : { left, top: bounds.top, maxHeight: above };
+}
+
+/** The booking window's line for why the free hours end where they do. '' when there is nothing to name. */
+export function stopLine(stop: Stop, start: number, memberId: string, now: number): string {
+  if (stop === null) return '';
+  if (stop === 'longest') return `${MAX_BLOCK_HOURS} hours is the longest booking`;
+  if (stop === 'horizon') return `You can book up to ${DAYS_AHEAD} days ahead`;
+  const when = startOfDay(stop.at) === startOfDay(start) ? hourLabel(stop.at) : fullLabel(stop.at, now);
+  return `${stop.owner === memberId ? 'You have' : `${stop.name} has`} it from ${when}`;
+}
+
+/** A row of choices that is one stop for Tab (the arrows move inside it). */
+function choiceGroup(cls: string, label: string): HTMLDivElement {
+  const g = el('div', cls);
+  g.setAttribute('role', 'group');
+  g.setAttribute('aria-label', label);
+  return g;
+}
+
+/** The one button of a group that Tab reaches: the focused one, else the chosen one, else the first shown. */
+function rove(group: HTMLElement): void {
+  const all = [...group.querySelectorAll('button')];
+  const shown = all.filter((b) => !b.hidden);
+  const stop = shown.find((b) => b === document.activeElement) ?? shown.find((b) => b.getAttribute('aria-pressed') === 'true') ?? shown[0];
+  for (const b of all) b.tabIndex = b === stop ? 0 : -1;
+}
+
+/** A select's options, rebuilt only when they change (a redraw leaves an open list alone). */
+function setOptions(sel: HTMLSelectElement, options: { value: number; text: string; off?: boolean }[], value: number): void {
+  const sig = JSON.stringify(options);
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.replaceChildren(...options.map((o) => Object.assign(el('option', '', o.text), { value: String(o.value), disabled: !!o.off })));
+  }
+  sel.value = String(value);
+}
+
 /** The sideways scroll that leaves the column before `i` in view, whole, right of the app names (which are as wide as the first column's offset). */
 export function scrollForColumn(columns: ArrayLike<{ offsetLeft: number; offsetWidth: number }>, i: number): number {
   return Math.max(0, columns[i].offsetLeft - columns[0].offsetLeft - (columns[i - 1]?.offsetWidth ?? 0));
@@ -322,6 +381,11 @@ export class ReservationPanel {
   private bodyEl = el('div', 'rvBody');
   private scrim = el('div', 'rvScrim');
   private popEl = el('form', 'rvPop');
+  /** The booking window: beside the chosen hours, with the board live behind it. */
+  private bookEl = el('form', 'rvBook');
+  /** The chosen hours on the board, as a dashed box with their time. */
+  private pick = el('div', 'rvPick');
+  private pickTime = el('span');
   private tip = el('div', 'rvTip');
   private table: HTMLTableElement | null = null;
   private nowLine = el('div', 'rvNowLine');
@@ -506,10 +570,15 @@ export class ReservationPanel {
     this.scrim.hidden = true;
     this.popEl.setAttribute('role', 'dialog');
     this.popEl.setAttribute('aria-modal', 'true');
+    this.bookEl.setAttribute('role', 'dialog');
+    this.bookEl.hidden = true;
+    this.pick.hidden = true;
+    this.pick.setAttribute('aria-hidden', 'true');
+    this.pick.append(this.pickTime);
     this.tip.hidden = true;
     this.tip.setAttribute('role', 'tooltip');
     this.nowLine.setAttribute('aria-hidden', 'true');
-    root.append(this.head, this.stateEl, this.bodyEl, this.scrim, this.tip);
+    root.append(this.head, this.stateEl, this.bodyEl, this.scrim, this.bookEl, this.tip);
 
     root.addEventListener('keydown', (e) => this.onKey(e));
     // The ring on an hour is for the keyboard: after a press with the pointer the focus is kept (the arrows go on from there), but the
@@ -537,6 +606,9 @@ export class ReservationPanel {
     this.scroll.addEventListener('pointerup', (e) => this.onPointerUp(e));
     this.scroll.addEventListener('pointercancel', () => this.cancelDrag());
     this.scroll.addEventListener('click', (e) => this.onClick(e));
+    this.scroll.addEventListener('scroll', () => this.placeBook());
+    this.bookEl.addEventListener('keydown', (e) => this.onWindowKey(e));
+    root.addEventListener('click', (e) => this.onOutside(e));
     this.strip.addEventListener('wheel', (e) => {
       if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
       this.strip.scrollLeft += e.deltaY;
@@ -558,14 +630,17 @@ export class ReservationPanel {
     if (this.root.hidden || !this.cells.length) return;
     const header = this.table?.querySelector('thead')?.getBoundingClientRect().height ?? 36;
     const rh = Math.max(MIN_ROW_H, Math.floor((this.scroll.clientHeight - header - 1) / this.apps.length));
-    if (this.scroll.style.getPropertyValue('--rh') === `${rh}px`) return;
-    this.scroll.style.setProperty('--rh', `${rh}px`);
-    const now = this.clock();
-    this.placeNowLine(now, hourStart(now));
+    if (this.scroll.style.getPropertyValue('--rh') !== `${rh}px`) {
+      this.scroll.style.setProperty('--rh', `${rh}px`);
+      const now = this.clock();
+      this.placeNowLine(now, hourStart(now));
+    }
+    this.placeBook();
   }
 
   private tick(): void {
-    if (this.drag || this.pop || this.root.hidden) return; // hidden under another dialog: nothing to measure
+    // The cancel window holds the board still; hidden under another dialog there is nothing to measure.
+    if (this.drag || this.pop?.kind === 'cancel' || this.root.hidden) return;
     this.render();
   }
 
@@ -589,15 +664,17 @@ export class ReservationPanel {
     this.syncPop();
   }
 
-  /** The pop that is open meets the list as it is now: a booking pop checks its hours again, a cancel pop goes when its booking has gone. */
+  /** The pop that is open meets the list as it is now: the booking window offers what is left, a cancel pop goes when its booking has gone. */
   private syncPop(): void {
     const pop = this.pop;
     if (!pop) {
-      if (!this.scrim.hidden) this.renderPop();
+      if (!this.scrim.hidden || !this.bookEl.hidden) this.renderPop();
       return;
     }
-    if (pop.kind === 'book') this.popCheck?.();
-    else if (!this.bookings.some((b) => b.id === pop.id)) {
+    if (pop.kind === 'book') {
+      this.popCheck?.();
+      this.placeBook(); // the grid was drawn anew, also while the answer to a booking is awaited
+    } else if (!this.bookings.some((b) => b.id === pop.id)) {
       this.pop = null;
       this.renderPop();
     } else this.popCheck?.(); // what stays booked may have changed
@@ -835,7 +912,7 @@ export class ReservationPanel {
     this.cells[this.focusCell.row][this.focusCell.i].tabIndex = 0;
 
     const inner = el('div', 'rvInner');
-    inner.append(table, this.nowLine);
+    inner.append(table, this.nowLine, this.pick);
     this.scroll.replaceChildren(inner);
     this.scroll.scrollLeft = prevLeft;
     this.fit();
@@ -915,7 +992,7 @@ export class ReservationPanel {
       this.say(refusalText('gone', null, '', this.clock()), true);
       return;
     }
-    const fromPop = !!this.pop;
+    const fromPop = this.pop?.kind === 'cancel';
     // Taken now: the server's broadcast redraws the list before the answer comes, and the pressed button (the focus) is gone by then.
     const fromList = this.mineEl.contains(document.activeElement);
     const mineKeys = (): string[] => [...this.mineEl.querySelectorAll<HTMLElement>('.rvCancel')].map((e) => e.dataset.fk ?? '');
@@ -937,7 +1014,7 @@ export class ReservationPanel {
       if (this.pop?.kind === 'cancel') this.popEl.querySelector('.rvPopNote')?.replaceChildren(text);
       return;
     }
-    this.pop = null;
+    if (this.pop?.kind === 'cancel') this.pop = null; // an open booking window stays
     const now = this.clock();
     this.say(`Cancelled ${this.appName(b.app)}, ${rangeLabel(b.start, bookingEnd(b), now)}.`);
     this.render();
@@ -959,7 +1036,7 @@ export class ReservationPanel {
   }
 
   private onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0 || this.pop) return;
+    if (e.button !== 0 || this.pop?.kind === 'cancel') return; // an open booking window moves to the new hours
     const c = this.cellOf(e.target);
     if (!c || c.dataset.state !== 'free' || c.dataset.past) return;
     if (this.cannotBook()) return;
@@ -1091,7 +1168,7 @@ export class ReservationPanel {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target !== this.root && OWN_KEYS.has(e.code)) e.stopPropagation(); // the arrows, Enter, Space and Tab belong to the panel, not to walking, chat or jumping
     const c = this.cellOf(e.target);
-    if (!c || this.pop) return;
+    if (!c || this.pop?.kind === 'cancel') return;
     const row = Number(c.dataset.row);
     const i = Number(c.dataset.i);
     const last = this.slots.length - 1;
@@ -1164,7 +1241,7 @@ export class ReservationPanel {
     this.tip.style.top = `${r.top - rr.top + this.root.scrollTop - this.tip.offsetHeight - 6}px`;
   }
 
-  // ---- The small pop: confirm a booking, or a cancel ----------------------------------------------------------------------------
+  // ---- The booking window, and the small pop that confirms a cancel --------------------------------------------------------------
 
   private openBook(app: string, start: number, hours: number): void {
     this.tip.hidden = true;
@@ -1180,7 +1257,12 @@ export class ReservationPanel {
     this.renderPop();
   }
 
+  /** Closes the booking window or the cancel pop; the focus goes back to the hour. */
   private closePop(): void {
+    if (this.pop?.kind === 'book') {
+      const at = this.cellAt(this.pop);
+      if (at) this.setFocus(at.row, at.i, false);
+    }
     this.pop = null;
     this.renderPop();
     this.cells[this.focusCell.row]?.[this.focusCell.i]?.focus({ preventScroll: true });
@@ -1188,15 +1270,21 @@ export class ReservationPanel {
 
   private renderPop(): void {
     const pop = this.pop;
-    this.scrim.hidden = !pop;
-    this.bodyEl.inert = !!pop;
-    this.head.inert = !!pop;
+    // Only a cancel takes the board out of use: the booking window leaves it in view and live.
+    const modal = pop?.kind === 'cancel';
+    this.scrim.hidden = !modal;
+    this.bodyEl.inert = modal;
+    this.head.inert = modal;
+    this.bookEl.hidden = pop?.kind !== 'book';
     this.popEl.replaceChildren();
-    this.popEl.onsubmit = null;
+    this.bookEl.replaceChildren();
+    this.bookEl.onsubmit = null;
     this.popCheck = null;
-    if (!pop) return;
-    if (pop.kind === 'book') this.renderBookPop(pop);
-    else this.renderCancelPop(pop);
+    if (pop?.kind === 'book') this.renderBookPop(pop);
+    else {
+      this.pick.hidden = true;
+      if (pop) this.renderCancelPop(pop);
+    }
   }
 
   private renderCancelPop(pop: { kind: 'cancel'; id: string }): void {
@@ -1236,101 +1324,269 @@ export class ReservationPanel {
     keep.focus();
   }
 
-  private renderBookPop(pop: { kind: 'book'; app: string; start: number; hours: number }): void {
-    const now = this.clock();
-    this.popEl.setAttribute('aria-label', 'Confirm booking');
-    const appSel = el('select');
-    appSel.id = 'rvApp';
-    for (const a of this.apps) appSel.append(Object.assign(el('option', '', a.name), { value: a.id, selected: a.id === pop.app }));
+  private renderBookPop(pop: BookPop): void {
+    const title = el('h3', 'rvPopTitle');
+    const day = el('span', 'rvBookDay');
+    const close = btn('rvBookClose', '×', 'Close');
+    close.onclick = () => this.closePop();
+    const head = el('div', 'rvBookHead');
+    head.append(title, day, close);
+    const time = el('p', 'rvBookTime');
+    time.setAttribute('aria-live', 'polite');
+    const lengths = choiceGroup('rvLengths', 'How long');
+    const quick = QUICK_HOURS.map((h) => {
+      const b = btn('rvChoice', `${h} h`, hoursText(h));
+      b.onclick = () => choose({ hours: h });
+      return b;
+    });
+    let free = 0;
+    const all = btn('rvChoice', '');
+    all.onclick = () => choose({ hours: free });
+    lengths.append(...quick, all);
+    const stop = el('p', 'rvStop');
+    stop.setAttribute('aria-live', 'polite');
     const startSel = el('select');
-    startSel.id = 'rvStart';
-    const startable = this.slots.filter((s) => s >= hourStart(now));
-    for (const s of startable) startSel.append(Object.assign(el('option', '', fullLabel(s, now)), { value: String(s), selected: s === pop.start }));
+    startSel.onchange = () => choose({ start: Number(startSel.value) }); // the options are the only values
     const untilSel = el('select');
-    untilSel.id = 'rvUntil';
-    const sum = el('p', 'rvPopLine');
-    const err = el('p', 'rvPopErr');
-    err.setAttribute('role', 'alert');
-    const bookBtn = btn('rvPrimary', 'Book');
-    bookBtn.type = 'submit';
-    const cancelBtn = btn('rvGhost', 'Cancel');
-    cancelBtn.onclick = () => this.closePop();
-    let hours = pop.hours;
-
-    const fillUntil = () => {
-      const start = Number(startSel.value);
-      untilSel.replaceChildren();
-      const max = Math.min(MAX_BLOCK_HOURS, Math.floor((horizonEnd(now) - start) / HOUR));
-      for (let k = 1; k <= max; k++) {
-        const end = start + k * HOUR;
-        const text = startOfDay(end) === startOfDay(start) ? hourLabel(end) : fullLabel(end, now);
-        untilSel.append(Object.assign(el('option', '', `${text} · ${hoursText(k)}`), { value: String(k), selected: k === Math.min(hours, max) }));
-      }
-    };
-    const read = () => ({ app: appSel.value, start: Number(startSel.value), hours: Number(untilSel.value) }); // the options above are the only values
-    let sending = false;
-    const check = () => {
-      if (sending) return;
-      const r = read();
-      hours = r.hours;
-      const t = this.clock();
-      const no = this.precheck(r, t);
-      sum.textContent = no ? '' : `${this.appName(r.app)}, ${rangeLabel(r.start, r.start + r.hours * HOUR, t)} (${hoursText(r.hours)})`;
-      err.textContent = no ? refusalText(no.code, no.conflict, this.appName(r.app), t) : '';
-      bookBtn.disabled = !!no;
-    };
-    this.popCheck = check;
-    fillUntil();
-    startSel.onchange = () => {
-      fillUntil();
-      check();
-    };
-    appSel.onchange = check;
-    untilSel.onchange = check;
+    untilSel.onchange = () => choose({ hours: Number(untilSel.value) });
     const field = (label: string, input: HTMLElement) => {
-      const l = el('label', 'rvField');
+      const l = el('label', 'rvTime');
       l.append(el('span', '', label), input);
       return l;
     };
-    const actions = el('div', 'rvPopActions');
-    actions.append(cancelBtn, bookBtn);
-    this.popEl.append(
-      el('h3', 'rvPopTitle', 'Book a test box'),
-      field('App', appSel),
-      field('Start', startSel),
-      field('Until', untilSel),
-      sum,
-      err,
-      actions,
-    );
-    this.popEl.onsubmit = (ev) => {
+    const times = el('div', 'rvTimes');
+    times.append(field('Start', startSel), field('Until', untilSel));
+    const boxes = choiceGroup('rvBoxes', 'Box');
+    const boxButtons = this.apps.map((a) => {
+      const b = btn('rvChoice', a.name);
+      b.onclick = () => {
+        if (b.getAttribute('aria-disabled') !== 'true') choose({ app: a.id });
+      };
+      return b;
+    });
+    boxes.append(...boxButtons);
+    const err = el('p', 'rvPopErr');
+    err.setAttribute('role', 'alert');
+    const bookBtn = btn('rvPrimary rvBookBtn', 'Book');
+    bookBtn.type = 'submit';
+    this.bookEl.append(head, time, lengths, stop, times, boxes, err, bookBtn);
+
+    let sending = false;
+    let refused = ''; // what the server said, until another choice is made
+    const who = (b: Booking) => (this.isMine(b) ? 'You' : b.name);
+    // Only a change is written: the live lines must not be read out again at every redraw.
+    const put = (line: HTMLElement, text: string) => {
+      if (line.textContent !== text) line.textContent = text;
+    };
+    const check = () => {
+      if (sending) return;
+      const t = this.clock();
+      const choices = choicesFor(this.client.bookings, this.apps, pop, t, horizonEnd(t));
+      const no = this.precheck(pop, t);
+      const held = document.activeElement;
+      const inside = !!held && this.bookEl.contains(held);
+      const end = pop.start + pop.hours * HOUR;
+      const endWord = (ms: number) => (startOfDay(ms) === startOfDay(pop.start) ? hourLabel(ms) : fullLabel(ms, t));
+      free = choices.free;
+      this.bookEl.setAttribute('aria-label', `Book ${this.appName(pop.app)}`);
+      title.textContent = this.appName(pop.app);
+      day.textContent = dayWord(pop.start, t);
+      put(time, `${spanLabel(pop.start, end, t)} · ${hoursText(pop.hours)}`);
+
+      lengths.hidden = !free;
+      quick.forEach((b, k) => {
+        b.hidden = !choices.lengths.includes(QUICK_HOURS[k]);
+        b.setAttribute('aria-pressed', String(QUICK_HOURS[k] === pop.hours));
+      });
+      if (free) {
+        const until = `Until ${endWord(pop.start + free * HOUR)}`;
+        all.textContent = until;
+        all.setAttribute('aria-label', `${until}, ${hoursText(free)}`);
+        all.setAttribute('aria-pressed', String(free === pop.hours));
+      }
+      put(stop, stopLine(choices.stop, pop.start, this.hooks.memberId(), t));
+      stop.hidden = !stop.textContent || !!no; // the refusal below says it
+
+      const starts = choices.starts.map((s) => ({ value: s.at, text: s.by ? `${hourLabel(s.at)} · ${who(s.by)}` : hourLabel(s.at), off: !s.free }));
+      if (!choices.starts.some((s) => s.at === pop.start)) starts.unshift({ value: pop.start, text: hourLabel(pop.start), off: true });
+      setOptions(startSel, starts, pop.start);
+      const ends = Array.from({ length: free }, (_, k) => ({ value: k + 1, text: `${endWord(pop.start + (k + 1) * HOUR)} · ${hoursText(k + 1)}`, off: false }));
+      if (pop.hours > free) {
+        // the chosen end has been taken: it stays, marked, so nothing changes by itself
+        const by = choices.boxes.find((b) => b.id === pop.app)?.by;
+        ends.push({ value: pop.hours, text: by ? `${endWord(end)} · ${who(by)}` : endWord(end), off: true });
+      }
+      setOptions(untilSel, ends, pop.hours);
+
+      boxButtons.forEach((b, k) => {
+        const box = choices.boxes[k];
+        const by = box.by ? who(box.by) : '';
+        b.textContent = by ? `${box.name} · ${by}` : box.name;
+        b.title = b.textContent;
+        b.setAttribute('aria-label', by ? `${box.name}, taken by ${by}` : box.free ? box.name : `${box.name}, not free`);
+        b.setAttribute('aria-pressed', String(box.id === pop.app));
+        b.setAttribute('aria-disabled', String(!box.free));
+      });
+
+      put(err, no ? refusalText(no.code, no.conflict, this.appName(pop.app), t) : refused);
+      bookBtn.textContent = `Book ${spanLabel(pop.start, end, t)}`;
+      bookBtn.setAttribute('aria-disabled', String(!!no));
+      rove(lengths);
+      rove(boxes);
+      // A choice that went away under the focus hands it to Book, inside the window.
+      if (inside && held.closest('[hidden]')) bookBtn.focus({ preventScroll: true });
+      this.placeBook();
+    };
+    const choose = (change: Partial<Wanted>) => {
+      if (sending) return;
+      Object.assign(pop, change);
+      if (change.start !== undefined) {
+        const t = this.clock();
+        const room = choicesFor(this.client.bookings, this.apps, pop, t, horizonEnd(t)).free;
+        if (room) pop.hours = Math.min(pop.hours, room); // a new start keeps the length only as far as it is free
+      }
+      refused = '';
+      this.reveal(pop);
+      check();
+    };
+    this.popCheck = check;
+    this.bookEl.onsubmit = (ev) => {
       ev.preventDefault();
       if (sending) return;
-      const r = read();
+      const r = { app: pop.app, start: pop.start, hours: pop.hours };
+      if (this.precheck(r, this.clock())) return check();
       sending = true;
-      bookBtn.disabled = true;
+      refused = '';
+      bookBtn.setAttribute('aria-disabled', 'true');
       bookBtn.textContent = 'Booking...';
       void this.client.book(r.app, r.start, r.hours).then((out) => {
         sending = false;
-        bookBtn.textContent = 'Book';
         if (!out.ok) {
-          check(); // the list may already say why (someone else's block); the button is on again unless it does
-          if (!err.textContent) err.textContent = refusalText(out.code, out.conflict, this.appName(r.app), this.clock());
+          refused = refusalText(out.code, out.conflict, this.appName(r.app), this.clock());
+          if (this.pop === pop) check(); // the list may already say why (someone else's block)
           return;
         }
         if (!this.open_) return;
         this.say(`Booked ${this.appName(r.app)}, ${rangeLabel(r.start, r.start + r.hours * HOUR, this.clock())}.`);
-        if (this.pop !== pop) return; // the pop was closed or replaced while the server answered
+        if (this.pop !== pop) return; // the window was closed or moved while the server answered
         this.pop = null;
-        const row = this.apps.findIndex((a) => a.id === r.app);
-        const col = this.slots.indexOf(r.start);
-        if (row >= 0 && col >= 0) this.focusCell = { row, i: col };
+        const at = this.cellAt(r);
+        if (at) this.focusCell = at;
         this.render();
         this.cells[this.focusCell.row][this.focusCell.i].focus({ preventScroll: true });
       });
     };
     check();
     bookBtn.focus();
+  }
+
+  /** The grid's cell of a wanted start, when it is on the shown days. */
+  private cellAt(want: Pick<Wanted, 'app' | 'start'>): { row: number; i: number } | null {
+    const row = this.apps.findIndex((a) => a.id === want.app);
+    const i = this.slots.indexOf(want.start);
+    return row >= 0 && i >= 0 ? { row, i } : null;
+  }
+
+  /** How much of the grid the app names and the hour row take. */
+  private gridEdges(): { left: number; top: number } {
+    return {
+      left: this.table?.querySelector('.rvApp')?.getBoundingClientRect().width ?? 0,
+      top: this.table?.querySelector('thead')?.getBoundingClientRect().height ?? 0,
+    };
+  }
+
+  /** After a choice in the window: the hour it now starts on is the grid's place, and comes into view. */
+  private reveal(want: Wanted): void {
+    const at = this.cellAt(want);
+    if (!at) return;
+    this.setFocus(at.row, at.i, false);
+    const cell = this.cells[at.row][at.i].getBoundingClientRect();
+    const view = this.scroll.getBoundingClientRect();
+    const edge = this.gridEdges();
+    if (cell.left < view.left + edge.left || cell.right > view.right) this.scroll.scrollLeft = scrollForColumn(this.cells[at.row], at.i);
+    if (cell.top < view.top + edge.top) this.scroll.scrollTop -= view.top + edge.top - cell.top;
+    else if (cell.bottom > view.bottom) this.scroll.scrollTop += cell.bottom - view.bottom;
+  }
+
+  /** Puts the dashed box over the chosen hours and the window beside it. Hours off the shown days: no box, the window stays where it was. */
+  private placeBook(): void {
+    const pop = this.pop;
+    if (pop?.kind !== 'book') {
+      this.pick.hidden = true;
+      return;
+    }
+    const cells = this.cells[this.apps.findIndex((a) => a.id === pop.app)];
+    const end = pop.start + pop.hours * HOUR;
+    const column = (ms: number) => Math.min(this.slots.length, Math.max(0, Math.round((ms - this.slots[0]) / HOUR)));
+    const from = column(pop.start);
+    const to = column(end);
+    this.pick.hidden = !cells || to <= from;
+    if (this.pick.hidden) return;
+    const first = cells[from];
+    const last = cells[to - 1];
+    Object.assign(this.pick.style, {
+      left: `${first.offsetLeft}px`,
+      top: `${first.offsetTop}px`,
+      width: `${last.offsetLeft + last.offsetWidth - first.offsetLeft}px`,
+      height: `${first.offsetHeight}px`,
+    });
+    // One column has room for the compact hour only, and none for the sliver of a longer choice.
+    this.pickTime.textContent = pop.hours === 1 ? shortRange(pop.start, end) : to - from > 1 ? clockSpan(pop.start, end) : '';
+    this.pick.classList.toggle('taken', !!findConflict(this.client.bookings, pop.app, pop.start, pop.hours));
+    if (this.root.hidden || this.bookEl.hidden) return;
+
+    const root = this.root.getBoundingClientRect();
+    const view = this.scroll.getBoundingClientRect();
+    const edge = this.gridEdges();
+    const box = this.pick.getBoundingClientRect();
+    // only what can be seen of the chosen hours has to stay uncovered
+    const x = (v: number) => Math.max(view.left + edge.left, Math.min(v, view.right));
+    const y = (v: number) => Math.max(view.top + edge.top, Math.min(v, view.bottom));
+    const place = windowPlace(
+      { left: x(box.left), right: x(box.right), top: y(box.top), bottom: y(box.bottom) },
+      { width: this.bookEl.offsetWidth, height: this.bookEl.scrollHeight },
+      { left: root.left + 8, top: root.top + 8, right: root.right - 8, bottom: root.bottom - 8 },
+    );
+    Object.assign(this.bookEl.style, {
+      left: `${place.left - root.left - this.root.clientLeft}px`,
+      top: `${place.top - root.top - this.root.clientTop}px`,
+      maxHeight: `${place.maxHeight}px`,
+    });
+  }
+
+  /** A click on empty space closes the booking window. */
+  private onOutside(e: MouseEvent): void {
+    if (this.pop?.kind !== 'book') return;
+    const t = e.target;
+    // The click that ends a drag comes to the grid (the pointer was captured) or its row, and a scrollbar's to the grid.
+    if (!(t instanceof Element) || t === this.scroll || t.matches('tr, tbody') || e.composedPath().includes(this.bookEl)) return;
+    if (t.closest('button, a, select, td.rvCell.free:not(.past)')) return;
+    this.closePop();
+  }
+
+  /** Inside the window: Tab goes round its stops, the arrows move within a group of choices. */
+  private onWindowKey(e: KeyboardEvent): void {
+    const t = e.target;
+    if (e.metaKey || e.ctrlKey || e.altKey || !(t instanceof HTMLElement)) return;
+    if (e.key === 'Tab') {
+      const stops = [...this.bookEl.querySelectorAll<HTMLElement>('button, select')].filter((s) => s.tabIndex >= 0 && !s.closest('[hidden]'));
+      const i = stops.indexOf(t);
+      e.preventDefault();
+      stops[i < 0 ? 0 : (i + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]?.focus();
+      return;
+    }
+    const group = t.closest('[role="group"]');
+    if (!group || !(t instanceof HTMLButtonElement)) return;
+    const shown = [...group.querySelectorAll('button')].filter((b) => !b.hidden);
+    const i = shown.indexOf(t);
+    const to: Partial<Record<string, number>> = { ArrowLeft: i - 1, ArrowUp: i - 1, ArrowRight: i + 1, ArrowDown: i + 1, Home: 0, End: shown.length - 1 };
+    const next = to[e.code];
+    if (next === undefined) return;
+    e.preventDefault();
+    const b = shown[(next + shown.length) % shown.length];
+    t.tabIndex = -1;
+    b.tabIndex = 0;
+    b.focus();
   }
 
   /** Whether a booking could be made now (the same rules as the server, which still decides): null when it can. The page keeps to its own 14 days. */
