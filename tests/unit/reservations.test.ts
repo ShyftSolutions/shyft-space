@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
+import { PAGE_STATE_TEXT, wholeLine, chipRungs, firstFitting, focusAfterCancel, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
 import { daySlots, fullLabel, glanceWords, hourLabel } from '../../src/reservations/time';
 import { HOUR, glance, type Booking } from '../../shared/reservations';
 import { contrast } from '../../shared/themes';
@@ -516,5 +516,39 @@ describe('the joined box in the panel (read from the sources)', () => {
     expect(short).toMatch(/padding\s*:\s*0 1px/);
     expect(short).not.toMatch(/font|letter-spacing/);
     expect(panel).toMatch(/b\.to - b\.from === 1 \? ' short' : ''/);
+  });
+});
+
+describe('small leftovers from the browser check (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+  const alpha = (text: string) => Number(/rgba\(255, 255, 255, ([0-9.]+)\)/.exec(text)?.[1]);
+
+  it('shows the ring on an hour only when the last input was the keyboard', () => {
+    expect(panel).toMatch(/root\.addEventListener\('pointerdown', \(\) => \{\s*root\.dataset\.pointer = '';\s*\}, true\)/);
+    // on the document and first in line: a Tab that comes from outside the board brings the ring back too
+    expect(panel).toMatch(/document\.addEventListener\('keydown', \(e\) => \{\s*if \(OWN_KEYS\.has\(e\.code\) \|\| e\.key === 'Escape'\) delete root\.dataset\.pointer;\s*\}, true\)/);
+    expect(rule('#reservePanel[data-pointer] .rvCell:focus-visible')).toMatch(/outline\s*:\s*none/);
+    expect(rule('#reservePanel[data-pointer] .rvCell.booked:focus-visible::after')).toMatch(/content\s*:\s*none/);
+  });
+
+  it('washes booked hours like free ones, past ones included, under the block', () => {
+    expect(alpha(rule('#reservePanel .rvCell.booked'))).toBe(alpha(rule('#reservePanel .rvCell.free')));
+    expect(alpha(rule('#reservePanel .rvCell.booked.past'))).toBe(alpha(rule('#reservePanel .rvCell.free.past')));
+    // a later cell of a block is not positioned, so its background paints below the block that reaches over it
+    expect(rule('#reservePanel .rvCell.booked.cont')).toMatch(/position\s*:\s*static/);
+    // with the keyboard ring on it, it is positioned again (the ring needs that) and washes only above and below the block
+    const focused = rule('#reservePanel .rvCell.booked.cont:focus-visible');
+    expect(focused).toMatch(/position\s*:\s*relative/);
+    expect(focused).toMatch(/top \/ 100% var\(--block-inset\) no-repeat[^]*bottom \/ 100% var\(--block-inset\) no-repeat/);
+  });
+
+  it('says "cancels the whole booking" only when nothing of the box stays', () => {
+    expect(wholeLine(3, '')).toBe('Cancelling any hour cancels the whole booking.');
+    expect(wholeLine(3, 'The rest stays booked: 1 PM – 3 PM.')).toBe('');
+    expect(wholeLine(1, '')).toBe('');
+    expect(panel).toMatch(/wholeLine\(b\.hours, rest\.textContent\)/);
   });
 });

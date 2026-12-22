@@ -1417,8 +1417,17 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvName { font: 800 12.5px/1.15 var(--font); }
 #reservePanel .rvWhen { font: 500 11px/1.15 var(--font); }
 #reservePanel .rvBlock.short .rvName { padding: 0 1px; } /* one column: room for 6 or 7 letters */
+/* Booked hours have the free hours' wash, so a row is one even colour behind its blocks. A later cell of a block must not paint over the
+   block: not positioned, its background lies below everything that is (the block among them). */
+#reservePanel .rvCell.booked { --wash: rgba(255, 255, 255, 0.045); background: var(--wash); }
+#reservePanel .rvCell.booked.past { --wash: rgba(255, 255, 255, 0.03); }
+#reservePanel .rvCell.booked.cont { position: static; }
+#reservePanel .rvCell.booked.cont:focus-visible { position: relative; background: linear-gradient(var(--wash), var(--wash)) top / 100% var(--block-inset) no-repeat, linear-gradient(var(--wash), var(--wash)) bottom / 100% var(--block-inset) no-repeat; }
 #reservePanel .rvCell.booked:focus-visible { outline: none; }
 #reservePanel .rvCell.booked:focus-visible::after { content: ''; position: absolute; inset: var(--block-inset) 0; z-index: var(--z-world); border: 2px solid #fff; border-radius: 4px; pointer-events: none; }
+/* The last input was the pointer (the focus was put back by script): no ring until a key is used. */
+#reservePanel[data-pointer] .rvCell:focus-visible { outline: none; }
+#reservePanel[data-pointer] .rvCell.booked:focus-visible::after { content: none; }
 #reservePanel .rvNowLine { position: absolute; top: 0; z-index: var(--z-world); width: 2px; margin-left: -1px; background: var(--red-soft); pointer-events: none; }
 #reservePanel .rvMine { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.03); }
 #reservePanel .rvMineHead { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 14px/1.2 var(--font); }

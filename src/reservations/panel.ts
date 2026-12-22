@@ -150,6 +150,11 @@ export function restStaysLine(bookings: readonly Booking[], id: string, now: num
   return rest.length ? `The rest stays booked: ${rest.join(' and ')}.` : '';
 }
 
+/** The cancel dialog's "whole booking" sentence: not for a single hour, and not beside the line that says what stays booked. */
+export function wholeLine(hours: number, rest: string): string {
+  return hours > 1 && !rest ? 'Cancelling any hour cancels the whole booking.' : '';
+}
+
 /** One saved booking inside a block: the columns it takes, counted from the block's first, and how many of those are day columns. */
 export interface BlockPart {
   id: string;
@@ -479,6 +484,14 @@ export class ReservationPanel {
     root.append(this.head, this.stateEl, this.bodyEl, this.scrim, this.tip);
 
     root.addEventListener('keydown', (e) => this.onKey(e));
+    // The ring on an hour is for the keyboard: after a press with the pointer the focus is kept (the arrows go on from there), but the
+    // ring that a script's focus() would show is left off until a key is used again.
+    root.addEventListener('pointerdown', () => {
+      root.dataset.pointer = '';
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (OWN_KEYS.has(e.code) || e.key === 'Escape') delete root.dataset.pointer;
+    }, true);
     this.scroll.addEventListener('pointerover', (e) => this.onHover(e));
     this.scroll.addEventListener('pointerleave', () => {
       this.hoverBlock(null);
@@ -1147,9 +1160,14 @@ export class ReservationPanel {
     const go = btn('rvDanger', 'Cancel booking');
     go.onclick = () => void this.cancel(b.id, go);
     const rest = el('p', 'rvPopLine');
+    const why = el('p', 'rvPopNote'); // also where a refused cancel says why (cancel())
+    let said = '';
     const tell = () => {
       rest.textContent = restStaysLine(this.bookings, pop.id, this.clock());
       rest.hidden = !rest.textContent;
+      if ((why.textContent ?? '') !== said) return; // it holds a refusal: that stays
+      said = wholeLine(b.hours, rest.textContent);
+      why.textContent = said;
     };
     tell();
     this.popCheck = tell;
@@ -1159,7 +1177,7 @@ export class ReservationPanel {
       el('h3', 'rvPopTitle', 'Cancel this booking?'),
       el('p', 'rvPopLine', `${this.appName(b.app)}, ${rangeLabel(b.start, bookingEnd(b), now)} (${hoursText(b.hours)}).`),
       rest,
-      el('p', 'rvPopNote', b.hours > 1 ? 'Cancelling any hour cancels the whole booking.' : ''),
+      why,
       row,
     );
     keep.focus();
