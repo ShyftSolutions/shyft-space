@@ -1428,7 +1428,7 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvCell.booked { --wash: rgba(255, 255, 255, 0.045); background: var(--wash); }
 #reservePanel .rvCell.booked.past { --wash: rgba(255, 255, 255, 0.03); }
 #reservePanel .rvCell.booked.cont { position: static; }
-#reservePanel .rvCell.booked.cont:focus-visible { position: relative; background: linear-gradient(var(--wash), var(--wash)) top / 100% var(--block-inset) no-repeat, linear-gradient(var(--wash), var(--wash)) bottom / 100% var(--block-inset) no-repeat; }
+#reservePanel:not([data-pointer]) .rvCell.booked.cont:focus-visible { position: relative; background: linear-gradient(var(--wash), var(--wash)) top / 100% calc(var(--block-inset) + 1px) no-repeat border-box, linear-gradient(var(--wash), var(--wash)) bottom / 100% calc(var(--block-inset) + 2px) no-repeat border-box; }
 #reservePanel .rvCell.booked:focus-visible { outline: none; }
 #reservePanel .rvCell.booked:focus-visible::after { content: ''; position: absolute; inset: var(--block-inset) 0; z-index: var(--z-world); border: 2px solid #fff; border-radius: 4px; pointer-events: none; }
 /* The last input was the pointer (the focus was put back by script): no ring until a key is used. */

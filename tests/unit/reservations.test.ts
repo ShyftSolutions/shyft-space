@@ -549,10 +549,14 @@ describe('small leftovers from the browser check (read from the sources)', () =>
     expect(alpha(rule('#reservePanel .rvCell.booked.past'))).toBe(alpha(rule('#reservePanel .rvCell.free.past')));
     // a later cell of a block is not positioned, so its background paints below the block that reaches over it
     expect(rule('#reservePanel .rvCell.booked.cont')).toMatch(/position\s*:\s*static/);
-    // with the keyboard ring on it, it is positioned again (the ring needs that) and washes only above and below the block
-    const focused = rule('#reservePanel .rvCell.booked.cont:focus-visible');
+    // with the keyboard ring on it (never after a click: that would leave a seam round the cell), it is positioned again, which the ring
+    // needs, and washes only above and below the block
+    expect(css).not.toMatch(/#reservePanel \.rvCell\.booked\.cont:focus-visible/);
+    const focused = rule('#reservePanel:not([data-pointer]) .rvCell.booked.cont:focus-visible');
     expect(focused).toMatch(/position\s*:\s*relative/);
-    expect(focused).toMatch(/top \/ 100% var\(--block-inset\) no-repeat[^]*bottom \/ 100% var\(--block-inset\) no-repeat/);
+    // under the see-through border too, and a pixel into the block's edge, so no dark hairline is left at the sides or against the block
+    expect(focused).toMatch(/top \/ 100% calc\(var\(--block-inset\) \+ 1px\) no-repeat border-box/);
+    expect(focused).toMatch(/bottom \/ 100% calc\(var\(--block-inset\) \+ 2px\) no-repeat border-box/); // 1 more: the row's line
   });
 
   it('says "cancels the whole booking" only when nothing of the box stays', () => {
