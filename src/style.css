@@ -1407,7 +1407,7 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvBlock.other { border-color: var(--slate-edge); background: var(--slate); }
 #reservePanel .rvBlock.mine.hover { background: var(--accent-hover); }
 /* A booking that has ended: a shade over its fill (and over its lines, which carry the fill), and a quieter edge. */
-#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > * { box-shadow: inset 0 0 0 100px rgba(0, 0, 0, 0.25); }
+#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > * { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
 #reservePanel .rvBlock.done { border-color: color-mix(in srgb, var(--accent-soft) 75%, var(--ink)); }
 #reservePanel .rvBlock.other.done { border-color: color-mix(in srgb, var(--slate-edge) 75%, var(--ink)); }
 /* The name and the hours each stay just right of the app column (112 px) while the block scrolls off to the left. Each is solid, so the
