@@ -126,8 +126,15 @@ export interface BoardBlock {
   name: string;
   /** The booking's own hours, "9 AM – 4 PM" (not cut to the columns); '' on a block one column wide, which has room for the name only. */
   hours: string;
+  /** How many of its columns are the wider ones that name a day. */
+  wide: number;
   /** It has ended. A running booking is not done, though some of its hours are past. */
   done: boolean;
+}
+
+/** A column that names its day under the hour, and is wider for it: the first one and each midnight. */
+function namesDay(slots: readonly number[], i: number): boolean {
+  return i === 0 || new Date(slots[i]).getHours() === 0;
 }
 
 /** The blocks of one app's row, left to right. `slots` are the grid's columns: consecutive hours. */
@@ -145,6 +152,7 @@ export function rowBlocks(bookings: readonly Booking[], app: string, slots: read
         id: b.id, from, to, mine,
         name: mine ? 'You' : b.name,
         hours: to - from > 1 ? `${hourLabel(b.start)} – ${hourLabel(bookingEnd(b))}` : '',
+        wide: slots.slice(from, to).filter((_, i) => namesDay(slots, from + i)).length,
         done: bookingEnd(b) <= now,
       };
     });
@@ -155,6 +163,7 @@ function blockEl(b: BoardBlock): HTMLElement {
   const block = el('span', `rvBlock ${b.mine ? 'mine' : 'other'}${b.done ? ' done' : ''}`);
   block.setAttribute('aria-hidden', 'true');
   block.style.setProperty('--n', String(b.to - b.from));
+  block.style.setProperty('--wide', String(b.wide));
   const label = el('span', 'rvLabel'); // sticky: it stays beside the app names while any of the block is on screen
   label.append(el('span', 'rvName', b.name));
   if (b.hours) label.append(el('span', 'rvWhen', b.hours));
@@ -550,7 +559,6 @@ export class ReservationPanel {
     todayBtn.onclick = () => this.setDay(today, 'auto');
     const date = el('strong', 'rvDate', longDay(this.day));
     date.setAttribute('aria-live', 'polite');
-    if (this.day === today) date.append(el('span', 'rvTodayTag', 'Today'));
     const spanGroup = el('div', 'rvSpan');
     spanGroup.setAttribute('role', 'group');
     spanGroup.setAttribute('aria-label', 'Days shown');
@@ -587,7 +595,7 @@ export class ReservationPanel {
       const label = new Date(d).getDate();
       const b = btn('rvPill', '', `${longDay(d)}${n === 0 ? ', today' : ''}${mineDays.has(d) ? ', you have a booking' : ''}`);
       b.append(el('span', 'rvPillDay', n === 0 ? 'Today' : shortDay(d)), el('span', 'rvPillNum', String(label)));
-      if (mineDays.has(d)) b.append(el('span', 'rvPillDot'));
+      b.append(el('span', mineDays.has(d) ? 'rvPillDot on' : 'rvPillDot')); // every pill has the place, so the dot never sits on a word
       b.dataset.fk = `pill${n}`;
       b.setAttribute('aria-pressed', String(d === this.day));
       b.onclick = () => this.setDay(d, 'auto');
@@ -615,6 +623,7 @@ export class ReservationPanel {
     const table = el('table', 'rvGrid');
     table.setAttribute('role', 'grid');
     table.style.setProperty('--cols', String(slots.length));
+    table.style.setProperty('--days', String(slots.filter((_, i) => namesDay(slots, i)).length));
     table.setAttribute('aria-label', `Bookings for ${longDay(this.day)} and the next day, apps by hour`);
     const head = el('thead');
     const hours = el('tr', 'rvHours');
@@ -622,9 +631,10 @@ export class ReservationPanel {
     corner.scope = 'col';
     hours.append(corner);
     slots.forEach((s, i) => {
-      const th = el('th', `rvH${s === slotNow ? ' nowCol' : ''}${i === firstCount ? ' dayStart' : ''}${s < slotNow ? ' past' : ''}`, hourLabel(s));
+      const day = namesDay(slots, i);
+      const th = el('th', `rvH${s === slotNow ? ' nowCol' : ''}${i === firstCount ? ' dayStart' : ''}${day ? ' dayCol' : ''}${s < slotNow ? ' past' : ''}`, hourLabel(s));
       // The day is written where it starts: the first column and each midnight (the next day's columns follow the line).
-      if (i === 0 || new Date(s).getHours() === 0) th.append(el('small', '', dayWord(s, now)));
+      if (day) th.append(el('small', '', dayWord(s, now)));
       th.scope = 'col';
       hours.append(th);
     });

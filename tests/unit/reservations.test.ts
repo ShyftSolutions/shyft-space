@@ -242,6 +242,13 @@ describe('booking blocks (one block for the whole booking, in the columns of the
     expect(rowBlocks([book('a', 9, 2)], 'box', [], 'me', 0)).toEqual([]);
   });
 
+  it('counts the wider day columns it covers (the first column and each midnight), so its width matches the grid', () => {
+    expect(blocks([book('a', 9, 2)])[0].wide).toBe(0);
+    expect(blocks([{ ...book('a', 0, 18), start: early }])[0].wide).toBe(1);
+    expect(blocks([book('a', 23, 2)])[0].wide).toBe(1);
+    expect(blocks([book('a', 22, 2)])[0].wide).toBe(0); // ends at midnight: the day column is the next one
+  });
+
   it('is done once it has ended, not while it is running', () => {
     expect(blocks([book('a', 7, 2)], slots[9])[0].done).toBe(true);
     expect(blocks([book('a', 7, 3)], slots[9])[0].done).toBe(false);
@@ -270,6 +277,17 @@ describe('the look of the booking blocks (read from the sources)', () => {
       expect(Math.max(contrast(token(fill), grid), contrast(token(edge), grid)), `${fill} on the grid`).toBeGreaterThanOrEqual(3);
       expect(contrast('#ffffff', token(fill)), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it('fits its two lines inside the lowest row (36 px)', () => {
+    const lineBox = (sel: string) => {
+      const m = /font\s*:\s*\d+ ([0-9.]+)px\/([0-9.]+)/.exec(rule(sel));
+      return Number(m?.[1]) * Number(m?.[2]);
+    };
+    const inset = Number(/top\s*:\s*(\d+)px/.exec(rule('#reservePanel .rvBlock'))?.[1]);
+    const edge = Number(/border\s*:\s*(\d+)px/.exec(rule('#reservePanel .rvBlock'))?.[1]);
+    const room = Number(/MIN_ROW_H = (\d+)/.exec(panel)?.[1]) - 1 - 2 * inset - 2 * edge; // 1: the row's own line
+    expect(lineBox('#reservePanel .rvName') + lineBox('#reservePanel .rvWhen')).toBeLessThanOrEqual(room + 0.1);
   });
 
   it('dims only a finished block, lightly: its text stays at 4.5:1 and its edge at 3:1', () => {
@@ -301,5 +319,56 @@ describe('the look of the booking blocks (read from the sources)', () => {
     expect(label).toMatch(/z-index\s*:\s*var\(--z-overlay\)/);
     expect(rule('#reservePanel .rvNowLine')).toMatch(/z-index\s*:\s*var\(--z-world\)/);
     expect(rule('#reservePanel .rvH')).toMatch(/z-index\s*:\s*var\(--z-side\)/); // the hour row stays above the names
+  });
+});
+
+describe('a tidy board (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+  const alpha = (text: string) => Number(/rgba\(255, 255, 255, ([0-9.]+)\)/.exec(text)?.[1]);
+  const px = (name: string) => Number(new RegExp(`${name}\\s*:\\s*(\\d+)px`).exec(rule('#reservePanel'))?.[1]);
+
+  it('does not write "Today" a third time beside the date', () => {
+    expect(panel + css).not.toContain('rvTodayTag');
+  });
+
+  it('gives the "you have a booking" dot its own place in every day pill, off the words', () => {
+    expect(panel).toMatch(/el\('span', mineDays\.has\(d\) \? 'rvPillDot on' : 'rvPillDot'\)/);
+    expect(rule('#reservePanel .rvPillDot')).not.toMatch(/position\s*:\s*absolute/);
+    expect(rule('#reservePanel .rvPillDot')).not.toMatch(/background/);
+    expect(rule('#reservePanel .rvPillDot.on')).toMatch(/background\s*:\s*var\(--accent-soft\)/);
+  });
+
+  it('gives the columns that name a day ("12 AM / Tomorrow", "Wed Dec 23") more room, and the grid and blocks count them', () => {
+    expect(px('--dw')).toBeGreaterThanOrEqual(72);
+    expect(rule('#reservePanel .rvH.dayCol')).toMatch(/width\s*:\s*var\(--dw\)[^]*min-width\s*:\s*var\(--dw\)/);
+    expect(rule('#reservePanel .rvGrid')).toContain('var(--days, 0) * (var(--dw) - var(--cw))');
+    expect(rule('#reservePanel .rvBlock')).toContain('var(--wide, 0) * (var(--dw) - var(--cw))');
+    expect(panel).toMatch(/setProperty\('--days'/);
+    expect(panel).toMatch(/setProperty\('--wide'/);
+  });
+
+  it('dims past hours quietly instead of cutting a black column', () => {
+    const past = rule('#reservePanel .rvCell.free.past');
+    expect(past).not.toMatch(/opacity|transparent/);
+    expect(alpha(past)).toBeGreaterThan(0);
+    expect(alpha(past)).toBeLessThan(alpha(rule('#reservePanel .rvCell.free')));
+  });
+
+  it('draws the row lines clearer than the column lines', () => {
+    for (const sel of ['#reservePanel .rvCell', '#reservePanel .rvApp']) {
+      expect(alpha(/border-bottom[^;]*/.exec(rule(sel))?.[0] ?? ''), sel).toBeGreaterThan(0.08);
+    }
+  });
+
+  it('marks a hovered free hour with a dashed "+", never a fill that reads as a booking', () => {
+    expect(css).not.toMatch(/\.rvCell\.free[^{},]*:hover\s*[,{]/);
+    const hover = rule('#reservePanel .rvCell.free:not(.past):not(.sel):hover::after');
+    expect(hover).toMatch(/content\s*:\s*'\+'/);
+    expect(hover).toMatch(/border\s*:\s*1px dashed var\(--accent-soft\)/);
+    expect(hover).toMatch(/pointer-events\s*:\s*none/);
+    expect(hover).not.toMatch(/background/);
   });
 });
