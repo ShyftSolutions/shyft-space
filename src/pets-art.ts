@@ -10,7 +10,7 @@ const ART = 32;
 
 const PET_COLORS: Record<PetKind, [string, string, string][]> = {
   // [main, shade, accent]
-  cat: [['#e8913a', '#c26d22', '#f6d3a8'], ['#a3a8b1', '#7a808a', '#e3e5ea'], ['#3d3d48', '#25252e', '#6e6e7c']],
+  cat: [['#e8913a', '#c26d22', '#f6d3a8'], ['#a3a8b1', '#7a808a', '#e3e5ea'], ['#3d3d48', '#25252e', '#6e6e7c'], ['#34343f', '#22222b', '#f6f4ee']],
   dog: [['#e0b25c', '#b98a38', '#f5deb0'], ['#8a5a36', '#653f24', '#c79a6e'], ['#f2efe8', '#cfc8bb', '#4a3a30']],
   rabbit: [['#f4f1ec', '#d5cec2', '#f2b8c2'], ['#a67b55', '#7f5a3a', '#e6cdb3'], ['#a9a9b2', '#84848e', '#e9c2c9']],
   bird: [['#4f8fe0', '#2f69b8', '#f2c14e'], ['#f2cf3c', '#cfa71b', '#f08a3c'], ['#5cbf6a', '#3b9a4a', '#f2c14e']],
@@ -24,6 +24,59 @@ function px(ctx: Ctx, c: string, x: number, y: number, w = 1, h = 1) {
 }
 
 // ------------------------------------------------------------------ pets
+
+/** The cat color that is a pattern: a black cat in a white shirt and socks. */
+const TUXEDO: PetColor = 3;
+
+/** What a tuxedo cat has over the plain cat drawing, whose accent already whitens the muzzle and shirt front. Faces left or front/back. */
+function tuxedo(ctx: Ctx, dir: Dir, pose: PetPoseName, step: number) {
+  const [main, , white] = PET_COLORS.cat[TUXEDO];
+  const eye = '#a9d65c';
+  const g = 29;
+  const sit = pose === 'sit' || pose === 'look';
+  if (pose === 'sleep') {
+    px(ctx, white, 6, g - 3, 3, 2);
+    px(ctx, NOSE, 6, g - 3, 1, 1);
+    px(ctx, '#8a8a98', 8, g - 4, 2, 1); // the shut eye, which would be lost on black
+    px(ctx, white, 11, g - 3, 2, 2);
+    px(ctx, white, 12, g - 2, 4, 2);
+    return;
+  }
+  if (dir === 'left') {
+    if (sit) {
+      px(ctx, main, 14, g - 4, 6, 2); // the plain cat's light belly
+      px(ctx, white, 13, g - 10, 2, 6);
+      px(ctx, white, 12, g - 2, 2, 2);
+      px(ctx, white, 19, g - 2, 3, 2);
+    } else {
+      px(ctx, main, 15, g - 5, 6, 2);
+      px(ctx, white, 11, g - 7, 3, 4);
+      for (const x of [12 + step, 15 - step, 19 + step, 21 - step]) px(ctx, white, x, g - 2, 2, 2);
+    }
+    const hx = sit ? 8 : 6, hy = sit ? g - 17 : g - 14;
+    px(ctx, eye, hx + 2, hy + 2, 1, 2);
+    if (pose === 'look') px(ctx, eye, hx + 5, hy + 2, 1, 2);
+    return;
+  }
+  px(ctx, white, 12, g - 2, 2, 2);
+  px(ctx, white, 18, g - 2, 2, 2);
+  if (dir === 'up') return;
+  const hy = (sit ? g - 10 : g - 9) - 8;
+  const look = pose === 'look' ? step : 0;
+  px(ctx, eye, 13 + look, hy + 2, 2, 2);
+  px(ctx, eye, 17 + look, hy + 2, 2, 2);
+  px(ctx, EYE, 14 + look, hy + 2, 1, 2);
+  px(ctx, EYE, 17 + look, hy + 2, 1, 2);
+}
+
+/** A pet on the ART grid, facing left, front or back. Only fills rectangles, so it also draws without a canvas. */
+export function paintPet(ctx: Ctx, kind: PetKind, color: PetColor, dir: Exclude<Dir, 'right'>, pose: PetPoseName, frame: number) {
+  // A color this page does not know yet (its tab is older than the server) is drawn as the first one.
+  const c = PET_COLORS[kind][color] ? color : 0;
+  if (kind === 'bird') return bird(ctx, c, dir, pose, frame);
+  quadruped(ctx, kind, c, dir, pose, frame);
+  if (kind === 'cat' && c === TUXEDO) tuxedo(ctx, dir, pose, pose === 'walk' || pose === 'look' ? (frame % 2 ? 1 : -1) : 0);
+}
 
 function quadruped(ctx: Ctx, kind: Exclude<PetKind, 'bird'>, color: PetColor, dir: Dir, pose: PetPoseName, frame: number) {
   const [main, shade, accent] = PET_COLORS[kind][color];
@@ -198,9 +251,7 @@ function petEntry(kind: PetKind, color: PetColor, dir: Dir, pose: PetPoseName, f
       actx.translate(ART, 0);
       actx.scale(-1, 1);
     }
-    const d: Dir = flip ? 'left' : dir;
-    if (kind === 'bird') bird(actx, color, d, pose, frame);
-    else quadruped(actx, kind, color, d, pose, frame);
+    paintPet(actx, kind, color, dir === 'right' ? 'left' : dir, pose, frame);
     const [canvas, ctx] = makeCanvas(TILE, TILE);
     ctx.drawImage(art, 0, 0, TILE, TILE);
     petCache.set(key, (e = { canvas: outline(canvas) })); // the same dark edge people have; plants have none

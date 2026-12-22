@@ -272,6 +272,36 @@ describe('saving', () => {
     }
   });
 
+  it('shows a tuxedo cat to others and keeps it across a restart; other kinds have no such color', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-pets-'));
+    const first = await startTestServer({ dataDir });
+    const memberA = newMemberId(), memberB = newMemberId();
+    const a = await join('Ana', { member: memberA, on: first });
+    const b = await join('Ben', { member: memberB, on: first });
+    a.send({ t: 'pet', op: 'adopt', kind: 'cat', color: 0, name: 'Tux' });
+    await b.next('petUpsert', (m) => m.pet.owner === memberA);
+    a.send({ t: 'pet', op: 'edit', color: 3 });
+    expect((await b.next('petUpsert', (m) => m.pet.owner === memberA && m.pet.color === 3)).pet).toMatchObject({ kind: 'cat', name: 'Tux' });
+    b.send({ t: 'pet', op: 'adopt', kind: 'dog', color: 3, name: 'Rex' });
+    expect((await b.next('companionError')).code).toBe('bad');
+    b.send({ t: 'pet', op: 'adopt', kind: 'dog', color: 2, name: 'Rex' });
+    await a.next('petUpsert', (m) => m.pet.owner === memberB);
+    b.send({ t: 'pet', op: 'edit', color: 3 });
+    expect((await b.next('companionError')).code).toBe('bad');
+    await first.close();
+
+    const second = await startTestServer({ dataDir });
+    try {
+      const { pets } = (await join('Cy', { on: second })).all('welcome')[0].companions!;
+      expect(pets.find((p) => p.owner === memberA)).toMatchObject({ kind: 'cat', color: 3, name: 'Tux' });
+      expect(pets.find((p) => p.owner === memberB)).toMatchObject({ kind: 'dog', color: 2, name: 'Rex' });
+    } finally {
+      clients.forEach((c) => c.close());
+      clients = [];
+      await second.close();
+    }
+  });
+
   it.each(['was online when the server restarted', 'had left before the restart'])('tells an owner who %s who looked after things until they came back', async (how) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shyft-pets-'));
     const first = await startTestServer({ dataDir });

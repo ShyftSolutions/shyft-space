@@ -5,15 +5,16 @@ import { SPAWN, areaAt, deskById, getWorld, isBlocking } from './map';
 import type { World } from './world';
 
 export type PetKind = 'cat' | 'dog' | 'rabbit' | 'bird';
-export type PetColor = 0 | 1 | 2;
+/** An index into the kind's `colors`. It is saved and sent as it is, so new ones only ever go at the end. */
+export type PetColor = 0 | 1 | 2 | 3;
 export type PlantKind = 'sunflower' | 'tulip' | 'cactus' | 'fern';
 export type CareAction = 'pet' | 'feed' | 'play' | 'water';
 export type Mood = 'happy' | 'content' | 'sleepy';
 /** 0 Seedling, 1 Sprout, 2 Bud, 3 Bloom. */
 export type PlantStage = 0 | 1 | 2 | 3;
 
-export const PET_KINDS: Record<PetKind, { name: string; colors: [string, string, string] }> = {
-  cat: { name: 'Cat', colors: ['Ginger', 'Grey', 'Black'] },
+export const PET_KINDS: Record<PetKind, { name: string; colors: readonly string[] }> = {
+  cat: { name: 'Cat', colors: ['Ginger', 'Grey', 'Black', 'Tuxedo'] },
   dog: { name: 'Dog', colors: ['Golden', 'Brown', 'Spotted'] },
   rabbit: { name: 'Rabbit', colors: ['White', 'Brown', 'Grey'] },
   bird: { name: 'Bird', colors: ['Blue', 'Yellow', 'Green'] },
@@ -116,7 +117,8 @@ export const COMPANION_MESSAGES: Record<CompanionError, string> = {
 
 export const isPetKind = (v: unknown): v is PetKind => typeof v === 'string' && Object.hasOwn(PET_KINDS, v);
 export const isPlantKind = (v: unknown): v is PlantKind => typeof v === 'string' && Object.hasOwn(PLANT_KINDS, v);
-export const isPetColor = (v: unknown): v is PetColor => v === 0 || v === 1 || v === 2;
+/** Whether `kind` comes in color `v`: not every kind has the same number of them. */
+export const isPetColor = (kind: PetKind, v: unknown): v is PetColor => Number.isInteger(v) && Object.hasOwn(PET_KINDS[kind].colors, v as number);
 export const isCareAction = (v: unknown): v is CareAction => v === 'pet' || v === 'feed' || v === 'play' || v === 'water';
 /** Pet, Feed and Play are for pets; Water is for plants. */
 export const actionFits = (action: CareAction, target: 'pet' | 'plant') => (target === 'plant') === (action === 'water');
