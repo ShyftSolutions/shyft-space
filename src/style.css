@@ -36,7 +36,6 @@
   /* Someone else's booking on the reservation board (mine is the accent): white text 5.9:1 on it, the edge 9.6:1 on the grid. */
   --slate: #5a6478;
   --slate-edge: #b4bed2;
-  --accent-hover: #4a58ea; /* my booking under the pointer: white text 5.4:1 on it */
   /* The ticket tag colours of the Pointing board (a tag's colour name is data; the shade is ours). Dark text sits on every one of them. */
   --tag-yellow: #e6bf45;
   --tag-green: #5fbf7f;
@@ -1387,12 +1386,12 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvH small { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
 #reservePanel .rvH.past small { color: inherit; }
 #reservePanel .rvH.nowCol { color: var(--red-soft); font-weight: 800; }
-#reservePanel .rvCell { position: relative; width: var(--cw); min-width: var(--cw); height: var(--rh); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid rgba(255, 255, 255, 0.14); touch-action: pan-y; }
+#reservePanel .rvCell { position: relative; width: var(--cw); min-width: var(--cw); height: var(--rh); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid rgba(255, 255, 255, 0.14); touch-action: pan-y; --block-inset: max(2px, calc((var(--rh) - 36px) * 0.17)); }
 #reservePanel .rvH.dayStart, #reservePanel .rvCell.dayStart { border-left: 2px solid rgba(255, 255, 255, 0.35); }
 #reservePanel .rvCell.free { background: rgba(255, 255, 255, 0.045); cursor: pointer; }
 #reservePanel .rvCell.free.past { cursor: default; background: rgba(255, 255, 255, 0.03); }
 /* An empty dashed box with a "+": an offer to book, which no solid block can be taken for. */
-#reservePanel .rvCell.free:not(.past):not(.sel):hover::after { content: '+'; position: absolute; inset: 3px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--accent-soft); border-radius: 8px; color: var(--accent-soft); font: 500 16px/1 var(--font); pointer-events: none; }
+#reservePanel .rvCell.free:not(.past):not(.sel):hover::after { content: '+'; position: absolute; inset: var(--block-inset) 3px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--accent-soft); border-radius: 8px; color: var(--accent-soft); font: 500 16px/1 var(--font); pointer-events: none; }
 #reservePanel .rvCell.other { cursor: default; }
 #reservePanel .rvCell.mine { cursor: pointer; }
 #reservePanel .rvCell.sel { background: rgba(143, 154, 255, 0.5); }
@@ -1402,12 +1401,14 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
    name off from the grid's sideways scroll, or trap its words in one layer with the block, under the "now" line and the focus ring. */
 #reservePanel .rvCell.joined { border-right-color: transparent; }
 #reservePanel .rvCell.cont.dayStart { border-left-color: transparent; }
-#reservePanel .rvBlock { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(var(--n, 1) * var(--cw) + var(--wide, 0) * (var(--dw) - var(--cw)) - 5px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; border: 2px solid var(--accent-soft); border-radius: 8px; background: var(--accent); color: #fff; text-align: left; pointer-events: none; }
+#reservePanel .rvBlock { position: absolute; top: var(--block-inset); bottom: var(--block-inset); left: 2px; width: calc(var(--n, 1) * var(--cw) + var(--wide, 0) * (var(--dw) - var(--cw)) - 5px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; border: 2px solid var(--accent-soft); border-radius: 8px; background: var(--accent); color: #fff; text-align: left; pointer-events: none; }
 #reservePanel .rvCell.dayStart .rvBlock { left: 0; }
 #reservePanel .rvBlock.other { border-color: var(--slate-edge); background: var(--slate); }
-#reservePanel .rvBlock.mine.hover { background: var(--accent-hover); }
+/* Over my own saved booking under the pointer (of a box made of several, only that one): the layer spans the block, clipped to its hours. */
+#reservePanel .rvLit { position: absolute; inset: -2px; z-index: var(--z-overlay); display: none; border-radius: 8px; background: rgba(255, 255, 255, 0.14); --from: calc(var(--at) * var(--cw) + var(--wide-at) * (var(--dw) - var(--cw))); --to: calc(var(--from) + var(--len) * var(--cw) + var(--wide-len) * (var(--dw) - var(--cw))); clip-path: inset(0 calc(100% - var(--to) + 2px) 0 calc(var(--from) - 2px)); }
+#reservePanel .rvLit.on { display: block; }
 /* A booking that has ended: a shade over its fill (and over its lines, which carry the fill), and a quieter edge. */
-#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > * { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
+#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit) { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
 #reservePanel .rvBlock.done { border-color: color-mix(in srgb, var(--accent-soft) 75%, var(--ink)); }
 #reservePanel .rvBlock.other.done { border-color: color-mix(in srgb, var(--slate-edge) 75%, var(--ink)); }
 /* The name and the hours each stay just right of the app column (112 px) while the block scrolls off to the left. Each is solid, so the
@@ -1415,8 +1416,9 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvName, #reservePanel .rvWhen { position: sticky; left: 116px; z-index: var(--z-overlay); width: max-content; min-width: 0; max-width: 100%; padding: 0 4px; background: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reservePanel .rvName { font: 800 12.5px/1.15 var(--font); }
 #reservePanel .rvWhen { font: 500 11px/1.15 var(--font); }
+#reservePanel .rvBlock.short .rvName { padding: 0 1px; font-size: 11px; letter-spacing: -0.2px; } /* one column: room for 6 or 7 letters */
 #reservePanel .rvCell.booked:focus-visible { outline: none; }
-#reservePanel .rvCell.booked:focus-visible::after { content: ''; position: absolute; inset: 0; z-index: var(--z-world); border: 2px solid #fff; border-radius: 4px; pointer-events: none; }
+#reservePanel .rvCell.booked:focus-visible::after { content: ''; position: absolute; inset: var(--block-inset) 0; z-index: var(--z-world); border: 2px solid #fff; border-radius: 4px; pointer-events: none; }
 #reservePanel .rvNowLine { position: absolute; top: 0; z-index: var(--z-world); width: 2px; margin-left: -1px; background: var(--red-soft); pointer-events: none; }
 #reservePanel .rvMine { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.03); }
 #reservePanel .rvMineHead { margin: 0; display: flex; align-items: center; gap: 8px; font: 800 14px/1.2 var(--font); }

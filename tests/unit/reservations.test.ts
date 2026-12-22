@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
-import { daySlots, hourLabel } from '../../src/reservations/time';
-import { HOUR, type Booking } from '../../shared/reservations';
+import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
+import { daySlots, fullLabel, glanceWords, hourLabel } from '../../src/reservations/time';
+import { HOUR, glance, type Booking } from '../../shared/reservations';
 import { contrast } from '../../shared/themes';
 
 describe('no notes', () => {
@@ -234,8 +234,18 @@ describe('booking blocks (one block for the whole booking, in the columns of the
     expect(blocks([{ ...book('a', 0, 7), start: early }])[0]).toMatchObject({ from: 0, to: 1, hours: '' });
   });
 
-  it('back-to-back bookings of the same person are two blocks', () => {
-    expect(blocks([book('b', 11, 2), book('a', 9, 2)]).map((b) => [b.id, b.from, b.to])).toEqual([['a', 9, 11], ['b', 11, 13]]);
+  it('back-to-back bookings of the same person are one block with the whole hours', () => {
+    const [b, ...rest] = blocks([book('b', 11, 2), book('a', 9, 2)]);
+    expect(rest).toEqual([]);
+    expect(b).toMatchObject({ id: 'a', from: 9, to: 13, hours: `${hourLabel(slots[9])} – ${hourLabel(slots[13])}` });
+    expect(b.parts).toEqual([{ id: 'a', at: 0, n: 2, wideAt: 0, wide: 0 }, { id: 'b', at: 2, n: 2, wideAt: 0, wide: 0 }]);
+  });
+
+  it('a joined run that began before the first column says until when, and knows where each part lies', () => {
+    const [b] = blocks([{ ...book('a', 0, 6), start: early }, book('b', 0, 2), book('c', 22, 3, 'j')]);
+    expect(b).toMatchObject({ from: 0, to: 2, hours: `until ${hourLabel(slots[2])}` });
+    expect(b.parts).toEqual([{ id: 'b', at: 0, n: 2, wideAt: 0, wide: 1 }]); // the part that ended before the first column has no hour to light
+    expect(blocks([book('c', 22, 3, 'j'), book('d', 25, 1, 'j')])[0].parts).toEqual([{ id: 'c', at: 0, n: 3, wideAt: 0, wide: 1 }, { id: 'd', at: 3, n: 1, wideAt: 1, wide: 0 }]);
   });
 
   it('leaves out other apps and bookings outside the columns', () => {
@@ -280,19 +290,38 @@ describe('the look of the booking blocks (read from the sources)', () => {
     }
   });
 
+  // the block's space above and below in a row `rh` high, from the rule on the cell
+  const inset = (rh: number) => {
+    const m = /--block-inset\s*:\s*max\((\d+)px, calc\(\(var\(--rh\) - (\d+)px\) \* ([0-9.]+)\)\)/.exec(rule('#reservePanel .rvCell'));
+    return Math.max(Number(m?.[1]), (rh - Number(m?.[2])) * Number(m?.[3]));
+  };
+  const lowest = Number(/MIN_ROW_H = (\d+)/.exec(panel)?.[1]);
+  const height = (rh: number) => rh - 1 - 2 * inset(rh); // 1: the row's own line
+
+  it('is flatter than its row, more so in a tall one, while the lowest row keeps 2 px', () => {
+    expect(inset(lowest)).toBe(2);
+    expect(Math.abs(height(88) - 70)).toBeLessThanOrEqual(1);
+    expect(inset(312)).toBeGreaterThan(inset(88));
+    expect(rule('#reservePanel .rvBlock')).toMatch(/top\s*:\s*var\(--block-inset\); bottom\s*:\s*var\(--block-inset\)/);
+    expect(rule('#reservePanel .rvCell')).toMatch(/(^|[;\s])height\s*:\s*var\(--rh\)/); // the cell, and so the click, keeps the whole row
+  });
+
+  it('lines the dashed "+" box and the focus ring up with the block', () => {
+    expect(rule('#reservePanel .rvCell.free:not(.past):not(.sel):hover::after')).toMatch(/inset\s*:\s*var\(--block-inset\) 3px/);
+    expect(rule('#reservePanel .rvCell.booked:focus-visible::after')).toMatch(/inset\s*:\s*var\(--block-inset\) 0/);
+  });
+
   it('fits its two lines inside the lowest row (36 px)', () => {
     const lineBox = (sel: string) => {
       const m = /font\s*:\s*\d+ ([0-9.]+)px\/([0-9.]+)/.exec(rule(sel));
       return Number(m?.[1]) * Number(m?.[2]);
     };
-    const inset = Number(/top\s*:\s*(\d+)px/.exec(rule('#reservePanel .rvBlock'))?.[1]);
     const edge = Number(/border\s*:\s*(\d+)px/.exec(rule('#reservePanel .rvBlock'))?.[1]);
-    const room = Number(/MIN_ROW_H = (\d+)/.exec(panel)?.[1]) - 1 - 2 * inset - 2 * edge; // 1: the row's own line
-    expect(lineBox('#reservePanel .rvName') + lineBox('#reservePanel .rvWhen')).toBeLessThanOrEqual(room + 0.1);
+    expect(lineBox('#reservePanel .rvName') + lineBox('#reservePanel .rvWhen')).toBeLessThanOrEqual(height(lowest) - 2 * edge + 0.1);
   });
 
   it('dims a finished block lightly, with no filter (a filter would trap the text under the focus ring)', () => {
-    const shade = Number(/inset 0 0 0 100vmax rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > *'))?.[1]);
+    const shade = Number(/inset 0 0 0 100vmax rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit)'))?.[1]);
     const edgeKeeps = (sel: string) => Number(/color-mix\(in srgb, var\(--[a-z-]+\) ([0-9]+)%, var\(--ink\)\)/.exec(rule(sel))?.[1]) / 100;
     const grid = over('#ffffff', token('--ink'), wash);
     expect(shade).toBeGreaterThan(0);
@@ -332,15 +361,20 @@ describe('the look of the booking blocks (read from the sources)', () => {
     expect(ring).toMatch(/border\s*:\s*2px solid #fff/);
   });
 
-  it('brightens my whole block while the pointer is over any of its hours, with white text at 4.5:1', () => {
-    const hover = rule('#reservePanel .rvBlock.mine.hover');
-    expect(hover).toMatch(/background\s*:\s*var\(--accent-hover\)/);
-    expect(contrast('#ffffff', token('--accent-hover'))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(token('--accent-hover'), token('--accent'))).toBeGreaterThanOrEqual(1.2); // seen to change
+  it('lights the part of my box that a click would cancel (the whole of a single booking), with white text at 4.5:1', () => {
+    const lit = rule('#reservePanel .rvLit');
+    const a = Number(/rgba\(255, 255, 255, ([0-9.]+)\)/.exec(lit)?.[1]);
+    const lifted = over('#ffffff', token('--accent'), a);
+    expect(contrast('#ffffff', lifted)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(lifted, token('--accent'))).toBeGreaterThanOrEqual(1.2); // seen to change
+    expect(lit).toMatch(/clip-path\s*:\s*inset\(/);
+    expect(lit).toMatch(/display\s*:\s*none/);
+    expect(rule('#reservePanel .rvLit.on')).toMatch(/display\s*:\s*block/);
+    expect(css + panel).not.toContain('accent-hover');
     const method = (name: string) => new RegExp(`\\n  private ${name}\\([^]*?\\n  }\\n`).exec(panel)?.[0] ?? '';
     expect(method('onHover')).toMatch(/this\.hoverBlock\(c\)/);
     expect(method('hoverBlock')).toMatch(/dataset\.state === 'mine'/);
-    expect(method('hoverBlock')).toMatch(/classList\.remove\('hover'\)[^]*classList\.add\('hover'\)/);
+    expect(method('hoverBlock')).toMatch(/classList\.remove\('on'\)[^]*classList\.add\('on'\)/);
     expect(panel).toMatch(/'pointerleave', \(\) => \{\s*this\.hoverBlock\(null\);/);
     expect(method('renderGrid')).toMatch(/this\.hoverBlock\(null\)/); // a redraw starts with none lit
   });
@@ -405,5 +439,82 @@ describe('a tidy board (read from the sources)', () => {
     expect(hover).toMatch(/border\s*:\s*1px dashed var\(--accent-soft\)/);
     expect(hover).toMatch(/pointer-events\s*:\s*none/);
     expect(hover).not.toMatch(/background/);
+  });
+});
+
+describe('touching bookings of one person are drawn as one (the saved bookings stay as they are)', () => {
+  const day = new Date(2026, 11, 22).getTime();
+  const slots = daySlots(day, 2);
+  const now = slots[9];
+  const book = (id: string, col: number, hours: number, owner = 'c', app = 'box', name = 'Christopher'): Booking => ({ id, app, owner, name, start: slots[col], hours });
+  const spans = (list: Booking[]) => joinBookings(list).map((j) => [j.app, j.start, j.hours, j.parts.map((p) => p.id).join('+')]);
+
+  it('joins two or three in a row, whatever order they come in, and leaves the list it was given alone', () => {
+    expect(spans([book('b', 12, 3), book('a', 11, 1)])).toEqual([['box', slots[11], 4, 'a+b']]);
+    const list = [book('a', 9, 1), book('c', 12, 2), book('b', 10, 2)];
+    expect(spans(list)).toEqual([['box', slots[9], 5, 'a+b+c']]);
+    expect(list.map((b) => [b.id, b.hours])).toEqual([['a', 1], ['c', 2], ['b', 2]]);
+  });
+
+  it('keeps apart another owner with the same name, another name, a gap, and another app', () => {
+    expect(spans([book('a', 11, 1), book('b', 12, 1, 'other-c')])).toHaveLength(2);
+    expect(spans([book('a', 11, 1), book('b', 12, 1, 'c', 'box', 'Chris')])).toHaveLength(2);
+    expect(spans([book('a', 11, 1), book('b', 13, 1)])).toHaveLength(2);
+    expect(spans([book('a', 11, 1), book('b', 12, 1, 'c', 'shredder')])).toHaveLength(2);
+    expect(spans([book('a', 11, 1), book('x', 12, 1, 'j'), book('b', 13, 1)])).toHaveLength(3);
+  });
+
+  it('gives the top card the end of the whole run', () => {
+    const list = [book('a', 9, 3), book('b', 12, 3)];
+    expect(glanceWords(glance(list, 'box', now), now).main[0]).toBe(`Christopher until ${hourLabel(slots[12])}`);
+    const words = glanceWords(glance(joinBookings(list), 'box', now), now);
+    expect(words.main[0]).toBe(`Christopher until ${hourLabel(slots[15])}`);
+    expect(words.sub[0]).toBe(`Free at ${hourLabel(slots[15])}`);
+    const src = fs.readFileSync(path.resolve(__dirname, '../../src/reservations/panel.ts'), 'utf8');
+    expect(src).toMatch(/glance\(runs, a\.id, now\)/);
+  });
+
+  it('says what stays booked when one booking of a longer box is cancelled, and nothing for a single one', () => {
+    const list = [book('a', 11, 1), book('b', 12, 3), book('c', 15, 1)];
+    const range = (x: number, y: number) => `${hourLabel(slots[x])} – ${hourLabel(slots[y])}`;
+    expect(restStaysLine(list, 'a', now)).toBe(`The rest stays booked: ${range(12, 16)}.`);
+    expect(restStaysLine(list, 'b', now)).toBe(`The rest stays booked: ${range(11, 12)} and ${range(15, 16)}.`);
+    expect(restStaysLine([book('a', 11, 1)], 'a', now)).toBe('');
+    expect(restStaysLine(list, 'gone', now)).toBe('');
+  });
+
+  it('names the day of what stays when it is not the day of the cancelled booking', () => {
+    const list = [book('a', 22, 2), book('b', 24, 2)];
+    expect(restStaysLine(list, 'a', now)).toBe(`The rest stays booked: ${fullLabel(slots[24], now)} – ${hourLabel(slots[26])}.`);
+  });
+});
+
+describe('the joined box in the panel (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+
+  it('has no line inside: the cells join by the drawn run, not by the saved booking', () => {
+    expect(panel).toMatch(/bookingAt\(runs, a\.id, slots\[i - 1\]\) === run\) td\.classList\.add\('cont'\)/);
+    expect(panel).toMatch(/bookingAt\(runs, a\.id, slots\[i \+ 1\]\) === run\) td\.classList\.add\('joined'\)/);
+  });
+
+  it('tells and speaks the hours of my own saved booking, and the whole run for someone else', () => {
+    expect(panel).toMatch(/const told = mine \? bk : run;/);
+    expect(panel).toMatch(/rangeLabel\(told\.start, bookingEnd\(told\), now\)\}, \$\{hoursText\(told\.hours\)\}/);
+  });
+
+  it('puts the rest line in the cancel dialog, kept right while the dialog is open', () => {
+    expect(panel).toMatch(/restStaysLine\(this\.bookings, pop\.id, /);
+    expect(panel).toMatch(/else this\.popCheck\?\.\(\)/);
+  });
+
+  it('gives a one-hour block a tighter, slightly smaller name (11 px at least)', () => {
+    const short = rule('#reservePanel .rvBlock.short .rvName');
+    expect(Number(/font-size\s*:\s*([0-9.]+)px/.exec(short)?.[1])).toBeGreaterThanOrEqual(11);
+    expect(Number(/font-size\s*:\s*([0-9.]+)px/.exec(short)?.[1])).toBeLessThan(12.5);
+    expect(short).toMatch(/padding\s*:\s*0 1px/);
+    expect(panel).toMatch(/b\.to - b\.from === 1 \? ' short' : ''/);
   });
 });

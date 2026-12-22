@@ -115,7 +115,51 @@ export function whoLineText(me: string | null, readOnly: boolean, zone: string):
   return `${lead} · times in your time zone: ${zone}`;
 }
 
-/** One booking as the grid draws it: a single block across the columns it covers. */
+/** Bookings of one person that touch on one app, as the board shows them: one, with the saved bookings as its parts. */
+export interface JoinedBooking extends Booking {
+  /** In time order; only one when nothing touches it. */
+  parts: Booking[];
+}
+
+/**
+ * Joins touching bookings for display only: the same app, the same owner (two people who share a first name stay apart) and the same
+ * name, any number in a row. What is saved, booked and cancelled stays each booking on its own.
+ */
+export function joinBookings(bookings: readonly Booking[]): JoinedBooking[] {
+  const runs: JoinedBooking[] = [];
+  for (const b of [...bookings].sort((x, y) => x.app.localeCompare(y.app) || x.start - y.start)) {
+    const last = runs[runs.length - 1];
+    if (last && last.app === b.app && last.owner === b.owner && last.name === b.name && bookingEnd(last) === b.start) {
+      last.hours += b.hours;
+      last.parts.push(b);
+    } else runs.push({ ...b, parts: [b] });
+  }
+  return runs;
+}
+
+/** What the cancel dialog adds when the booking is part of a longer box: the hours that stay. '' when there are none. */
+export function restStaysLine(bookings: readonly Booking[], id: string, now: number): string {
+  const run = joinBookings(bookings).find((j) => j.parts.some((p) => p.id === id));
+  const gone = run?.parts.find((p) => p.id === id);
+  if (!run || !gone) return '';
+  const day = startOfDay(gone.start);
+  const rest = joinBookings(run.parts.filter((p) => p !== gone)).map((r) => {
+    const end = bookingEnd(r);
+    return startOfDay(r.start) === day && startOfDay(end) === day ? `${hourLabel(r.start)} – ${hourLabel(end)}` : rangeLabel(r.start, end, now);
+  });
+  return rest.length ? `The rest stays booked: ${rest.join(' and ')}.` : '';
+}
+
+/** One saved booking inside a block: the columns it takes, counted from the block's first, and how many of those are day columns. */
+export interface BlockPart {
+  id: string;
+  at: number;
+  n: number;
+  wideAt: number;
+  wide: number;
+}
+
+/** One box as the grid draws it: a booking, or touching ones of one person, as a single block across the columns it covers. */
 export interface BoardBlock {
   id: string;
   /** The first column, and the column after the last (a booking that began earlier starts at 0, one that runs on stops at the end). */
@@ -131,6 +175,7 @@ export interface BoardBlock {
   hours: string;
   /** How many of its columns are the wider ones that name a day. */
   wide: number;
+  parts: BlockPart[];
   /** It has ended. A running booking is not done, though some of its hours are past. */
   done: boolean;
 }
@@ -144,33 +189,52 @@ function namesDay(slots: readonly number[], i: number): boolean {
 export function rowBlocks(bookings: readonly Booking[], app: string, slots: readonly number[], memberId: string, now: number): BoardBlock[] {
   if (!slots.length) return [];
   const column = (ms: number) => Math.min(slots.length, Math.max(0, Math.round((ms - slots[0]) / HOUR)));
-  return bookings
-    .filter((b) => b.app === app && column(bookingEnd(b)) > column(b.start))
-    .sort((a, b) => a.start - b.start)
+  const wideIn = (from: number, to: number) => slots.slice(from, to).filter((_, i) => namesDay(slots, from + i)).length;
+  return joinBookings(bookings.filter((b) => b.app === app))
+    .filter((b) => column(bookingEnd(b)) > column(b.start))
     .map((b) => {
       const from = column(b.start);
       const to = column(bookingEnd(b));
       const mine = b.owner === memberId;
+      const parts = b.parts.map((p) => {
+        const start = column(p.start);
+        const end = column(bookingEnd(p));
+        return { id: p.id, at: start - from, n: end - start, wideAt: wideIn(from, start), wide: wideIn(start, end) };
+      });
       return {
         id: b.id, from, to, mine,
         name: mine ? 'You' : b.name,
         hours: to - from <= 1 ? '' : b.start < slots[0] ? `until ${hourLabel(bookingEnd(b))}` : `${hourLabel(b.start)} – ${hourLabel(bookingEnd(b))}`,
-        wide: slots.slice(from, to).filter((_, i) => namesDay(slots, from + i)).length,
+        wide: wideIn(from, to),
+        parts: parts.filter((p) => p.n > 0), // a part that ended before the first column has no hour to point at
         done: bookingEnd(b) <= now,
       };
     });
 }
 
-/** The block's element. It is drawn only: the cells under it take the pointer and the keys and carry the spoken words. */
-function blockEl(b: BoardBlock): HTMLElement {
-  const block = el('span', `rvBlock ${b.mine ? 'mine' : 'other'}${b.done ? ' done' : ''}`);
+/**
+ * The block's element. It is drawn only: the cells under it take the pointer and the keys and carry the spoken words. Mine also carries
+ * one see-through layer per saved booking (`lits`, by id): the hours that a click there would cancel.
+ */
+function blockEl(b: BoardBlock): { block: HTMLElement; lits: Map<string, HTMLElement> } {
+  const block = el('span', `rvBlock ${b.mine ? 'mine' : 'other'}${b.done ? ' done' : ''}${b.to - b.from === 1 ? ' short' : ''}`);
   block.setAttribute('aria-hidden', 'true');
   block.style.setProperty('--n', String(b.to - b.from));
   block.style.setProperty('--wide', String(b.wide));
   // Each line is sticky on its own: the name, usually the shorter one, stays beside the app names until the block is nearly gone.
   block.append(el('span', 'rvName', b.name));
   if (b.hours) block.append(el('span', 'rvWhen', b.hours));
-  return block;
+  const lits = new Map<string, HTMLElement>();
+  for (const p of b.mine ? b.parts : []) {
+    const lit = el('span', 'rvLit');
+    lit.style.setProperty('--at', String(p.at));
+    lit.style.setProperty('--len', String(p.n));
+    lit.style.setProperty('--wide-at', String(p.wideAt));
+    lit.style.setProperty('--wide-len', String(p.wide));
+    lits.set(p.id, lit);
+    block.append(lit);
+  }
+  return { block, lits };
 }
 
 /** The sideways scroll that leaves the column before `i` in view, whole, right of the app names (which are as wide as the first column's offset). */
@@ -199,9 +263,9 @@ export class ReservationPanel {
   private timer = 0;
   private dragTimer = 0;
   private cells: HTMLTableCellElement[][] = [];
-  /** The block drawn over each booked cell (its element sits in the block's first cell). */
-  private blockOf = new WeakMap<HTMLTableCellElement, HTMLElement>();
-  /** My block that the pointer is over, lit as a whole. */
+  /** The layer of my own booking under each of my booked cells (it sits in the block, in the block's first cell). */
+  private litOf = new WeakMap<HTMLTableCellElement, HTMLElement>();
+  /** The one that the pointer is over. */
   private hovered: HTMLElement | null = null;
   private slots: number[] = [];
   private chips: ChipFit[] = [];
@@ -209,7 +273,7 @@ export class ReservationPanel {
   private bookings: BookingView[] = [];
   /** Something changed while a drag held the grid still: it is drawn again when the drag ends. */
   private dirty = false;
-  /** The open booking pop's own check (the list may change under it: someone books the hour while it is open). */
+  /** The open pop's own check (the list may change under it: someone books the hour, or another of my bookings goes, while it is open). */
   private popCheck: (() => void) | null = null;
 
   private readonly client: ReservationClient;
@@ -492,13 +556,14 @@ export class ReservationPanel {
     else if (!this.bookings.some((b) => b.id === pop.id)) {
       this.pop = null;
       this.renderPop();
-    }
+    } else this.popCheck?.(); // what stays booked may have changed
   }
 
   private renderGlance(now: number): void {
     this.chips = [];
+    const runs = joinBookings(this.bookings); // "until" is the end of the whole box
     const items = this.apps.map((a) => {
-      const g = glance(this.bookings, a.id, now);
+      const g = glance(runs, a.id, now);
       const words = glanceWords(g, now);
       const chip = el('div', `rvChip ${g.state}`);
       chip.setAttribute('role', 'listitem');
@@ -655,6 +720,7 @@ export class ReservationPanel {
     const body = el('tbody');
     this.cells = [];
     this.hoverBlock(null); // the blocks are drawn anew, none of them lit
+    const runs = joinBookings(this.bookings);
     this.apps.forEach((a, row) => {
       const tr = el('tr');
       const th = el('th', 'rvApp', a.name);
@@ -662,9 +728,10 @@ export class ReservationPanel {
       tr.append(th);
       const rowCells: HTMLTableCellElement[] = [];
       const blocks = new Map(rowBlocks(this.bookings, a.id, slots, this.hooks.memberId(), now).map((b) => [b.from, b]));
-      let drawn: HTMLElement | null = null; // the block that the next booked cells lie under
+      let lits = new Map<string, HTMLElement>(); // of the block that the next booked cells lie under
       slots.forEach((s, i) => {
-        const bk = bookingAt(this.bookings, a.id, s);
+        const bk = bookingAt(this.bookings, a.id, s); // the saved booking: what a click or Enter acts on
+        const run = bk && (bookingAt(runs, a.id, s) ?? bk); // the box it is drawn in
         const mine = !!bk && this.isMine(bk);
         const past = s < slotNow;
         const state = bk ? (mine ? 'mine' : 'other') : 'free';
@@ -676,14 +743,20 @@ export class ReservationPanel {
         td.tabIndex = -1;
         td.setAttribute('role', 'gridcell');
         const when = fullLabel(s, now);
-        if (bk) {
+        if (bk && run) {
           td.classList.add('booked');
-          if (i > 0 && bookingAt(this.bookings, a.id, slots[i - 1]) === bk) td.classList.add('cont');
-          if (i + 1 < slots.length && bookingAt(this.bookings, a.id, slots[i + 1]) === bk) td.classList.add('joined');
+          if (i > 0 && bookingAt(runs, a.id, slots[i - 1]) === run) td.classList.add('cont');
+          if (i + 1 < slots.length && bookingAt(runs, a.id, slots[i + 1]) === run) td.classList.add('joined');
           const block = blocks.get(i);
-          if (block) td.append((drawn = blockEl(block)));
-          if (drawn) this.blockOf.set(td, drawn);
-          const range = `${rangeLabel(bk.start, bookingEnd(bk), now)}, ${hoursText(bk.hours)}`;
+          if (block) {
+            const made = blockEl(block);
+            lits = made.lits;
+            td.append(made.block);
+          }
+          const lit = lits.get(bk.id);
+          if (lit) this.litOf.set(td, lit);
+          const told = mine ? bk : run; // mine: what a click would cancel; someone else's: the whole box
+          const range = `${rangeLabel(told.start, bookingEnd(told), now)}, ${hoursText(told.hours)}`;
           td.dataset.tip = `${mine ? `${bk.name} (you)` : bk.name} · ${a.name} · ${range}`;
           td.setAttribute('aria-label', `${a.name}, ${when}: booked by ${mine ? 'you' : bk.name}, ${range}${mine ? '. Press Enter to cancel this booking' : ''}${past ? ' (past)' : ''}`);
         } else if (past) {
@@ -1005,13 +1078,13 @@ export class ReservationPanel {
     else this.tip.hidden = true;
   }
 
-  /** A click on any hour of my block cancels all of it, so all of it lights up. Someone else's does nothing, and does not. */
+  /** Lights what a click here would cancel: my saved booking under the pointer. Someone else's does nothing, and does not light. */
   private hoverBlock(c: HTMLTableCellElement | null): void {
-    const block = (c?.dataset.state === 'mine' && this.blockOf.get(c)) || null;
-    if (block === this.hovered) return;
-    this.hovered?.classList.remove('hover');
-    block?.classList.add('hover');
-    this.hovered = block;
+    const lit = (c?.dataset.state === 'mine' && this.litOf.get(c)) || null;
+    if (lit === this.hovered) return;
+    this.hovered?.classList.remove('on');
+    lit?.classList.add('on');
+    this.hovered = lit;
   }
 
   private showTip(cell: HTMLElement, text: string): void {
@@ -1073,11 +1146,19 @@ export class ReservationPanel {
     keep.onclick = () => this.closePop();
     const go = btn('rvDanger', 'Cancel booking');
     go.onclick = () => void this.cancel(b.id, go);
+    const rest = el('p', 'rvPopLine');
+    const tell = () => {
+      rest.textContent = restStaysLine(this.bookings, pop.id, this.clock());
+      rest.hidden = !rest.textContent;
+    };
+    tell();
+    this.popCheck = tell;
     const row = el('div', 'rvPopActions');
     row.append(keep, go);
     this.popEl.append(
       el('h3', 'rvPopTitle', 'Cancel this booking?'),
       el('p', 'rvPopLine', `${this.appName(b.app)}, ${rangeLabel(b.start, bookingEnd(b), now)} (${hoursText(b.hours)}).`),
+      rest,
       el('p', 'rvPopNote', b.hours > 1 ? 'Cancelling any hour cancels the whole booking.' : ''),
       row,
     );
