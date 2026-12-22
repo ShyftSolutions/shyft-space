@@ -382,10 +382,10 @@ describe('the look of the booking blocks (read from the sources)', () => {
 
 describe('scrolling to an hour', () => {
   it('leaves the whole column before it in view, whatever that column is wide', () => {
-    const columns = [72, 56, 56, 72, 56].reduce<{ offsetLeft: number; offsetWidth: number }[]>(
+    const columns = [78, 66, 66, 78, 66].reduce<{ offsetLeft: number; offsetWidth: number }[]>(
       (out, w) => [...out, { offsetLeft: out.length ? out[out.length - 1].offsetLeft + out[out.length - 1].offsetWidth : 112, offsetWidth: w }], []);
-    expect(scrollForColumn(columns, 4)).toBe(72 + 56 + 56); // the wide column before stays whole
-    expect(scrollForColumn(columns, 3)).toBe(72 + 56);
+    expect(scrollForColumn(columns, 4)).toBe(78 + 66 + 66); // the wide column before stays whole
+    expect(scrollForColumn(columns, 3)).toBe(78 + 66);
     expect(scrollForColumn(columns, 1)).toBe(0);
     expect(scrollForColumn(columns, 0)).toBe(0);
   });
@@ -410,8 +410,9 @@ describe('a tidy board (read from the sources)', () => {
     expect(rule('#reservePanel .rvPillDot.on')).toMatch(/background\s*:\s*var\(--accent-soft\)/);
   });
 
-  it('gives the columns that name a day ("12 AM / Tomorrow", "Wed Dec 23") more room, and the grid and blocks count them', () => {
-    expect(px('--dw')).toBeGreaterThanOrEqual(72);
+  it('has hour columns of 66 px, and more room (78 px) for the ones that name a day; the grid and blocks count them', () => {
+    expect(px('--cw')).toBe(66);
+    expect(px('--dw')).toBe(78);
     expect(rule('#reservePanel .rvH.dayCol')).toMatch(/width\s*:\s*var\(--dw\)[^]*min-width\s*:\s*var\(--dw\)/);
     expect(rule('#reservePanel .rvGrid')).toContain('var(--days, 0) * (var(--dw) - var(--cw))');
     expect(rule('#reservePanel .rvBlock')).toContain('var(--wide, 0) * (var(--dw) - var(--cw))');
@@ -510,11 +511,10 @@ describe('the joined box in the panel (read from the sources)', () => {
     expect(panel).toMatch(/else this\.popCheck\?\.\(\)/);
   });
 
-  it('gives a one-hour block a tighter, slightly smaller name (11 px at least)', () => {
+  it('gives a one-hour block a tighter name at the normal size: the 66 px column has room for 6 or 7 letters', () => {
     const short = rule('#reservePanel .rvBlock.short .rvName');
-    expect(Number(/font-size\s*:\s*([0-9.]+)px/.exec(short)?.[1])).toBeGreaterThanOrEqual(11);
-    expect(Number(/font-size\s*:\s*([0-9.]+)px/.exec(short)?.[1])).toBeLessThan(12.5);
     expect(short).toMatch(/padding\s*:\s*0 1px/);
+    expect(short).not.toMatch(/font|letter-spacing/);
     expect(panel).toMatch(/b\.to - b\.from === 1 \? ' short' : ''/);
   });
 });
