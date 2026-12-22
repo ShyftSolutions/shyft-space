@@ -1390,8 +1390,8 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvH.dayStart, #reservePanel .rvCell.dayStart { border-left: 2px solid rgba(255, 255, 255, 0.35); }
 #reservePanel .rvCell.free { background: rgba(255, 255, 255, 0.045); cursor: pointer; }
 #reservePanel .rvCell.free.past { cursor: default; background: rgba(255, 255, 255, 0.03); }
-/* An empty dashed box with a "+": an offer to book, which no solid block can be taken for. */
-#reservePanel .rvCell.free:not(.past):not(.sel):hover::after { content: '+'; position: absolute; inset: var(--block-inset) 3px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--accent-soft); border-radius: 8px; color: var(--accent-soft); font: 500 16px/1 var(--font); pointer-events: none; }
+/* An empty dashed box with a "+" and the hour it would book: an offer, which no solid block can be taken for. */
+#reservePanel .rvCell.free:not(.past):not(.sel):hover::after { content: '+\A' attr(data-hour); white-space: pre; text-align: center; position: absolute; inset: 2px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--accent-soft); border-radius: 8px; color: var(--accent-soft); font: 600 11px/1.2 var(--font); pointer-events: none; }
 #reservePanel .rvCell.other { cursor: default; }
 #reservePanel .rvCell.mine { cursor: pointer; }
 #reservePanel .rvCell.sel { background: rgba(143, 154, 255, 0.5); }
@@ -1407,8 +1407,14 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 /* Over my own saved booking under the pointer (of a box made of several, only that one): the layer spans the block, clipped to its hours. */
 #reservePanel .rvLit { position: absolute; inset: -2px; z-index: var(--z-overlay); display: none; border-radius: 8px; background: rgba(255, 255, 255, 0.14); --from: calc(var(--at) * var(--cw) + var(--wide-at) * (var(--dw) - var(--cw))); --to: calc(var(--from) + var(--len) * var(--cw) + var(--wide-len) * (var(--dw) - var(--cw))); clip-path: inset(0 calc(100% - var(--to) + 2px) 0 calc(var(--from) - 2px)); }
 #reservePanel .rvLit.on { display: block; }
+/* In the box under the pointer only: a line on each column line it covers, and a soft outline round the hour pointed at. Above the fill,
+   below the words. --off is where an hour starts, from the box's first column (which begins 2 px left of the box's edge). */
+#reservePanel .rvGuides { position: absolute; inset: -2px; z-index: var(--z-world); }
+#reservePanel .rvHourLine, #reservePanel .rvHourBox { position: absolute; --off: calc(var(--at) * var(--cw) + var(--wide-at) * (var(--dw) - var(--cw))); }
+#reservePanel .rvHourLine { top: 2px; bottom: 2px; left: calc(var(--off) - 3px); width: 1px; background: rgba(255, 255, 255, 0.28); }
+#reservePanel .rvHourBox { top: 3px; bottom: 3px; left: max(3px, calc(var(--off) - 1px)); right: max(3px, calc(100% - var(--off) - var(--cw) - var(--wide-len) * (var(--dw) - var(--cw)) + 4px)); border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 5px; }
 /* A booking that has ended: a shade over its fill (and over its lines, which carry the fill), and a quieter edge. */
-#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit) { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
+#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit, .rvGuides) { box-shadow: inset 0 0 0 100vmax rgba(0, 0, 0, 0.25); } /* 100vmax: no row is taller than the window */
 #reservePanel .rvBlock.done { border-color: color-mix(in srgb, var(--accent-soft) 75%, var(--ink)); }
 #reservePanel .rvBlock.other.done { border-color: color-mix(in srgb, var(--slate-edge) 75%, var(--ink)); }
 /* The name and the hours each stay just right of the app column (112 px) while the block scrolls off to the left. Each is solid, so the
@@ -1416,7 +1422,7 @@ html:has(meta[name="office"][data-sign-in="portal"]) #joinForm > label { display
 #reservePanel .rvName, #reservePanel .rvWhen { position: sticky; left: 116px; z-index: var(--z-overlay); width: max-content; min-width: 0; max-width: 100%; padding: 0 4px; background: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reservePanel .rvName { font: 800 12.5px/1.15 var(--font); }
 #reservePanel .rvWhen { font: 500 11px/1.15 var(--font); }
-#reservePanel .rvBlock.short .rvName { padding: 0 1px; } /* one column: room for 6 or 7 letters */
+#reservePanel .rvBlock.short .rvName, #reservePanel .rvBlock.short .rvWhen { padding: 0 1px; } /* one column: room for 6 or 7 letters */
 /* Booked hours have the free hours' wash, so a row is one even colour behind its blocks. A later cell of a block must not paint over the
    block: not positioned, its background lies below everything that is (the block among them). */
 #reservePanel .rvCell.booked { --wash: rgba(255, 255, 255, 0.045); background: var(--wash); }

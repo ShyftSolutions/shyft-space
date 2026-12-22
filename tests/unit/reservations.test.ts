@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, wholeLine, chipRungs, firstFitting, focusAfterCancel, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
-import { daySlots, fullLabel, glanceWords, hourLabel } from '../../src/reservations/time';
+import { PAGE_STATE_TEXT, wholeLine, chipRungs, firstFitting, focusAfterCancel, hourOffsets, joinBookings, pageState, restStaysLine, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
+import { daySlots, fullLabel, glanceWords, hourLabel, shortRange } from '../../src/reservations/time';
 import { HOUR, glance, type Booking } from '../../shared/reservations';
 import { contrast } from '../../shared/themes';
 
@@ -229,9 +229,15 @@ describe('booking blocks (one block for the whole booking, in the columns of the
     expect(blocks([book('a', n - 2, 5)])[0]).toMatchObject({ from: n - 2, to: n });
   });
 
-  it('a 1-hour block shows the name only, and so does a sliver of an earlier booking', () => {
-    expect(blocks([book('a', 10, 1)])[0]).toMatchObject({ from: 10, to: 11, hours: '' });
+  it('a 1-hour booking gives its hours compactly; a one-column sliver of a longer one the name only', () => {
+    expect(blocks([book('a', 10, 1)])[0]).toMatchObject({ from: 10, to: 11, hours: shortRange(slots[10], slots[11]) });
     expect(blocks([{ ...book('a', 0, 7), start: early }])[0]).toMatchObject({ from: 0, to: 1, hours: '' });
+    expect(blocks([book('a', n - 1, 3)])[0]).toMatchObject({ from: n - 1, to: n, hours: '' });
+  });
+
+  it('knows where each hour of a box starts, day columns included', () => {
+    expect(hourOffsets(slots, 22, 26)).toEqual([{ at: 0, wide: 0 }, { at: 1, wide: 0 }, { at: 2, wide: 0 }, { at: 3, wide: 1 }, { at: 4, wide: 1 }]);
+    expect(hourOffsets(slots, 0, 1)).toEqual([{ at: 0, wide: 0 }, { at: 1, wide: 1 }]);
   });
 
   it('back-to-back bookings of the same person are one block with the whole hours', () => {
@@ -306,8 +312,7 @@ describe('the look of the booking blocks (read from the sources)', () => {
     expect(rule('#reservePanel .rvCell')).toMatch(/(^|[;\s])height\s*:\s*var\(--rh\)/); // the cell, and so the click, keeps the whole row
   });
 
-  it('lines the dashed "+" box and the focus ring up with the block', () => {
-    expect(rule('#reservePanel .rvCell.free:not(.past):not(.sel):hover::after')).toMatch(/inset\s*:\s*var\(--block-inset\) 3px/);
+  it('lines the focus ring of a booked hour up with the block', () => {
     expect(rule('#reservePanel .rvCell.booked:focus-visible::after')).toMatch(/inset\s*:\s*var\(--block-inset\) 0/);
   });
 
@@ -321,7 +326,7 @@ describe('the look of the booking blocks (read from the sources)', () => {
   });
 
   it('dims a finished block lightly, with no filter (a filter would trap the text under the focus ring)', () => {
-    const shade = Number(/inset 0 0 0 100vmax rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit)'))?.[1]);
+    const shade = Number(/inset 0 0 0 100vmax rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > :not(.rvLit, .rvGuides)'))?.[1]);
     const edgeKeeps = (sel: string) => Number(/color-mix\(in srgb, var\(--[a-z-]+\) ([0-9]+)%, var\(--ink\)\)/.exec(rule(sel))?.[1]) / 100;
     const grid = over('#ffffff', token('--ink'), wash);
     expect(shade).toBeGreaterThan(0);
@@ -433,13 +438,18 @@ describe('a tidy board (read from the sources)', () => {
     }
   });
 
-  it('marks a hovered free hour with a dashed "+", never a fill that reads as a booking', () => {
+  it('fills the whole square of a hovered free hour with a dashed "+" and the time it would book', () => {
     expect(css).not.toMatch(/\.rvCell\.free[^{},]*:hover\s*[,{]/);
     const hover = rule('#reservePanel .rvCell.free:not(.past):not(.sel):hover::after');
-    expect(hover).toMatch(/content\s*:\s*'\+'/);
+    expect(hover).toMatch(/content\s*:\s*'\+\\A' attr\(data-hour\)/);
+    expect(hover).toMatch(/white-space\s*:\s*pre/);
+    expect(hover).toMatch(/inset\s*:\s*2px;/); // the whole row height, not the booking boxes'
     expect(hover).toMatch(/border\s*:\s*1px dashed var\(--accent-soft\)/);
     expect(hover).toMatch(/pointer-events\s*:\s*none/);
     expect(hover).not.toMatch(/background/);
+    const m = /font\s*:\s*\d+ ([0-9.]+)px\/([0-9.]+)/.exec(hover);
+    expect(2 * Number(m?.[1]) * Number(m?.[2])).toBeLessThanOrEqual(36 - 1 - 2 * 2 - 2 * 1); // two lines in the lowest row
+    expect(panel).toMatch(/td\.dataset\.hour = shortRange\(s, s \+ HOUR\)/);
   });
 });
 
@@ -512,7 +522,7 @@ describe('the joined box in the panel (read from the sources)', () => {
   });
 
   it('gives a one-hour block a tighter name at the normal size: the 66 px column has room for 6 or 7 letters', () => {
-    const short = rule('#reservePanel .rvBlock.short .rvName');
+    const short = rule('#reservePanel .rvBlock.short .rvName, #reservePanel .rvBlock.short .rvWhen');
     expect(short).toMatch(/padding\s*:\s*0 1px/);
     expect(short).not.toMatch(/font|letter-spacing/);
     expect(panel).toMatch(/b\.to - b\.from === 1 \? ' short' : ''/);
@@ -550,5 +560,44 @@ describe('small leftovers from the browser check (read from the sources)', () =>
     expect(wholeLine(3, 'The rest stays booked: 1 PM – 3 PM.')).toBe('');
     expect(wholeLine(1, '')).toBe('');
     expect(panel).toMatch(/wholeLine\(b\.hours, rest\.textContent\)/);
+  });
+});
+
+describe('the hour outlines in the box under the pointer (read from the sources)', () => {
+  const root = path.resolve(__dirname, '../..');
+  const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const panel = fs.readFileSync(path.join(root, 'src/reservations/panel.ts'), 'utf8');
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
+  const alpha = (text: string) => Number(/rgba\(255, 255, 255, ([0-9.]+)\)/.exec(text)?.[1]);
+  const method = (name: string) => new RegExp(`\\n  private ${name}\\([^]*?\\n  }\\n`).exec(panel)?.[0] ?? '';
+
+  it('is one overlay, moved into the box under the pointer, mine or not, and gone when the pointer leaves', () => {
+    expect(panel.match(/el\('span', 'rvGuides'\)/g)).toHaveLength(1);
+    expect(method('outline')).toMatch(/this\.guides\.remove\(\)/);
+    expect(method('outline')).toMatch(/block\.append\(this\.guides\)/);
+    expect(method('outline')).not.toMatch(/mine/);
+    expect(method('onHover')).toMatch(/this\.outline\(c\)/);
+    expect(panel).toMatch(/'pointerleave', \(\) => \{\s*this\.hoverBlock\(null\);\s*this\.outline\(null\);/);
+    expect(method('renderGrid')).toMatch(/this\.outline\(null\)/);
+  });
+
+  it('follows the keyboard focus on a booked hour too, but not a focus put back after a click', () => {
+    expect(method('onFocusIn')).toMatch(/if \(!\('pointer' in this\.root\.dataset\)\) this\.outline\(c\)/);
+    // the focus leaving falls back to the pointer's cell: a click moves the focus while the pointer is still on a box
+    expect(panel).toMatch(/'focusout', \(\) => \{\s*this\.outline\(this\.under\);/);
+    expect(method('onHover')).toMatch(/this\.under = c;/);
+  });
+
+  it('draws thin lines on the column lines and a soft outline of the hour, behind the words and fainter than my lit part', () => {
+    expect(rule('#reservePanel .rvGuides')).toMatch(/z-index\s*:\s*var\(--z-world\)/);
+    const line = rule('#reservePanel .rvHourLine');
+    expect(line).toMatch(/width\s*:\s*1px/);
+    expect(line).toMatch(/left\s*:\s*calc\(var\(--off\) - 3px\)/); // the column's own line: its hour starts 2 px left of the box's edge
+    expect(alpha(line)).toBeGreaterThanOrEqual(0.25);
+    expect(alpha(line)).toBeLessThanOrEqual(0.3);
+    const box = rule('#reservePanel .rvHourBox');
+    expect(box).toMatch(/border\s*:\s*1px solid rgba/);
+    expect(box).not.toMatch(/background/); // the lit fill of my part stays the stronger signal
+    expect(rule('#reservePanel .rvHourLine, #reservePanel .rvHourBox')).toContain('var(--wide-at) * (var(--dw) - var(--cw))');
   });
 });
