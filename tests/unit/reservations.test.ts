@@ -194,3 +194,11 @@ describe('the board page mode of the panel', () => {
     expect(panelRule).not.toMatch(/--hud-/);
   });
 });
+
+describe('the words on a busy chip keep their space', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../../src/style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  it('the time keeps its leading space: the first line is a flex row, which would drop it ("Jesseuntil 4 PM")', () => {
+    expect(chipRungs(['Jesse until 4 PM', 'Busy until 4 PM'], 'Jesse').map((r) => r.rest)).toEqual([' until 4 PM', ' until 4 PM']);
+    expect(/#reservePanel \.rvChipTime\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/white-space\s*:\s*pre\b/);
+  });
+});
