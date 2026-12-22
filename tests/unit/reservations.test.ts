@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, rowBlocks, whoLineText } from '../../src/reservations/panel';
+import { PAGE_STATE_TEXT, chipRungs, firstFitting, focusAfterCancel, pageState, rowBlocks, scrollForColumn, whoLineText } from '../../src/reservations/panel';
 import { daySlots, hourLabel } from '../../src/reservations/time';
 import { HOUR, type Booking } from '../../shared/reservations';
 import { contrast } from '../../shared/themes';
@@ -219,9 +219,10 @@ describe('booking blocks (one block for the whole booking, in the columns of the
     expect(other).toMatchObject({ id: 'b', from: 18, to: 20, mine: false, name: 'Jesse', hours: `${hourLabel(slots[18])} – ${hourLabel(slots[20])}` });
   });
 
-  it('a booking that began before the first column starts at column 0, with its real hours', () => {
+  it('a booking that began before the first column starts at column 0 and says only until when ("6 PM – 12 PM" looks backwards)', () => {
     const [b] = blocks([{ ...book('a', 0, 18), start: early }]);
-    expect(b).toMatchObject({ from: 0, to: 12, hours: `${hourLabel(early)} – ${hourLabel(slots[12])}` });
+    expect(b).toMatchObject({ from: 0, to: 12, hours: `until ${hourLabel(slots[12])}` });
+    expect(blocks([book('a', 0, 3)])[0].hours).toBe(`${hourLabel(slots[0])} – ${hourLabel(slots[3])}`); // starting on the first column is not before it
   });
 
   it('a booking that ends after the last column stops at the last column', () => {
@@ -290,14 +291,16 @@ describe('the look of the booking blocks (read from the sources)', () => {
     expect(lineBox('#reservePanel .rvName') + lineBox('#reservePanel .rvWhen')).toBeLessThanOrEqual(room + 0.1);
   });
 
-  it('dims only a finished block, lightly: its text stays at 4.5:1 and its edge at 3:1', () => {
-    const k = Number(/brightness\(([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done'))?.[1]);
-    const dim = (hex: string) => over(hex, '#000000', k);
+  it('dims a finished block lightly, with no filter (a filter would trap the text under the focus ring)', () => {
+    const shade = Number(/inset 0 0 0 100px rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > *'))?.[1]);
+    const edgeKeeps = (sel: string) => Number(/color-mix\(in srgb, var\(--[a-z-]+\) ([0-9]+)%, var\(--ink\)\)/.exec(rule(sel))?.[1]) / 100;
     const grid = over('#ffffff', token('--ink'), wash);
-    for (const [fill, edge] of [['--accent', '--accent-soft'], ['--slate', '--slate-edge']]) {
-      expect(contrast(dim('#ffffff'), dim(token(fill))), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(dim(token(edge)), grid), `${edge} on the grid`).toBeGreaterThanOrEqual(3);
+    expect(shade).toBeGreaterThan(0);
+    for (const [fill, edge, sel] of [['--accent', '--accent-soft', '#reservePanel .rvBlock.done'], ['--slate', '--slate-edge', '#reservePanel .rvBlock.other.done']]) {
+      expect(contrast('#ffffff', over('#000000', token(fill), shade)), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(over(token(edge), token('--ink'), edgeKeeps(sel)), grid), `${edge} on the grid`).toBeGreaterThanOrEqual(3);
     }
+    expect(css).not.toMatch(/\.rv(Block|Name|When)[^{}]*\{[^}]*(filter|opacity)\s*:/);
   });
 
   it('is one element that lets the pointer through to the cells, with no hour lines through it', () => {
@@ -311,14 +314,46 @@ describe('the look of the booking blocks (read from the sources)', () => {
     expect(panel).toMatch(/block\.setAttribute\('aria-hidden', 'true'\)/); // the cells keep the spoken words
   });
 
-  it('keeps the name beside the app column while the block is on screen, over the "now" line', () => {
-    const label = rule('#reservePanel .rvLabel');
-    expect(label).toMatch(/position\s*:\s*sticky/);
-    expect(label).toMatch(/left\s*:\s*116px/);
-    expect(label).toMatch(/background\s*:\s*inherit/); // solid behind the words, so the line never shows between letters
-    expect(label).toMatch(/z-index\s*:\s*var\(--z-overlay\)/);
+  it('keeps the name and the hours beside the app column, each on its own, over the "now" line', () => {
+    const line = rule('#reservePanel .rvName, #reservePanel .rvWhen');
+    expect(line).toMatch(/position\s*:\s*sticky/);
+    expect(line).toMatch(/left\s*:\s*116px/);
+    expect(line).toMatch(/width\s*:\s*max-content/); // as short as its own words, so a short name stays until the block is nearly gone
+    expect(line).toMatch(/background\s*:\s*inherit/); // solid behind the words, so the line never shows between letters
+    expect(line).toMatch(/z-index\s*:\s*var\(--z-overlay\)/);
+    expect(panel + css).not.toContain('rvLabel');
     expect(rule('#reservePanel .rvNowLine')).toMatch(/z-index\s*:\s*var\(--z-world\)/);
     expect(rule('#reservePanel .rvH')).toMatch(/z-index\s*:\s*var\(--z-side\)/); // the hour row stays above the names
+  });
+
+  it('draws the focus ring of a booked hour over the block but behind its words', () => {
+    const ring = rule('#reservePanel .rvCell.booked:focus-visible::after');
+    expect(ring).toMatch(/z-index\s*:\s*var\(--z-world\)/);
+    expect(ring).toMatch(/border\s*:\s*2px solid #fff/);
+  });
+
+  it('brightens my whole block while the pointer is over any of its hours, with white text at 4.5:1', () => {
+    const hover = rule('#reservePanel .rvBlock.mine.hover');
+    expect(hover).toMatch(/background\s*:\s*var\(--accent-hover\)/);
+    expect(contrast('#ffffff', token('--accent-hover'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token('--accent-hover'), token('--accent'))).toBeGreaterThanOrEqual(1.2); // seen to change
+    const method = (name: string) => new RegExp(`\\n  private ${name}\\([^]*?\\n  }\\n`).exec(panel)?.[0] ?? '';
+    expect(method('onHover')).toMatch(/this\.hoverBlock\(c\)/);
+    expect(method('hoverBlock')).toMatch(/dataset\.state === 'mine'/);
+    expect(method('hoverBlock')).toMatch(/classList\.remove\('hover'\)[^]*classList\.add\('hover'\)/);
+    expect(panel).toMatch(/'pointerleave', \(\) => \{\s*this\.hoverBlock\(null\);/);
+    expect(method('renderGrid')).toMatch(/this\.hoverBlock\(null\)/); // a redraw starts with none lit
+  });
+});
+
+describe('scrolling to an hour', () => {
+  it('leaves the whole column before it in view, whatever that column is wide', () => {
+    const columns = [72, 56, 56, 72, 56].reduce<{ offsetLeft: number; offsetWidth: number }[]>(
+      (out, w) => [...out, { offsetLeft: out.length ? out[out.length - 1].offsetLeft + out[out.length - 1].offsetWidth : 112, offsetWidth: w }], []);
+    expect(scrollForColumn(columns, 4)).toBe(72 + 56 + 56); // the wide column before stays whole
+    expect(scrollForColumn(columns, 3)).toBe(72 + 56);
+    expect(scrollForColumn(columns, 1)).toBe(0);
+    expect(scrollForColumn(columns, 0)).toBe(0);
   });
 });
 
@@ -353,7 +388,7 @@ describe('a tidy board (read from the sources)', () => {
   it('dims past hours quietly instead of cutting a black column', () => {
     const past = rule('#reservePanel .rvCell.free.past');
     expect(past).not.toMatch(/opacity|transparent/);
-    expect(alpha(past)).toBeGreaterThan(0);
+    expect(alpha(past)).toBeGreaterThanOrEqual(0.03); // only slightly dimmer than a free hour
     expect(alpha(past)).toBeLessThan(alpha(rule('#reservePanel .rvCell.free')));
   });
 

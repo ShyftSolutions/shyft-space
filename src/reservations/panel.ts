@@ -124,7 +124,10 @@ export interface BoardBlock {
   mine: boolean;
   /** "You" for mine. */
   name: string;
-  /** The booking's own hours, "9 AM – 4 PM" (not cut to the columns); '' on a block one column wide, which has room for the name only. */
+  /**
+   * The booking's own hours, "9 AM – 4 PM" (not cut at the last column); only "until 4 PM" when it began before the first column, where
+   * "6 PM – 12 PM" would look backwards. '' on a block one column wide, which has room for the name only.
+   */
   hours: string;
   /** How many of its columns are the wider ones that name a day. */
   wide: number;
@@ -151,7 +154,7 @@ export function rowBlocks(bookings: readonly Booking[], app: string, slots: read
       return {
         id: b.id, from, to, mine,
         name: mine ? 'You' : b.name,
-        hours: to - from > 1 ? `${hourLabel(b.start)} – ${hourLabel(bookingEnd(b))}` : '',
+        hours: to - from <= 1 ? '' : b.start < slots[0] ? `until ${hourLabel(bookingEnd(b))}` : `${hourLabel(b.start)} – ${hourLabel(bookingEnd(b))}`,
         wide: slots.slice(from, to).filter((_, i) => namesDay(slots, from + i)).length,
         done: bookingEnd(b) <= now,
       };
@@ -164,11 +167,15 @@ function blockEl(b: BoardBlock): HTMLElement {
   block.setAttribute('aria-hidden', 'true');
   block.style.setProperty('--n', String(b.to - b.from));
   block.style.setProperty('--wide', String(b.wide));
-  const label = el('span', 'rvLabel'); // sticky: it stays beside the app names while any of the block is on screen
-  label.append(el('span', 'rvName', b.name));
-  if (b.hours) label.append(el('span', 'rvWhen', b.hours));
-  block.append(label);
+  // Each line is sticky on its own: the name, usually the shorter one, stays beside the app names until the block is nearly gone.
+  block.append(el('span', 'rvName', b.name));
+  if (b.hours) block.append(el('span', 'rvWhen', b.hours));
   return block;
+}
+
+/** The sideways scroll that leaves the column before `i` in view, whole, right of the app names (which are as wide as the first column's offset). */
+export function scrollForColumn(columns: ArrayLike<{ offsetLeft: number; offsetWidth: number }>, i: number): number {
+  return Math.max(0, columns[i].offsetLeft - columns[0].offsetLeft - (columns[i - 1]?.offsetWidth ?? 0));
 }
 
 /** One chip on the glance row: the pieces whose words are chosen to fit the chip's width. */
@@ -192,6 +199,10 @@ export class ReservationPanel {
   private timer = 0;
   private dragTimer = 0;
   private cells: HTMLTableCellElement[][] = [];
+  /** The block drawn over each booked cell (its element sits in the block's first cell). */
+  private blockOf = new WeakMap<HTMLTableCellElement, HTMLElement>();
+  /** My block that the pointer is over, lit as a whole. */
+  private hovered: HTMLElement | null = null;
   private slots: number[] = [];
   private chips: ChipFit[] = [];
   /** The list as of the last time the board was drawn (every cell reads it, so it is taken once). */
@@ -406,6 +417,7 @@ export class ReservationPanel {
     root.addEventListener('keydown', (e) => this.onKey(e));
     this.scroll.addEventListener('pointerover', (e) => this.onHover(e));
     this.scroll.addEventListener('pointerleave', () => {
+      this.hoverBlock(null);
       if (!this.drag) this.tip.hidden = true;
     });
     this.scroll.addEventListener('focusin', (e) => this.onFocusIn(e));
@@ -642,6 +654,7 @@ export class ReservationPanel {
 
     const body = el('tbody');
     this.cells = [];
+    this.hoverBlock(null); // the blocks are drawn anew, none of them lit
     this.apps.forEach((a, row) => {
       const tr = el('tr');
       const th = el('th', 'rvApp', a.name);
@@ -649,6 +662,7 @@ export class ReservationPanel {
       tr.append(th);
       const rowCells: HTMLTableCellElement[] = [];
       const blocks = new Map(rowBlocks(this.bookings, a.id, slots, this.hooks.memberId(), now).map((b) => [b.from, b]));
+      let drawn: HTMLElement | null = null; // the block that the next booked cells lie under
       slots.forEach((s, i) => {
         const bk = bookingAt(this.bookings, a.id, s);
         const mine = !!bk && this.isMine(bk);
@@ -667,7 +681,8 @@ export class ReservationPanel {
           if (i > 0 && bookingAt(this.bookings, a.id, slots[i - 1]) === bk) td.classList.add('cont');
           if (i + 1 < slots.length && bookingAt(this.bookings, a.id, slots[i + 1]) === bk) td.classList.add('joined');
           const block = blocks.get(i);
-          if (block) td.append(blockEl(block));
+          if (block) td.append((drawn = blockEl(block)));
+          if (drawn) this.blockOf.set(td, drawn);
           const range = `${rangeLabel(bk.start, bookingEnd(bk), now)}, ${hoursText(bk.hours)}`;
           td.dataset.tip = `${mine ? `${bk.name} (you)` : bk.name} · ${a.name} · ${range}`;
           td.setAttribute('aria-label', `${a.name}, ${when}: booked by ${mine ? 'you' : bk.name}, ${range}${mine ? '. Press Enter to cancel this booking' : ''}${past ? ' (past)' : ''}`);
@@ -728,9 +743,7 @@ export class ReservationPanel {
   private scrollToHour(ms: number): void {
     const i = this.slots.indexOf(hourStart(ms));
     if (i < 0) return;
-    const cell = this.cells[0][i];
-    const first = this.cells[0][0];
-    this.scroll.scrollLeft = Math.max(0, cell.offsetLeft - first.offsetLeft - cell.offsetWidth);
+    this.scroll.scrollLeft = scrollForColumn(this.cells[0], i);
   }
 
   private renderMine(now: number): void {
@@ -987,8 +1000,18 @@ export class ReservationPanel {
   private onHover(e: PointerEvent): void {
     if (this.drag) return;
     const c = this.cellOf(e.target);
+    this.hoverBlock(c);
     if (c?.dataset.tip) this.showTip(c, c.dataset.tip);
     else this.tip.hidden = true;
+  }
+
+  /** A click on any hour of my block cancels all of it, so all of it lights up. Someone else's does nothing, and does not. */
+  private hoverBlock(c: HTMLTableCellElement | null): void {
+    const block = (c?.dataset.state === 'mine' && this.blockOf.get(c)) || null;
+    if (block === this.hovered) return;
+    this.hovered?.classList.remove('hover');
+    block?.classList.add('hover');
+    this.hovered = block;
   }
 
   private showTip(cell: HTMLElement, text: string): void {
