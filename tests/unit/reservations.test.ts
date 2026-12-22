@@ -292,7 +292,7 @@ describe('the look of the booking blocks (read from the sources)', () => {
   });
 
   it('dims a finished block lightly, with no filter (a filter would trap the text under the focus ring)', () => {
-    const shade = Number(/inset 0 0 0 100px rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > *'))?.[1]);
+    const shade = Number(/inset 0 0 0 100vmax rgba\(0, 0, 0, ([0-9.]+)\)/.exec(rule('#reservePanel .rvBlock.done, #reservePanel .rvBlock.done > *'))?.[1]);
     const edgeKeeps = (sel: string) => Number(/color-mix\(in srgb, var\(--[a-z-]+\) ([0-9]+)%, var\(--ink\)\)/.exec(rule(sel))?.[1]) / 100;
     const grid = over('#ffffff', token('--ink'), wash);
     expect(shade).toBeGreaterThan(0);
